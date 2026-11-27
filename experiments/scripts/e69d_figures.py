@@ -2,6 +2,8 @@
 
 `data <cfg>`                 experiments/figures/e69d_data.jpg and the numbers it rests on
 `curves <cfg> <rung>...`     experiments/figures/e69d_curves_<rungs>.jpg from TensorBoard
+`mismatch <cfg>`             experiments/figures/e69d_mismatch.jpg: the bedroom's all-view target
+                             against the 20-view GT that `cloud_eval` scores with
 `where <cfg> <rung>`         where a rung-3 model's loss sits: voxels with and without input points,
                              experiments/figures/e69d_where_<rung>.jpg
 """
@@ -309,12 +311,74 @@ def where(cfg: dict, rung: str) -> None:
     fig.savefig(FIG / f"e69d_where_{rung}.jpg", dpi=90)
 
 
+def mismatch(cfg: dict) -> None:
+    """Draw the bedroom's oracle points by distance to the 20-view GT, three views."""
+    from scipy.spatial import cKDTree  # noqa: PLC0415
+
+    from src.evaluation.labeled import ground_truth_cloud  # noqa: PLC0415
+    from src.loaders.ground_truth import GroundTruth  # noqa: PLC0415
+    from src.loaders.views import Views  # noqa: PLC0415
+
+    folder = Path(cfg["root"]) / BEDROOM
+    views = Views.load(folder / f"{cfg['views']}.npz")
+    gt20 = GroundTruth.load(folder / f"gt_{cfg['views']}.npz")
+    truth = ground_truth_cloud(
+        gt20.depth,
+        gt20.instance_ids,
+        gt20.classes,
+        views.intrinsics,
+        views.cam_to_world,
+    )
+    oracle = oracle_points(load_scene(folder / f"{cfg['cache']}.npz")).numpy()
+    d = cKDTree(truth.points).query(oracle, workers=-1)[0] * 100
+    far = d > 5
+    print(
+        f"oracle points {len(oracle)}, mean distance to the 20-view GT {d.mean():.2f} cm, "
+        f"{100 * far.mean():.1f} % beyond 5 cm, carrying {100 * d[far].sum() / d.sum():.0f} % of the accuracy sum"
+    )
+    fig, axes = plt.subplots(1, 3, figsize=(21, 6.5), constrained_layout=True)
+    order = np.argsort(d)
+    for ax, (i, j), title in zip(
+        axes,
+        ((0, 1), (0, 2), (1, 2)),
+        ("top (x, y)", "front (x, z)", "side (y, z)"),
+        strict=True,
+    ):
+        sc = ax.scatter(
+            oracle[order, i],
+            oracle[order, j],
+            c=np.minimum(d[order], 50),
+            s=0.05,
+            cmap="inferno_r",
+            vmin=0,
+            vmax=50,
+            rasterized=True,
+        )
+        ax.set_aspect("equal")
+        ax.set_title(title)
+        ax.set_xlabel("m")
+    fig.colorbar(
+        sc,
+        ax=axes,
+        label="distance to the nearest 20-view GT point (cm, clipped at 50)",
+        shrink=0.8,
+    )
+    fig.suptitle(
+        "E69d, bedroom: the all-view training target (one point per occupied 1 cm child) coloured by its distance to the GT of the 20 input views. "
+        f"Dark: surfaces the 20 views never saw; cloud_eval counts them as errors ({100 * far.mean():.0f} % of the points beyond 5 cm)",
+        fontsize=11,
+    )
+    fig.savefig(FIG / "e69d_mismatch.jpg", dpi=80)
+
+
 def main() -> None:
     """Dispatch; see the module docstring."""
     command, cfg_path, *args = sys.argv[1:]
     cfg = yaml.safe_load(Path(cfg_path).read_text())
     if command == "data":
         data(cfg)
+    elif command == "mismatch":
+        mismatch(cfg)
     elif command == "where":
         where(cfg, args[0])
     elif command == "curves":

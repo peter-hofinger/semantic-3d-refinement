@@ -310,36 +310,54 @@ def train(cfg: dict, rung_name: str) -> None:
 
 
 def write_clouds(cfg: dict, rung: str, splits: list[str]) -> None:
-    """Write the model's and the oracle's clouds in Deja View's frame; an eval config."""
+    """Write a rung's (or with rung `oracle` only the oracle's) clouds; an eval config.
+
+    Clouds go to Deja View's frame for `cloud_eval`; every cloud and Deja View's pixels
+    are also scored against the all-view GT, in the world, as a second table.
+    """
     root = Path(cfg["root"])
     out = Path(cfg["output_dir"]) / rung
-    state = torch.load(out / "model.pt", map_location=DEVICE)
-    model = CoarseFine(
-        cfg["width"], tuple(cfg["widths"]), cfg["heads"], cfg["depth"]
-    ).to(DEVICE)
-    model.load_state_dict(state)
-    model.eval()
+    out.mkdir(parents=True, exist_ok=True)
+    model = None
+    if rung != "oracle":
+        rcfg = cfg | {
+            k: v
+            for k, v in cfg["rungs"][rung].items()
+            if k in cfg or k in {"model", "bands"}
+        }
+        model = build_model(rcfg, (0.5, 0.5))
+        model.load_state_dict(torch.load(out / "model.pt", map_location=DEVICE))
+        model.eval()
     scores = {}
     for name in scenes_of(cfg, splits):
-        scene = to_device(load_scene(root / name / f"{cfg['cache']}.npz"), DEVICE)
+        device = DEVICE if model is not None else torch.device("cpu")
+        scene = to_device(load_scene(root / name / f"{cfg['cache']}.npz"), device)
         align = np.load(root / name / f"{cfg['cache']}_align.npy")
         to_dv = np.linalg.inv(align)
         gt = scene.gt.cpu().numpy()
-        for tag, pts in (
-            (f"e69d-{rung}", generate(model, scene).cpu().numpy()),
-            ("e69d-oracle", oracle_points(scene).cpu().numpy()),
-        ):
-            dv = pts.astype(np.float64) @ to_dv[:3, :3].T + to_dv[:3, 3]
-            np.savez(root / name / f"{tag}_{cfg['views']}_cloud.npz", points=dv)
-            scores.setdefault(name, {})[tag] = chamfer_cm(pts, gt)
+        geometry = Geometry.load(root / name / f"{cfg['backbone']}_{cfg['views']}.npz")
+        g = scene_from_geometry(geometry)
+        pixels = (
+            points_from_rays(g.depth.double(), g.rays.double()).numpy().reshape(-1, 3)
+        )
+        clouds = {"dejaview": pixels @ align[:3, :3].T + align[:3, 3]}
+        clouds["e69d-oracle"] = oracle_points(scene).cpu().numpy()
+        if model is not None:
+            clouds[f"e69d-{rung}"] = generate(model, scene).cpu().numpy()
+        for tag, pts in clouds.items():
+            if tag != "dejaview":
+                dv = pts.astype(np.float64) @ to_dv[:3, :3].T + to_dv[:3, 3]
+                np.savez(root / name / f"{tag}_{cfg['views']}_cloud.npz", points=dv)
+            scores.setdefault(name, {})[tag] = chamfer_cm(pts, gt) | {
+                "points": len(pts)
+            }
         print(json.dumps({name: scores[name]}), flush=True)
     (out / f"allview_{'_'.join(splits)}.json").write_text(json.dumps(scores, indent=1))
     variants = [
         {"name": "Déjà View", "kind": "pixels"},
         {"name": "density q0.7", "kind": "cloud", "file": "e69c-density-q0.7"},
         {"name": "oracle", "kind": "cloud", "file": "e69d-oracle"},
-        {"name": rung, "kind": "cloud", "file": f"e69d-{rung}"},
-    ]
+    ] + ([{"name": rung, "kind": "cloud", "file": f"e69d-{rung}"}] if model is not None else [])
     eval_cfg = {
         "output_dir": cfg["output_dir"],
         "root": cfg["root"],
