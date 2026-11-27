@@ -11,6 +11,7 @@ cache: e69d_r192_gt20full_1cm   # <root>/<scene>/<cache>.npz: grid, inputs, targ
 # the representation, fixed by the issue's request of 27.11.2026
 resolution: 192   # voxels along the longest side of the 1-99 % box of the input points, padded 5 % per side
 gt_cell: 0.01     # ground truth: one mean point per occupied 1 cm cube
+child_targets: cubes   # children and points from the 1 cm cube means; "raw": from every GT pixel (rung-3 diagnostic)
 gt_views: input   # the 20 input views at full size (27.11.); "all": every frame; "input_504": the views' 504 px resample
 
 # rung 0: under 1 M parameters, one convolution per level and side (a normal 3D U-Net has two per level and four
@@ -52,6 +53,10 @@ rungs:
   # --- the 20 views at full size (gt_views: input, cache e69d_r192_gt20full_1cm): rung 3 again from the rung-0 model ---
   full_overfit1: {train: [ai_006_007_cam_00], steps: 2000, val: false}
   full_overfit1_w2d2: {train: [ai_006_007_cam_00], steps: 3000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3}
+  # rung-3 diagnostic: children and points from every GT pixel (one median per child) instead of the 1 cm cube means, whose
+  # grid aliases against the 1 cm children (floors 0.076 nats child, 0.135 L1 for a model that knows the surface); cache
+  # built with child_targets: raw, cache: e69d_r192_gt20raw_1cm
+  raw_overfit1: {train: [ai_006_007_cam_00], steps: 2000, val: false, cache: e69d_r192_gt20raw_1cm}
   # rung 4: the three dev scenes
   overfit_dev: {train: [ai_010_007_cam_00, ai_006_007_cam_00, ai_044_001_cam_00], steps: 6000, val: false}
   # rung 5: n train scenes (evenly spaced in the split's order), a random val scene after every step

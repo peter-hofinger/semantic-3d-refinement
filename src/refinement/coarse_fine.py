@@ -42,6 +42,7 @@ of the bedroom's surface children are then sampling holes no model can infer.
 
 import dataclasses
 import math
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -76,18 +77,24 @@ def voxel_mean(points: np.ndarray, cell: float) -> np.ndarray:
 
 
 def full_res_gt(
-    scene: HypersimScene, cell: float, names: list[str] | None = None
+    scene: HypersimScene, cell: float | None, names: list[str] | None = None
 ) -> np.ndarray:
     """World points (M, 3) of the named frames (None: all), full size, 1 per cube."""
+    if cell is None:  # every pixel, no reduction
+        return np.concatenate(list(frame_points(scene, names)))
+    return voxel_mean(
+        np.concatenate([voxel_mean(p, cell) for p in frame_points(scene, names)]), cell
+    )
+
+
+def frame_points(scene: HypersimScene, names: list[str] | None) -> Iterator[np.ndarray]:
+    """World points of each named frame's GT pixels at full size."""
     k, _ = scene.intrinsics()
-    parts = []
     for frame in scene.frames():
         if names is not None and frame.name not in names:
             continue
         _, depth, _ = frame_ground_truth(scene.load_labels(frame.frame_id), k)
-        pts = lift(depth.astype(np.float64), k, frame.cam_to_world)[depth > 0]
-        parts.append(voxel_mean(pts, cell))
-    return voxel_mean(np.concatenate(parts), cell)
+        yield lift(depth.astype(np.float64), k, frame.cam_to_world)[depth > 0]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -184,9 +191,12 @@ def point_features(  # noqa: PLR0913 - the arrays of one scene and its grid, nam
 
 def build_scene(  # noqa: PLR0913 - the arrays of one scene, named
     points: np.ndarray, color: np.ndarray, log_conf: np.ndarray, rays: np.ndarray,
-    gt: np.ndarray, *, resolution: int,
+    gt: np.ndarray, *, resolution: int, fine: np.ndarray | None = None,
 ) -> GridScene:  # fmt: skip
-    """Return one scene's grid, point features and targets, in world metres."""
+    """Return one scene's grid, point features and targets, in world metres.
+
+    The targets come from `fine` if given (e.g. every GT pixel), else from gt.
+    """
     assert points.shape == rays.shape == color.shape and points.shape[1] == 3  # noqa: PLR2004
     lo, cell, dims = grid_box(points, resolution)
     feats, voxel = point_features(
@@ -195,7 +205,10 @@ def build_scene(  # noqa: PLR0913 - the arrays of one scene, named
     order = np.argsort(voxel, kind="stable")
     voxels, count = np.unique(voxel[order], return_counts=True)
     cu = np.concatenate([[0], np.cumsum(count)]).astype(np.int32)
-    gt_in, gt_voxels, children, offsets = gt_targets(gt, lo, cell, dims)
+    gt_in = gt_targets(gt, lo, cell, dims)[0]
+    _, gt_voxels, children, offsets = gt_targets(
+        gt if fine is None else fine, lo, cell, dims
+    )
     return GridScene(
         torch.from_numpy(lo).float(),
         cell,

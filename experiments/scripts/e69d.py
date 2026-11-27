@@ -87,6 +87,7 @@ def prep_scene(cfg: dict, name: str) -> dict:
     rays = scene.rays[..., 3:].double().numpy().reshape(-1, 3) @ sr.T
     rays /= np.linalg.norm(rays, axis=1, keepdims=True)
     t0 = time.perf_counter()
+    fine = None
     if cfg["gt_views"] == "input_504":
         gt = voxel_mean(truth.points, cfg["gt_cell"])
     else:
@@ -96,7 +97,11 @@ def prep_scene(cfg: dict, name: str) -> dict:
             hs_cfg.data_root, hs_cfg.metadata_root, base, f"cam_{camera}"
         )
         names = None if cfg["gt_views"] == "all" else list(views.names)
-        gt = full_res_gt(hs, cfg["gt_cell"], names)
+        if cfg["child_targets"] == "raw":
+            fine = full_res_gt(hs, None, names)
+            gt = voxel_mean(fine, cfg["gt_cell"])
+        else:
+            gt = full_res_gt(hs, cfg["gt_cell"], names)
     t_gt = time.perf_counter() - t0
     grid = build_scene(
         world,
@@ -105,6 +110,7 @@ def prep_scene(cfg: dict, name: str) -> dict:
         rays,
         gt,
         resolution=cfg["resolution"],
+        fine=fine,
     )
     save_scene(grid, folder / f"{cfg['cache']}.npz")
     np.save(folder / f"{cfg['cache']}_align.npy", align)

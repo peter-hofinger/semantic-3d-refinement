@@ -7412,3 +7412,17 @@ Interim entry: the check that the plan puts before any table.
   1e-3, 3000 steps) if it fails. Bar unchanged (train loss 0.01, output within 0.25 cm of the target). **Prediction:** the child floor falls
   from 0.12 to under 0.05 for the rung-0 model; the total stays above 0.01 (L1 about 0.1); the deeper net reaches about 0.05. **Refuting:** the
   rung-0 model's child term stays above 0.1 (then the holes were not the floor).
+
+## E69d, rung 3 on the full-size 20-view target, rung-0 model: not passed (0.171), and the 1 cm cube reduction is now the floor (issue #69, 27.11.2026)
+- **Run** (`full_overfit1`, 0.52 M, 3e-3, 2000 steps; `e69d_curves_full_overfit1.jpg`): train loss 0.171 (coarse 0.0003, child 0.0705, L1 0.100),
+  output 0.260 cm against the target (bar 0.25). **Prediction:** child under 0.05: wrong (0.0705); L1 about 0.1: right. **Refuting** (child above
+  0.1): not met, so the 504 px holes were a floor (0.121 → 0.0705).
+- **The remaining floor** (scratch check on the bedroom, the 20 frames at full size): the targets are reduced to one mean per 1 cm cube, and
+  the cube grid is as fine as the children (0.99 cm). Of the children the raw GT pixels occupy, 90.0 % hold a cube mean; a model that knows
+  the surface but not the cube grid pays H(0.90) x 15.0 / 64 = **0.076 nats** of child BCE. The target point differs from the median of the
+  raw pixels in the same child by **0.135** child units (per axis 0.136 / 0.144 / 0.127). The model is at or below both (0.0705, 0.100): it already
+  knows the surface and memorises part of the aliasing. More capacity can only memorise more of it.
+- **Diagnostic** (`raw_overfit1`): children and points from every GT pixel, one median per child, no cube grid (`child_targets: raw`; the
+  cache keeps the 1 cm means for scoring). Bedroom: 86.1 k voxels, 1.27 M children (14.7 each). **Prediction:** child and L1 fall well under
+  the floors above (child under 0.03, L1 under 0.05). This changes the user's "at most one point per 1 cm³" to "at most one point per child"
+  (0.99 cm here, 0.7-2 cm across scenes), so it is a diagnostic until decided. The deeper net on the 1 cm target (`full_overfit1_w2d2`) runs first.
