@@ -78,8 +78,8 @@ def data(cfg: dict) -> None:
         "feature_min": scene.feats.float().min(0).values.tolist(),
         "feature_max": scene.feats.float().max(0).values.tolist(),
         "offset_range": [float(scene.gt_offsets.min()), float(scene.gt_offsets.max())],
-        "dv_vs_allview_gt": chamfer_cm(dv[::4], gt),
-        "oracle_vs_allview_gt": chamfer_cm(oracle, gt),
+        "dv_vs_target_gt": chamfer_cm(dv[::4], gt),
+        "oracle_vs_target_gt": chamfer_cm(oracle, gt),
     }
     print(json.dumps(stats, indent=1))
 
@@ -118,7 +118,7 @@ def data(cfg: dict) -> None:
         s=60,
         facecolors="none",
         edgecolors="tab:blue",
-        label="all-view GT (1 cm means)",
+        label="GT (1 cm means)",
     )
     ax.scatter(
         *oracle[sel(oracle)][:, [0, 2]].T,
@@ -148,7 +148,7 @@ def data(cfg: dict) -> None:
         a.set_xlabel("x (m)")
         a.set_ylabel("z (m)")
     fig.suptitle(
-        "E69d rung 1, bedroom ai_006_007: inputs (Déjà View, 20 views, aligned to the world) against the all-view targets",
+        "E69d rung 1, bedroom ai_006_007, GT of the 20 input views: inputs (Déjà View, 20 views, aligned to the world) against the targets",
         fontsize=13,
     )
     fig.savefig(FIG / "e69d_data.jpg", dpi=90)

@@ -7352,3 +7352,45 @@ Interim entry: the check that the plan puts before any table.
   Déjà View cache; 39 exist. More need Déjà View on `train_extra` (over 30 min of GPU, so I ask first).
 - **Not in this experiment:** semantics (E69d is the geometry-only arm, the "without semantics" baseline of a later one), rung 6, test and
   stress. Val is used for curves and the gate only, never to choose anything. One seed until a rung-5 result exists.
+
+## E69d, rung 3 on the all-view target: not passed (best train loss 0.114 against the bar 0.01, output 0.19 cm against the oracle's 0.11); the target is dropped for the 20-view GT (issue #69, 27.11.2026)
+- **Setting:** the plan above, bedroom only, train loss only, RTX 3080, seed 0. Figures: `e69d_curves_overfit1.jpg`,
+  `e69d_curves_overfit1_lr3e-4_overfit1_lr3e-3.jpg`, `e69d_curves_overfit1_w2_overfit1_w2d2.jpg`, `e69d_where_overfit1_w2.jpg`, `e69d_mismatch.jpg`.
+- **Runs** (train loss terms: mean of the last 20 steps; output: Chamfer of the generated cloud against the all-view GT, cm; oracle 0.106,
+  Déjà View 3.70):
+
+  | run | change | params | steps | total | coarse | child | L1 | output |
+  |---|---|---|---|---|---|---|---|---|
+  | overfit1 | rung-0 model, 1e-3 | 0.52 M | 3000 | 0.169 | 0.0085 | 0.077 | 0.083 | 0.620 |
+  | overfit1_lr3e-4 | rate | 0.52 M | 1000 | 0.290* | 0.022* | 0.138* | 0.129* | 1.070 |
+  | overfit1_lr3e-3 | rate | 0.52 M | 1000 | 0.168* | 0.0075* | 0.077* | 0.083* | 0.605 |
+  | overfit1_latent | free 32-d code per voxel instead of encoder + U-Net, 3e-3 | 79 M | 2000 | 0.040 | 0.0001 | 0.0019 | 0.038 | 0.142 |
+  | overfit1_w2 | widths 64/96/128, 3e-3 | 1.95 M | 2000 | 0.124 | 0.0062 | 0.047 | 0.072 | 0.520 |
+  | overfit1_w2d2 | + 2 convolutions per block, 3e-3 | 3.56 M | 1500 | 0.14 → diverged | 0.001 → 0.168 | | | 0.212 at step 1400, then empty |
+  | overfit1_w2d2_lr1e-3 | the same at 1e-3, stopped at step 2100 (target dropped) | 3.56 M | 2100 | 0.114 | 0.0011 | 0.042 | 0.070 | 0.190 |
+
+  (* at step 1000, the probes' length; overfit1 had 0.209 there.)
+- **Reading:** (1) no bug in targets, loss or optimiser: the loss is zero at the oracle (test), every run falls smoothly, and free codes fit
+  occupancy to 0.0001 / 0.002 nats. (2) The rate sets the speed, not the floor: 3e-3 reaches 1e-3's step-3000 loss at step 1000. 3e-3 is too
+  high for the deeper net: a spike at step 1500 killed every ReLU (a flat line at exactly the trivial loss, 0.869). (3) Capacity and receptive
+  field are the limit: 74 % of the coarse loss lay on GT voxels without an input point (the unseen ceiling, recall 0.90 there); doubling
+  the widths cut the child loss by 40 %, a second convolution per block filled the ceiling (completeness 0.88 → 0.22 cm). (4) The L1 is the
+  slowest term in every run, also for free codes (64 x 3 offsets decoded from 32 or 64 numbers). **Prediction** (total 0.3, output 1 cm for the
+  rung-0 model): wrong, both better (0.169, 0.62). **Rung 3: not passed** on this target; no run reached 0.01.
+- **Why the target changed:** under `cloud_eval` (unchanged, 20-view GT) the all-view oracle, the zero-loss output, is worse than Déjà View on
+  dev (6.615 vs 3.501 cm Chamfer; accuracy 12.2 cm) and better on val (3.207 vs 7.134; `runs/e69d/oracle_eval-20261127-112919`): on the bedroom
+  9.3 % of its points lie over 5 cm from the 20-view GT (ceiling, lamp) and carry 90 % of its accuracy sum. Your decision (27.11.): expected,
+  and for scaling to many scenes the target is the GT of the 20 input views.
+
+## Plan amendment: E69d on the GT of the 20 input views (issue #69, 27.11.2026)
+- **Change:** targets from the 20-view GT pixels (`labeled.ground_truth_cloud`, the points `cloud_eval` scores against), one mean per occupied
+  1 cm cube (`gt_views: input`, cache `e69d_r192_gt20_1cm`); everything else as planned. A new target re-plans from rung 0.
+- **Rungs 0-2:** model and step unchanged (passed). Rung 1 redrawn (`e69d_data.jpg`): bedroom 1.38 M target points (99.4 % in the grid), 84 k
+  GT voxels (3.4 %), 11.4 occupied children each (rate 0.178), 76.7 % of the GT voxels hold an input point. References against this target:
+  Déjà View 2.19 cm, oracle 0.129 cm.
+- **Rung 3 (bedroom):** bar unchanged: train loss at most 0.01, output within 0.25 cm of the target GT. Climb as diagnosed on the dropped target,
+  one change each, stopping at the first pass: (a) the rung-0 model at 3e-3, 2000 steps; (b) widths 64/96/128 and two convolutions per block
+  at 1e-3, 3000 steps. **Prediction:** (a) fails like before (child and L1 floor near 0.12); (b) reaches about 0.07 and an output near 0.2 cm,
+  still above 0.01, because the L1 to a 1 cm-sampled GT inside 1 cm children is the slow term. **Refuting number:** (b) under 0.01.
+- **Then**, if rung 3 passes: rung 4 (dev, 5000 steps) and rung 5 (5, 10, 39 train scenes, val each step), `cloud_eval` on val against Déjà
+  View, the density filter and the oracle. If it does not pass, the ladder stops at rung 3 and I ask.

@@ -47,6 +47,7 @@ from src.refinement.coarse_fine import (
     oracle_points,
     save_scene,
     to_device,
+    voxel_mean,
 )
 from src.refinement.multiview import points_from_rays, scene_from_geometry
 
@@ -85,11 +86,16 @@ def prep_scene(cfg: dict, name: str) -> dict:
     world = pixels.reshape(-1, 3) @ sr.T + align[:3, 3]
     rays = scene.rays[..., 3:].double().numpy().reshape(-1, 3) @ sr.T
     rays /= np.linalg.norm(rays, axis=1, keepdims=True)
-    hs_cfg = load_config(Path(cfg["split_file"]))
-    base, camera = name.rsplit("_cam_", 1)
-    hs = HypersimScene(hs_cfg.data_root, hs_cfg.metadata_root, base, f"cam_{camera}")
     t0 = time.perf_counter()
-    gt = all_view_gt(hs, cfg["gt_cell"])
+    if cfg["gt_views"] == "all":
+        hs_cfg = load_config(Path(cfg["split_file"]))
+        base, camera = name.rsplit("_cam_", 1)
+        hs = HypersimScene(
+            hs_cfg.data_root, hs_cfg.metadata_root, base, f"cam_{camera}"
+        )
+        gt = all_view_gt(hs, cfg["gt_cell"])
+    else:
+        gt = voxel_mean(truth.points, cfg["gt_cell"])
     t_gt = time.perf_counter() - t0
     grid = build_scene(
         world,
@@ -357,7 +363,11 @@ def write_clouds(cfg: dict, rung: str, splits: list[str]) -> None:
         {"name": "Déjà View", "kind": "pixels"},
         {"name": "density q0.7", "kind": "cloud", "file": "e69c-density-q0.7"},
         {"name": "oracle", "kind": "cloud", "file": "e69d-oracle"},
-    ] + ([{"name": rung, "kind": "cloud", "file": f"e69d-{rung}"}] if model is not None else [])
+    ] + (
+        [{"name": rung, "kind": "cloud", "file": f"e69d-{rung}"}]
+        if model is not None
+        else []
+    )
     eval_cfg = {
         "output_dir": cfg["output_dir"],
         "root": cfg["root"],
