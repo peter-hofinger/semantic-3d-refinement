@@ -7303,3 +7303,52 @@ Interim entry: the check that the plan puts before any table.
   the bedroom) or the plan's expected 2 with its weaker oracle on ai_010_007, and whether the added-children damage map should follow Déjà View's near-surface
   errors. After that: the GPU (free of other jobs), Déjà View, SAM 3 and the DINOv2 cache and PCA on the 40 train scenes (`experiments/scripts/e69a_prepare.sh`,
   `python -m src.backbone.dinov2 configs/e69c.yaml`), then `experiments/scripts/e69c.sh` resumes at rung 1.
+
+## Plan: E69d = the simplest generator of issue #69, one design on the whole ladder: occupancy on a 192-voxel grid, then 64 children with a logit and a point each (issue #69, 27.11.2026)
+- **Goal:** one design and nothing else, climbed rung by rung as `docs/experiments.md` writes it. E69a's set losses had no known minimum; E69c's
+  formulation had one but stopped at its rung-0 gate before training. E69d fixes the design (27.11.2026): 192 voxels along the longest side, 5 % pad,
+  features per voxel, a 3D U-Net with a cross-entropy on voxel occupancy, then 64 children per kept voxel with a cross-entropy and an L1 on the
+  point inside the child; ground truth from all views at one point per cm³, inputs from the 20 views. Per-voxel features use variable-length
+  attention (`torch.nn.attention.varlen.varlen_attn`). Code: `src/refinement/coarse_fine.py` (the equations are in its docstring),
+  `experiments/scripts/e69d.py`, `configs/e69d.yaml`, `tests/test_coarse_fine.py`.
+- **Frame:** Déjà View's pixels on its pinhole fit, mapped into the world by the evaluation's alignment (Umeyama of its pixels onto the 20-view GT
+  pixels, as `cloud_eval` aligns every output). The model works and is scored in metres; its clouds go back to Déjà View's frame for `cloud_eval`.
+- **Grid:** the 1-99 % box of the input points, padded 5 % per side, 192 voxels along its longest side (`volume.grid_box`, E69a's grid; the
+  percentiles keep one floater from setting the voxel size). Bedroom: 160 x 192 x 80 voxels of 3.98 cm, a child is 0.99 cm.
+- **Features per voxel:** each input point carries its offset in the voxel, colour, standardised log confidence and world ray direction (10
+  numbers). A voxel's points (bedroom: 1 to 1195, median 9) are one sequence; one self-attention layer (2 heads of 16) runs in all voxels at once
+  on the packed sequences, then a mean per voxel, plus log point count. FlashAttention's varlen kernel takes at most 65 535 sequences per call, so
+  the voxels go in chunks (identical result, tested).
+- **Targets and loss:** coarse: a voxel is occupied if it holds an all-view GT point (bedroom 4.0 % of the voxels); BCE over every voxel. Fine:
+  each parent (GT-occupied or kept by the model) has 4³ children; a child is occupied if it holds a GT point (bedroom 22 % of a GT voxel's
+  children, 1.66 GT points per occupied child); its point x = child_min + child_size sigmoid(o) has the per-axis median of the child's GT points as
+  target (the exact minimiser of the L1, tested); L1 in child units on occupied children. Loss = BCE_coarse + BCE_child + L1. It is zero exactly
+  at the oracle (tested), so rungs 3 and 4 have a known answer.
+- **All-view GT:** every public frame of the trajectory (bedroom 99), lifted at 1024 x 768 and reduced to the mean of each occupied 1 cm cube
+  (bedroom 2.41 M points, 97.5 % inside the grid).
+- **Rung 0 (setup):** 522 k parameters (under 1 M); one convolution per level and side, three levels (32 / 48 / 64), ReLU, no normalisation, no
+  dropout; Adam at 1e-3 constant, no weight decay, no augmentation, bf16 autocast; one scene per step; seed 0. Biases start at the base rates.
+  Pass: runs end to end. **Passed** (the profile below trains 12 steps).
+- **Rung 1 (data):** `experiments/figures/e69d_data.jpg`. Pass: inputs and targets look right to a human. **Passed**: Déjà View lies 1-2 cm under
+  the GT floor, the targets sit on the GT surface, one per occupied 1 cm child; the GT-only voxels (ceiling, far wall) are surfaces the 20 views
+  never saw. Of Déjà View's voxels 34 % hold GT, of the GT voxels 66.5 % hold a Déjà View point.
+- **Rung 2 (speed):** one step on the bedroom, RTX 3080: load 330 ms (once per scene), forward 125 ms, backward 200 ms, Adam 1 ms, **326 ms**,
+  peak 5.35 GiB. Pass: under 1 s, no warning (under 500 ms). **Passed.**
+- **References on the bedroom against the all-view GT (Chamfer, cm):** Déjà View 3.70 (accuracy 2.57, completeness 4.84), the oracle 0.106.
+- **Rung 3 (overfit one sample, the bedroom), 3000 steps, about 17 min.** Pass, quoted from the ladder: "loss reaches about 0 within minutes,
+  output matches the target". Made concrete before the run: train loss at most 0.01 (1 % of its start, about 0.95 at the base rates) and the
+  generated cloud within 0.25 cm Chamfer of the all-view GT (oracle 0.106, Déjà View 3.70). Train loss only, no val. **Prediction:** the coarse
+  term falls near 0, the child and L1 terms stall well above it: total about 0.3, Chamfer about 1 cm. A 0.5 M-parameter net must place 1.4 M
+  children to 1 cm from inputs that are themselves 1-2 cm off; E69a stalled the same way under the rung-0 limits. **Refuting number:** total
+  under 0.01. **If it fails:** the loss is zero at the oracle (tested), so first the optimizer (the same run at lr 3e-4 and 3e-3, 1000 steps
+  each), then capacity, one change at a time (U-Net widths, then a second convolution per level, then the fine head), each against this bar,
+  under the 30-min job limit; whatever passes becomes the model of rungs 4 and 5.
+- **Rung 4 (overfit dev):** the 3 dev scenes, 5000 steps. Pass: loss about 0 (same bar), outputs differ per scene (Chamfer per scene, each
+  against its own oracle).
+- **Rung 5 (generalize):** 5, 10 and 39 train scenes (`ai_003_001` drops if its pinhole fit fails), 3000 steps each; a random val scene after
+  every step, logged the same way. Pass, from the ladder: "any val decrease, even slight, then val loss below the trivial baseline" (trivial: the
+  base-rate logits and centred points, computed on val). Then the issue's gate on val, `cloud_eval` unchanged: the generated cloud against Déjà
+  View and the density filter (q 0.7, E69c's dev choice). **Deviation:** the ladder's 100 and 1000 samples need 100 and 1000 train scenes with a
+  Déjà View cache; 39 exist. More need Déjà View on `train_extra` (over 30 min of GPU, so I ask first).
+- **Not in this experiment:** semantics (E69d is the geometry-only arm, the "without semantics" baseline of a later one), rung 6, test and
+  stress. Val is used for curves and the gate only, never to choose anything. One seed until a rung-5 result exists.

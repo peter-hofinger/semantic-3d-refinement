@@ -1,0 +1,32 @@
+# E69d (issue #69): coarse occupancy on a 192-cell grid, then 64 children per kept voxel with a logit and a point each
+# (`src/refinement/coarse_fine.py`). One design, climbed through the ladder of docs/experiments.md; a rung overrides
+# the shared settings and names its scenes. `uv run python -m experiments.scripts.e69d <command> configs/e69d.yaml ...`
+root: data/processed/hypersim
+views: views_n20_uniform_504
+backbone: dejaview_k16
+split_file: configs/hypersim.yaml
+output_dir: runs/e69d
+cache: e69d_r192_gt1cm   # <root>/<scene>/<cache>.npz, the grid, inputs and targets of a scene
+
+# the representation, fixed by the issue's request of 27.11.2026
+resolution: 192   # voxels along the longest side of the 1-99 % box of the input points, padded 5 % per side
+gt_cell: 0.01     # all-view ground truth: one mean point per occupied 1 cm cube
+
+# rung 0: under 1 M parameters, one convolution per level and side (a normal 3D U-Net has two per level and four
+# levels), ReLU, no normalisation, no dropout; Adam at a constant rate, no weight decay, no augmentation
+width: 32               # voxel feature from the point encoder
+heads: 2                # attention heads in the encoder (head dim 16)
+widths: [32, 48, 64]    # U-Net channels per level (full, 1/2, 1/4 resolution)
+lr: 1.0e-3
+seed: 0
+eval_every: 100   # steps between output scores (Chamfer of the generated cloud against the all-view GT)
+
+rungs:
+  # rung 3: one sample, the bedroom
+  overfit1: {train: [ai_006_007_cam_00], steps: 3000, val: false}
+  # rung 4: the three dev scenes
+  overfit_dev: {train: [ai_010_007_cam_00, ai_006_007_cam_00, ai_044_001_cam_00], steps: 6000, val: false}
+  # rung 5: n train scenes (evenly spaced in the split's order), a random val scene after every step
+  n5: {train: 5, steps: 6000, val: true}
+  n10: {train: 10, steps: 6000, val: true}
+  n39: {train: 0, steps: 6000, val: true}   # 0: every train scene with a cache
