@@ -1,5 +1,6 @@
 """E69d (issue #69): data, timing, training and output of the coarse-to-fine generator.
 
+Any argument key=value overrides that setting of the config.
 `prep <cfg> <split|scene>...`  caches every scene's grid, inputs and all-view targets (CPU)
 `profile <cfg> <scene>`        times loading and a training step, separately (rung 2)
 `train <cfg> <rung>`           trains one rung; TensorBoard events, losses, scores, model
@@ -422,8 +423,12 @@ def trivial_loss(scene: GridScene, rates: tuple[float, float]) -> dict[str, floa
 
 def main() -> None:
     """Dispatch a command; see the module docstring."""
-    command, cfg_path, *args = sys.argv[1:]
+    command, cfg_path, *rest = sys.argv[1:]
     cfg = yaml.safe_load(Path(cfg_path).read_text())
+    args = [a for a in rest if "=" not in a]
+    for item in (a for a in rest if "=" in a):  # key=value overrides a setting
+        key, value = item.split("=", 1)
+        cfg[key] = yaml.safe_load(value)
     if command == "prep":
         for name in scenes_of(cfg, args):
             print(json.dumps(prep_scene(cfg, name)), flush=True)
