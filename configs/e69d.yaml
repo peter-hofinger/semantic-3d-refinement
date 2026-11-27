@@ -17,6 +17,7 @@ gt_cell: 0.01     # all-view ground truth: one mean point per occupied 1 cm cube
 width: 32               # voxel feature from the point encoder
 heads: 2                # attention heads in the encoder (head dim 16)
 widths: [32, 48, 64]    # U-Net channels per level (full, 1/2, 1/4 resolution)
+depth: 1                # convolutions per U-Net block
 lr: 3.0e-3   # from rung 3's probes: 3e-3 reaches 1e-3's step-3000 loss at step 1000, same floor (overfit1_lr*)
 seed: 0
 eval_every: 100   # steps between output scores (Chamfer of the generated cloud against the all-view GT)
@@ -34,6 +35,10 @@ rungs:
   # the free codes fit occupancy (coarse 0.0001, child 0.002 nats; L1 0.038) where the full model stays at child 0.077:
   # the U-Net's features are the limit. Capacity, one change: every U-Net width doubled (1.95 M parameters)
   overfit1_w2: {train: [ai_006_007_cam_00], steps: 2000, val: false, widths: [64, 96, 128]}
+  # where the loss sits (e69d_figures where): 74 % of the coarse loss on GT voxels without an input point (recall 0.90
+  # there, 1.00 where seen), the child loss half there. Capacity, the plan's second change: two convolutions per block
+  # (receptive field about doubled), on top of the doubled widths
+  overfit1_w2d2: {train: [ai_006_007_cam_00], steps: 2000, val: false, widths: [64, 96, 128], depth: 2}
   # rung 4: the three dev scenes
   overfit_dev: {train: [ai_010_007_cam_00, ai_006_007_cam_00, ai_044_001_cam_00], steps: 6000, val: false}
   # rung 5: n train scenes (evenly spaced in the split's order), a random val scene after every step

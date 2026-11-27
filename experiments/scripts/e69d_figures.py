@@ -2,7 +2,8 @@
 
 `data <cfg>`                 experiments/figures/e69d_data.jpg and the numbers it rests on
 `curves <cfg> <rung>...`     experiments/figures/e69d_curves_<rungs>.jpg from TensorBoard
-`clouds <cfg> <rung>`        experiments/figures/e69d_<rung>_bedroom.jpg: GT, Deja View, model, oracle
+`where <cfg> <rung>`         where a rung-3 model's loss sits: voxels with and without input points,
+                             experiments/figures/e69d_where_<rung>.jpg
 """
 
 import json
@@ -210,12 +211,112 @@ def curves(cfg: dict, rungs: list[str]) -> None:
     fig.savefig(FIG / f"e69d_curves_{'_'.join(rungs)}.jpg", dpi=80)
 
 
+@torch.no_grad()
+def where(cfg: dict, rung: str) -> None:
+    """Split a trained bedroom model's loss by whether a voxel holds input points."""
+    from experiments.scripts.e69d import DEVICE, base_rates, build_model  # noqa: PLC0415
+    from src.refinement.coarse_fine import (  # noqa: PLC0415
+        CHILDREN,
+        member,
+        to_device,
+    )
+
+    cfg = cfg | {k: v for k, v in cfg["rungs"][rung].items() if k in cfg}
+    scene = to_device(
+        load_scene(Path(cfg["root"]) / BEDROOM / f"{cfg['cache']}.npz"), DEVICE
+    )
+    model = build_model(cfg, base_rates([scene]))
+    model.load_state_dict(torch.load(Path(cfg["output_dir"]) / rung / "model.pt"))
+    model.eval()
+    logit, feats = model(scene)
+    n = len(logit)
+    target = torch.zeros(n, device=DEVICE)
+    target[scene.gt_voxels] = 1
+    has_input = torch.zeros(n, dtype=torch.bool, device=DEVICE)
+    has_input[scene.voxels] = True
+    coarse = torch.nn.functional.binary_cross_entropy_with_logits(
+        logit, target, reduction="none"
+    )
+    parents = scene.gt_voxels
+    child_logit, pos = model.subdivide(feats, parents)
+    keys = parents[:, None] * CHILDREN + torch.arange(CHILDREN, device=DEVICE)
+    occ, at = member(keys.reshape(-1), scene.gt_children)
+    child = (
+        torch.nn.functional.binary_cross_entropy_with_logits(
+            child_logit.reshape(-1), occ.float(), reduction="none"
+        )
+        .view(-1, CHILDREN)
+        .sum(1)
+    )
+    l1 = torch.zeros(len(parents) * CHILDREN, device=DEVICE)
+    l1[occ] = (pos.reshape(-1, 3)[occ] - scene.gt_offsets[at[occ]]).abs().mean(1)
+    l1 = l1.view(-1, CHILDREN).sum(1)
+    seen = has_input[parents]
+    rows = {}
+    for name, mask in (
+        ("GT voxels with input", seen),
+        ("GT voxels without input", ~seen),
+    ):
+        rows[name] = {
+            "voxels": int(mask.sum()),
+            "share_of_coarse_loss": float(coarse[parents][mask].sum() / coarse.sum()),
+            "share_of_child_loss": float(child[mask].sum() / child.sum()),
+            "share_of_l1": float(l1[mask].sum() / l1.sum()),
+            "coarse_recall": float((logit[parents][mask] > 0).float().mean()),
+        }
+    empty = target == 0
+    rows["empty voxels"] = {
+        "voxels": int(empty.sum()),
+        "share_of_coarse_loss": float(coarse[empty].sum() / coarse.sum()),
+        "with input, kept": float((logit[empty & has_input] > 0).float().mean()),
+    }
+    print(json.dumps(rows, indent=1))
+    # map: the slab through the middle, coarse + child loss per voxel
+    nx, ny, nz = scene.dims
+    total = coarse.clone()
+    total[parents] += child + l1
+    vol = total.view(nx, ny, nz)[:, ny // 2].float().cpu().numpy()
+    inp = has_input.view(nx, ny, nz)[:, ny // 2].cpu().numpy()
+    gtv = target.view(nx, ny, nz)[:, ny // 2].cpu().numpy() > 0
+    fig, axes = plt.subplots(1, 2, figsize=(16, 4.8), constrained_layout=True)
+    lo, cell = scene.lo.cpu().numpy(), scene.cell
+    ext = (lo[0], lo[0] + nx * cell, lo[2], lo[2] + nz * cell)
+    im = axes[0].imshow(
+        np.log10(vol.T + 1e-4),
+        origin="lower",
+        extent=ext,
+        cmap="magma",
+        vmin=-4,
+        vmax=1,
+    )
+    fig.colorbar(
+        im,
+        ax=axes[0],
+        label="log10 loss of the voxel (coarse + its children, nats + child units)",
+    )
+    axes[0].set_title(f"{rung}: loss per voxel, slab y = {ny // 2}")
+    rgb = np.ones((*gtv.shape, 3))
+    rgb[gtv & inp] = (0.2, 0.2, 0.2)
+    rgb[gtv & ~inp] = (0.1, 0.45, 0.85)
+    rgb[~gtv & inp] = (0.85, 0.35, 0.1)
+    axes[1].imshow(rgb.transpose(1, 0, 2), origin="lower", extent=ext)
+    axes[1].set_title(
+        "same slab: GT with input (dark), GT without input (blue), input without GT (orange)"
+    )
+    for a in axes:
+        a.set_xlabel("x (m)")
+        a.set_ylabel("z (m)")
+    fig.savefig(FIG / f"e69d_where_{rung}.jpg", dpi=90)
+
+
 def main() -> None:
     """Dispatch; see the module docstring."""
     command, cfg_path, *args = sys.argv[1:]
     cfg = yaml.safe_load(Path(cfg_path).read_text())
     if command == "data":
         data(cfg)
+    elif command == "where":
+        where(cfg, args[0])
     elif command == "curves":
         curves(cfg, args)
     else:

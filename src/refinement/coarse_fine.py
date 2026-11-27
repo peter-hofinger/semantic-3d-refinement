@@ -289,27 +289,35 @@ class VoxelEncoder(nn.Module):
         return segment_mean(F.relu(h), cu)
 
 
-def conv(c_in: int, c_out: int, stride: int = 1) -> nn.Sequential:
-    """One 3x3x3 convolution and a ReLU."""
-    return nn.Sequential(nn.Conv3d(c_in, c_out, 3, stride, 1), nn.ReLU())
+def conv(c_in: int, c_out: int, stride: int = 1, depth: int = 1) -> nn.Sequential:
+    """`depth` 3x3x3 convolutions, each with a ReLU; the first has the stride."""
+    layers = []
+    for i in range(depth):
+        layers += [
+            nn.Conv3d(c_in if i == 0 else c_out, c_out, 3, stride if i == 0 else 1, 1),
+            nn.ReLU(),
+        ]
+    return nn.Sequential(*layers)
 
 
 class CoarseFine(nn.Module):
     """Voxel encoder, 3-level 3D U-Net, coarse logit per voxel, fine head per parent."""
 
-    def __init__(self, width: int, widths: tuple[int, int, int], heads: int) -> None:
-        """Voxel feature width, U-Net widths per level, attention heads."""
+    def __init__(
+        self, width: int, widths: tuple[int, int, int], heads: int, depth: int = 1
+    ) -> None:
+        """Voxel feature width, U-Net widths per level, heads, convs per block."""
         super().__init__()
         w0, w1, w2 = widths
         self.encoder = VoxelEncoder(width, heads)
-        self.enc0 = conv(width + 1, w0)
-        self.down1, self.down2 = conv(w0, w1, 2), conv(w1, w2, 2)
-        self.mid = conv(w2, w2)
+        self.enc0 = conv(width + 1, w0, 1, depth)
+        self.down1, self.down2 = conv(w0, w1, 2, depth), conv(w1, w2, 2, depth)
+        self.mid = conv(w2, w2, 1, depth)
         self.up2, self.up1 = (
             nn.ConvTranspose3d(w2, w1, 2, 2),
             nn.ConvTranspose3d(w1, w0, 2, 2),
         )
-        self.dec1, self.dec0 = conv(2 * w1, w1), conv(2 * w0, w0)
+        self.dec1, self.dec0 = conv(2 * w1, w1, 1, depth), conv(2 * w0, w0, 1, depth)
         self.coarse = nn.Conv3d(w0, 1, 1)
         self.fine = nn.Sequential(
             nn.Linear(w0, 4 * w0), nn.ReLU(), nn.Linear(4 * w0, CHILDREN * 4)

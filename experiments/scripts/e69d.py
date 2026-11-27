@@ -129,7 +129,7 @@ class Latent(CoarseFine):
 
     def __init__(self, cfg: dict, voxels: int) -> None:
         """Build the full model's heads and a free code of width widths[0] per voxel."""
-        super().__init__(cfg["width"], tuple(cfg["widths"]), cfg["heads"])
+        super().__init__(cfg["width"], tuple(cfg["widths"]), cfg["heads"], cfg["depth"])
         self.codes = torch.nn.Parameter(0.1 * torch.randn(voxels, cfg["widths"][0]))
 
     def forward(self, _scene: GridScene) -> tuple[torch.Tensor, torch.Tensor]:
@@ -145,7 +145,9 @@ def build_model(cfg: dict, rates: tuple[float, float], voxels: int = 0) -> Coars
     if cfg.get("model") == "latent":
         model = Latent(cfg, voxels)
     else:
-        model = CoarseFine(cfg["width"], tuple(cfg["widths"]), cfg["heads"])
+        model = CoarseFine(
+            cfg["width"], tuple(cfg["widths"]), cfg["heads"], cfg["depth"]
+        )
     init_bias(model, *rates)
     return model.to(DEVICE)
 
@@ -279,7 +281,9 @@ def write_clouds(cfg: dict, rung: str, splits: list[str]) -> None:
     root = Path(cfg["root"])
     out = Path(cfg["output_dir"]) / rung
     state = torch.load(out / "model.pt", map_location=DEVICE)
-    model = CoarseFine(cfg["width"], tuple(cfg["widths"]), cfg["heads"]).to(DEVICE)
+    model = CoarseFine(
+        cfg["width"], tuple(cfg["widths"]), cfg["heads"], cfg["depth"]
+    ).to(DEVICE)
     model.load_state_dict(state)
     model.eval()
     scores = {}
