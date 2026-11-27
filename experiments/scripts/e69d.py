@@ -4,7 +4,9 @@
 `profile <cfg> <scene>`        times loading and a training step, separately (rung 2)
 `train <cfg> <rung>`           trains one rung; TensorBoard events, losses, scores, model
                                and the generated clouds go to runs/e69d/<rung>/
-`clouds <cfg> <rung> <split>`  writes a rung's clouds for `cloud_eval`, in Deja View's frame
+`clouds <cfg> <rung> <split>...` writes a rung's clouds (and the oracle's) for `cloud_eval`,
+                               in Deja View's frame, and runs/e69d/<rung>_eval.yaml
+`trivial <cfg> <split>...`     the loss of the base-rate model (rung 5's trivial baseline)
 
 Inputs are Deja View's pixels of the 20 views, lifted along its pinhole fit (`rays:
 pinhole`) and mapped into the world by the evaluation's alignment (Umeyama of its
@@ -41,6 +43,7 @@ from src.refinement.coarse_fine import (
     init_bias,
     load_scene,
     losses,
+    oracle_points,
     save_scene,
     to_device,
 )
@@ -200,6 +203,7 @@ def rung_scenes(cfg: dict, rung: dict) -> tuple[list[str], list[str]]:
 def train(cfg: dict, rung_name: str) -> None:
     """Train one rung; log every step; save scores, model and clouds."""
     rung = cfg["rungs"][rung_name]
+    cfg = cfg | {k: v for k, v in rung.items() if k in cfg}  # a rung's own settings
     out = Path(cfg["output_dir"]) / rung_name
     out.mkdir(parents=True, exist_ok=True)
     (out / "config.yaml").write_text(
@@ -236,7 +240,7 @@ def train(cfg: dict, rung_name: str) -> None:
         terms["total"].backward()
         opt.step()
         for k, v in terms.items():
-            writer.add_scalar(f"train/{k}", float(v), step)
+            writer.add_scalar(f"train/{k}", float(v.detach()), step)
         if vals:
             with torch.no_grad():
                 vterms = losses(model, to_device(rng.choice(vals), DEVICE))
@@ -245,6 +249,80 @@ def train(cfg: dict, rung_name: str) -> None:
     writer.close()
     torch.save(model.state_dict(), out / "model.pt")
     (out / "scores.json").write_text(json.dumps(log, indent=1))
+
+
+def write_clouds(cfg: dict, rung: str, splits: list[str]) -> None:
+    """Write the model's and the oracle's clouds in Deja View's frame; an eval config."""
+    root = Path(cfg["root"])
+    out = Path(cfg["output_dir"]) / rung
+    state = torch.load(out / "model.pt", map_location=DEVICE)
+    model = CoarseFine(cfg["width"], tuple(cfg["widths"]), cfg["heads"]).to(DEVICE)
+    model.load_state_dict(state)
+    model.eval()
+    scores = {}
+    for name in scenes_of(cfg, splits):
+        scene = to_device(load_scene(root / name / f"{cfg['cache']}.npz"), DEVICE)
+        align = np.load(root / name / f"{cfg['cache']}_align.npy")
+        to_dv = np.linalg.inv(align)
+        gt = scene.gt.cpu().numpy()
+        for tag, pts in (
+            (f"e69d-{rung}", generate(model, scene).cpu().numpy()),
+            ("e69d-oracle", oracle_points(scene).cpu().numpy()),
+        ):
+            dv = pts.astype(np.float64) @ to_dv[:3, :3].T + to_dv[:3, 3]
+            np.savez(root / name / f"{tag}_{cfg['views']}_cloud.npz", points=dv)
+            scores.setdefault(name, {})[tag] = chamfer_cm(pts, gt)
+        print(json.dumps({name: scores[name]}), flush=True)
+    (out / f"allview_{'_'.join(splits)}.json").write_text(json.dumps(scores, indent=1))
+    variants = [
+        {"name": "Déjà View", "kind": "pixels"},
+        {"name": "density q0.7", "kind": "cloud", "file": "e69c-density-q0.7"},
+        {"name": "oracle", "kind": "cloud", "file": "e69d-oracle"},
+        {"name": rung, "kind": "cloud", "file": f"e69d-{rung}"},
+    ]
+    eval_cfg = {
+        "output_dir": cfg["output_dir"],
+        "root": cfg["root"],
+        "dataset": cfg["split_file"],
+        "views": cfg["views"],
+        "backbone": cfg["backbone"],
+        "segmentation": "sam3image-nyu40-t0.3",
+        "vocabulary": "hypersim",
+        "variants": variants,
+    }
+    Path(cfg["output_dir"], f"{rung}_eval.yaml").write_text(
+        yaml.safe_dump(eval_cfg, sort_keys=False, allow_unicode=True)
+    )
+
+
+def trivial(cfg: dict, splits: list[str]) -> None:
+    """Print the loss of constant base-rate logits and centred points per scene."""
+    root = Path(cfg["root"])
+    names = scenes_of(cfg, splits)
+    rows = {}
+    for name in names:
+        scene = load_scene(root / name / f"{cfg['cache']}.npz")
+        rows[name] = trivial_loss(scene, base_rates([scene]))
+        print(name, json.dumps(rows[name]))
+    print(
+        "mean",
+        json.dumps(
+            {k: float(np.mean([r[k] for r in rows.values()])) for k in rows[names[0]]}
+        ),
+    )
+
+
+def trivial_loss(scene: GridScene, rates: tuple[float, float]) -> dict[str, float]:
+    """Loss terms of the model that outputs the base rates and child centres."""
+
+    def bce(p: float, rate: float) -> float:
+        return float(-(p * np.log(rate) + (1 - p) * np.log(1 - rate)))
+
+    n = float(np.prod(scene.dims))
+    coarse = bce(len(scene.gt_voxels) / n, rates[0])
+    child = bce(len(scene.gt_children) / (CHILDREN * len(scene.gt_voxels)), rates[1])
+    l1 = float((scene.gt_offsets - 0.5).abs().mean())
+    return {"coarse": coarse, "child": child, "l1": l1, "total": coarse + child + l1}
 
 
 def main() -> None:
@@ -258,6 +336,10 @@ def main() -> None:
         profile(cfg, args[0])
     elif command == "train":
         train(cfg, args[0])
+    elif command == "clouds":
+        write_clouds(cfg, args[0], args[1:])
+    elif command == "trivial":
+        trivial(cfg, args)
     else:
         raise SystemExit(__doc__)
 

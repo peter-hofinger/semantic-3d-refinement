@@ -24,6 +24,10 @@ eval_every: 100   # steps between output scores (Chamfer of the generated cloud 
 rungs:
   # rung 3: one sample, the bedroom
   overfit1: {train: [ai_006_007_cam_00], steps: 3000, val: false}
+  # rung 3 failed its bar (train loss 0.169 at step 3000, bar 0.01): the optimizer first, the same run at two other
+  # rates for 1000 steps (overfit1 had 0.2095 at step 1000); a rung's keys that the config has override it
+  overfit1_lr3e-4: {train: [ai_006_007_cam_00], steps: 1000, val: false, lr: 3.0e-4}
+  overfit1_lr3e-3: {train: [ai_006_007_cam_00], steps: 1000, val: false, lr: 3.0e-3}
   # rung 4: the three dev scenes
   overfit_dev: {train: [ai_010_007_cam_00, ai_006_007_cam_00, ai_044_001_cam_00], steps: 6000, val: false}
   # rung 5: n train scenes (evenly spaced in the split's order), a random val scene after every step
