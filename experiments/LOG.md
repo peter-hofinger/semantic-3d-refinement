@@ -7426,3 +7426,25 @@ Interim entry: the check that the plan puts before any table.
   cache keeps the 1 cm means for scoring). Bedroom: 86.1 k voxels, 1.27 M children (14.7 each). **Prediction:** child and L1 fall well under
   the floors above (child under 0.03, L1 under 0.05). This changes the user's "at most one point per 1 cm³" to "at most one point per child"
   (0.99 cm here, 0.7-2 cm across scenes), so it is a diagnostic until decided. The deeper net on the 1 cm target (`full_overfit1_w2d2`) runs first.
+
+## E69d, rung 3 summary: no configuration reaches the 0.01 loss bar; every run is at or below the floor a surface-knowing model would have; the gate is open for decision (issue #69, 27.11.2026)
+- **Runs on the full-size 20-view target** (bedroom; train loss terms, mean of the last 20 steps; output: Chamfer against the 1 cm target GT,
+  oracle 0.129, Déjà View 2.19; `e69d_curves_full_overfit1.jpg`, `e69d_curves_full_overfit1_w2d2_raw_overfit1.jpg`):
+
+  | run | model | targets | total | coarse | child | L1 | output cm |
+  |---|---|---|---|---|---|---|---|
+  | full_overfit1 | rung 0, 0.52 M, 3e-3, 2000 | 1 cm cubes | 0.171 | 0.0003 | 0.0705 | 0.100 | 0.260 |
+  | full_overfit1_w2d2 | 64/96/128, 2 conv/block, 3.56 M, 1e-3, 3000 | 1 cm cubes | 0.149 | 0.0001 | 0.055 | 0.095 | **0.244** |
+  | raw_overfit1 | rung 0, 0.52 M, 3e-3, 2000 | raw pixels, one median per child | 0.128 | 0.0002 | 0.040 | 0.088 | 0.384 (its own oracle 0.327) |
+
+- **Floors of the 1 cm cube target** for a model that knows the surface but not the cube grid: child 0.076 nats, L1 0.135. Both models are
+  below them (child 0.0705 / 0.055, L1 0.100 / 0.095): they know the surface and memorise part of the aliasing. Seven times the parameters
+  buys 0.016 nats of child loss and 0.005 of L1.
+- **Raw-pixel targets** remove the aliasing: child 0.0705 → 0.040 at the same model. The L1 does not move (0.100 → 0.088 child units, about
+  0.9 mm): it is sub-millimetre placement from inputs that are 1-2 cm off, which the net can only memorise (free codes on the all-view target:
+  0.038, still falling). Predictions (child under 0.03, L1 under 0.05): both wrong.
+- **Bar, quoted:** "loss reaches about 0 within minutes, output matches the target"; written before the run as train loss at most 0.01 and output
+  within 0.25 cm. The output part holds for `full_overfit1_w2d2` (0.244 cm), the loss part for no run. **Rung 3: not passed** as written.
+  What it was meant to rule out (targets, loss or optimizer bugs) is ruled out: zero loss at the oracle (test), occupancy fitted by free codes,
+  three target defects found and removed or measured (unseen surfaces, 504 px holes, cube aliasing), and the remaining loss sits at a measured
+  floor of the target. No rung 4 or 5 has run.
