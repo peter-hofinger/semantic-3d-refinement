@@ -134,9 +134,9 @@ class Latent(CoarseFine):
 
     def forward(self, _scene: GridScene) -> tuple[torch.Tensor, torch.Tensor]:
         """Coarse logits (V,) and the codes (V, w0) as the decoder features."""
-        return self.coarse.weight.view(
-            1, -1
-        ) @ self.codes.T + self.coarse.bias, self.codes
+        logit = self.codes @ self.coarse.weight.view(-1) + self.coarse.bias
+        assert logit.shape == (len(self.codes),)
+        return logit, self.codes
 
 
 def build_model(cfg: dict, rates: tuple[float, float], voxels: int = 0) -> CoarseFine:
