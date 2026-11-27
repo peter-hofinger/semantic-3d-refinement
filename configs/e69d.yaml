@@ -17,17 +17,20 @@ gt_cell: 0.01     # all-view ground truth: one mean point per occupied 1 cm cube
 width: 32               # voxel feature from the point encoder
 heads: 2                # attention heads in the encoder (head dim 16)
 widths: [32, 48, 64]    # U-Net channels per level (full, 1/2, 1/4 resolution)
-lr: 1.0e-3
+lr: 3.0e-3   # from rung 3's probes: 3e-3 reaches 1e-3's step-3000 loss at step 1000, same floor (overfit1_lr*)
 seed: 0
 eval_every: 100   # steps between output scores (Chamfer of the generated cloud against the all-view GT)
 
 rungs:
   # rung 3: one sample, the bedroom
-  overfit1: {train: [ai_006_007_cam_00], steps: 3000, val: false}
+  overfit1: {train: [ai_006_007_cam_00], steps: 3000, val: false, lr: 1.0e-3}
   # rung 3 failed its bar (train loss 0.169 at step 3000, bar 0.01): the optimizer first, the same run at two other
   # rates for 1000 steps (overfit1 had 0.2095 at step 1000); a rung's keys that the config has override it
   overfit1_lr3e-4: {train: [ai_006_007_cam_00], steps: 1000, val: false, lr: 3.0e-4}
   overfit1_lr3e-3: {train: [ai_006_007_cam_00], steps: 1000, val: false, lr: 3.0e-3}
+  # then the heads alone: a free code per voxel (DeepSDF's auto-decoder) in place of encoder and U-Net, same heads,
+  # same loss; at about 0 the heads can carry the targets and the U-Net's features are the limit
+  overfit1_latent: {train: [ai_006_007_cam_00], steps: 2000, val: false, model: latent}
   # rung 4: the three dev scenes
   overfit_dev: {train: [ai_010_007_cam_00, ai_006_007_cam_00, ai_044_001_cam_00], steps: 6000, val: false}
   # rung 5: n train scenes (evenly spaced in the split's order), a random val scene after every step

@@ -119,10 +119,33 @@ def prep_scene(cfg: dict, name: str) -> dict:
     }
 
 
-def build_model(cfg: dict, rates: tuple[float, float]) -> CoarseFine:
-    """Return the rung-0 model, biases at the base rates of the training scenes."""
+class Latent(CoarseFine):
+    """Diagnostic (rung 3): a free latent per voxel of one scene replaces encoder and U-Net.
+
+    The auto-decoder of DeepSDF (Park et al. 2019): if the same coarse and fine heads
+    fit the targets from free codes, they can carry them, and a failure of the full
+    model lies in the features the U-Net computes from the inputs.
+    """
+
+    def __init__(self, cfg: dict, voxels: int) -> None:
+        """Build the full model's heads and a free code of width widths[0] per voxel."""
+        super().__init__(cfg["width"], tuple(cfg["widths"]), cfg["heads"])
+        self.codes = torch.nn.Parameter(0.1 * torch.randn(voxels, cfg["widths"][0]))
+
+    def forward(self, _scene: GridScene) -> tuple[torch.Tensor, torch.Tensor]:
+        """Coarse logits (V,) and the codes (V, w0) as the decoder features."""
+        return self.coarse.weight.view(
+            1, -1
+        ) @ self.codes.T + self.coarse.bias, self.codes
+
+
+def build_model(cfg: dict, rates: tuple[float, float], voxels: int = 0) -> CoarseFine:
+    """Return the configured model, biases at the base rates of the training scenes."""
     torch.manual_seed(cfg["seed"])
-    model = CoarseFine(cfg["width"], tuple(cfg["widths"]), cfg["heads"])
+    if cfg.get("model") == "latent":
+        model = Latent(cfg, voxels)
+    else:
+        model = CoarseFine(cfg["width"], tuple(cfg["widths"]), cfg["heads"])
     init_bias(model, *rates)
     return model.to(DEVICE)
 
@@ -203,7 +226,7 @@ def rung_scenes(cfg: dict, rung: dict) -> tuple[list[str], list[str]]:
 def train(cfg: dict, rung_name: str) -> None:
     """Train one rung; log every step; save scores, model and clouds."""
     rung = cfg["rungs"][rung_name]
-    cfg = cfg | {k: v for k, v in rung.items() if k in cfg}  # a rung's own settings
+    cfg = cfg | {k: v for k, v in rung.items() if k in cfg or k == "model"}
     out = Path(cfg["output_dir"]) / rung_name
     out.mkdir(parents=True, exist_ok=True)
     (out / "config.yaml").write_text(
@@ -214,7 +237,7 @@ def train(cfg: dict, rung_name: str) -> None:
     load = lambda n: to_device(load_scene(root / n / f"{cfg['cache']}.npz"), DEVICE)  # noqa: E731
     scenes = [load(n) for n in names]
     vals = [load_scene(root / n / f"{cfg['cache']}.npz") for n in val_names]
-    model = build_model(cfg, base_rates(scenes))
+    model = build_model(cfg, base_rates(scenes), int(np.prod(scenes[0].dims)))
     opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
     writer = SummaryWriter(out)
     rng = random.Random(cfg["seed"])  # noqa: S311 - picks a val scene, not a secret
