@@ -33,9 +33,11 @@ Loss = BCE_coarse + BCE_child + L1, each a mean, weight 1. It is zero exactly at
 oracle (`oracle_points`): GT voxels, GT children, median points. The output is one point
 per child with logit > 0 in a voxel with logit > 0.
 
-Ground truth: every public frame of the trajectory (about 100, not only the 20 input
-views), lifted at full resolution and reduced to the mean point of every occupied
-1 cm cell (`all_view_gt`), so the target also covers what the 20 views miss.
+Ground truth (`full_res_gt`): the 20 input views (E69d's choice after rung 3; first all
+public frames of the trajectory, about 100), lifted at Hypersim's full 1024 x 768 and
+reduced to the mean point of every occupied 1 cm cube. Full size, not the 504 px the
+views are resampled to: at 504 px the pixel spacing on far surfaces nears 1 cm, and 22 %
+of the bedroom's surface children are then sampling holes no model can infer.
 """
 
 import dataclasses
@@ -73,11 +75,15 @@ def voxel_mean(points: np.ndarray, cell: float) -> np.ndarray:
     return out
 
 
-def all_view_gt(scene: HypersimScene, cell: float) -> np.ndarray:
-    """World points (M, 3) of every public frame's geometry, a mean per `cell` cube."""
+def full_res_gt(
+    scene: HypersimScene, cell: float, names: list[str] | None = None
+) -> np.ndarray:
+    """World points (M, 3) of the named frames (None: all), full size, 1 per cube."""
     k, _ = scene.intrinsics()
     parts = []
     for frame in scene.frames():
+        if names is not None and frame.name not in names:
+            continue
         _, depth, _ = frame_ground_truth(scene.load_labels(frame.frame_id), k)
         pts = lift(depth.astype(np.float64), k, frame.cam_to_world)[depth > 0]
         parts.append(voxel_mean(pts, cell))

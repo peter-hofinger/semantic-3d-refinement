@@ -6,12 +6,12 @@ views: views_n20_uniform_504
 backbone: dejaview_k16
 split_file: configs/hypersim.yaml
 output_dir: runs/e69d
-cache: e69d_r192_gt20_1cm   # <root>/<scene>/<cache>.npz, the grid, inputs and targets of a scene (all-view: e69d_r192_gt1cm)
+cache: e69d_r192_gt20full_1cm   # <root>/<scene>/<cache>.npz: grid, inputs, targets (e69d_r192_gt1cm: all, e69d_r192_gt20_1cm: input_504)
 
 # the representation, fixed by the issue's request of 27.11.2026
 resolution: 192   # voxels along the longest side of the 1-99 % box of the input points, padded 5 % per side
 gt_cell: 0.01     # ground truth: one mean point per occupied 1 cm cube
-gt_views: input   # GT of the 20 input views, what cloud_eval scores against (27.11., after rung 3); "all": every frame
+gt_views: input   # the 20 input views at full size (27.11.); "all": every frame; "input_504": the views' 504 px resample
 
 # rung 0: under 1 M parameters, one convolution per level and side (a normal 3D U-Net has two per level and four
 # levels), ReLU, no normalisation, no dropout; Adam at a constant rate, no weight decay, no augmentation
@@ -46,8 +46,12 @@ rungs:
   # rung 3 memorisation check: the same plus Fourier features of the voxel position (Positional in e69d.py)
   overfit1_pos: {train: [ai_006_007_cam_00], steps: 2000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, model: positional, bands: 8}
   # --- the targets switch to the 20-view GT (gt_views: input); rung 3 again, one change at a time ---
+  # (run on the 504 px target, cache e69d_r192_gt20_1cm, gt_views input_504; w2d2 stopped at step 312)
   gt20_overfit1: {train: [ai_006_007_cam_00], steps: 2000, val: false}
   gt20_overfit1_w2d2: {train: [ai_006_007_cam_00], steps: 3000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3}
+  # --- the 20 views at full size (gt_views: input, cache e69d_r192_gt20full_1cm): rung 3 again from the rung-0 model ---
+  full_overfit1: {train: [ai_006_007_cam_00], steps: 2000, val: false}
+  full_overfit1_w2d2: {train: [ai_006_007_cam_00], steps: 3000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3}
   # rung 4: the three dev scenes
   overfit_dev: {train: [ai_010_007_cam_00, ai_006_007_cam_00, ai_044_001_cam_00], steps: 6000, val: false}
   # rung 5: n train scenes (evenly spaced in the split's order), a random val scene after every step

@@ -11,7 +11,7 @@
 Inputs are Deja View's pixels of the 20 views, lifted along its pinhole fit (`rays:
 pinhole`) and mapped into the world by the evaluation's alignment (Umeyama of its
 pixels onto the 20-view GT pixels, `labeled.align_output`); the targets come from all
-frames of the trajectory (`coarse_fine.all_view_gt`).
+input views at full size (`coarse_fine.full_res_gt`, `gt_views` in the config).
 """
 
 import json
@@ -36,10 +36,10 @@ from src.refinement.coarse_fine import (
     CHILDREN,
     CoarseFine,
     GridScene,
-    all_view_gt,
     build_scene,
     chamfer_cm,
     conv,
+    full_res_gt,
     generate,
     init_bias,
     load_scene,
@@ -87,15 +87,16 @@ def prep_scene(cfg: dict, name: str) -> dict:
     rays = scene.rays[..., 3:].double().numpy().reshape(-1, 3) @ sr.T
     rays /= np.linalg.norm(rays, axis=1, keepdims=True)
     t0 = time.perf_counter()
-    if cfg["gt_views"] == "all":
+    if cfg["gt_views"] == "input_504":
+        gt = voxel_mean(truth.points, cfg["gt_cell"])
+    else:
         hs_cfg = load_config(Path(cfg["split_file"]))
         base, camera = name.rsplit("_cam_", 1)
         hs = HypersimScene(
             hs_cfg.data_root, hs_cfg.metadata_root, base, f"cam_{camera}"
         )
-        gt = all_view_gt(hs, cfg["gt_cell"])
-    else:
-        gt = voxel_mean(truth.points, cfg["gt_cell"])
+        names = None if cfg["gt_views"] == "all" else list(views.names)
+        gt = full_res_gt(hs, cfg["gt_cell"], names)
     t_gt = time.perf_counter() - t0
     grid = build_scene(
         world,

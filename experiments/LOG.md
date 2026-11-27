@@ -7394,3 +7394,21 @@ Interim entry: the check that the plan puts before any table.
   still above 0.01, because the L1 to a 1 cm-sampled GT inside 1 cm children is the slow term. **Refuting number:** (b) under 0.01.
 - **Then**, if rung 3 passes: rung 4 (dev, 5000 steps) and rung 5 (5, 10, 39 train scenes, val each step), `cloud_eval` on val against Déjà
   View, the density filter and the oracle. If it does not pass, the ladder stops at rung 3 and I ask.
+
+## E69d, rung 3 on the 20-view target at 504 px: not passed, and the target is at fault: 22 % of the surface children are sampling holes (issue #69, 27.11.2026)
+- **Run** (`gt20_overfit1`, rung-0 model, 3e-3, 2000 steps, bedroom; `e69d_curves_gt20_overfit1.jpg`): train loss 0.264 (coarse 0.0005, child
+  0.121, L1 0.143), output 0.425 cm against the target (oracle 0.129, Déjà View 2.19). Coarse keeps falling log-linearly; child and L1 are flat
+  from step 1000. The deeper net (`gt20_overfit1_w2d2`) was stopped at step 312 once the cause below was found. **Prediction:** fails, child and
+  L1 near 0.12: right.
+- **Cause:** the 20-view GT `cloud_eval` uses is Hypersim's depth sampled at the 504 x 378 pixels of the views. At that size the pixel spacing on
+  far surfaces nears 1 cm, the child size. Lifting the same 20 frames at Hypersim's full 1024 x 768 (scratch check, bedroom): the occupied voxels
+  agree (97.8 %), but only **77.8 %** of the full-size occupied children are occupied at 504 px (and 93.1 % of the 504 px children at full
+  size). A model that knew the surface but not the pixel grid would predict p = 0.78 on surface children: H(0.78) x 13.6 / 64 = **0.11 nats**, the
+  observed child floor (0.12). The rung-3 row of the ladder, "targets, loss or optimizer bug", applies: a target bug.
+- **Fix, within the 27.11. decision (the 20 input views, no other frame):** the same 20 frames lifted at full size (`gt_views: input`,
+  `coarse_fine.full_res_gt`, cache `e69d_r192_gt20full_1cm`): bedroom 1.91 M target points, 84.7 k voxels, 13.5 occupied children each.
+  `cloud_eval` keeps scoring against the 504 px pixels (unchanged).
+- **Rung 3 again, from the rung-0 model:** `full_overfit1` (3e-3, 2000 steps), then `full_overfit1_w2d2` (64/96/128, two convolutions per block,
+  1e-3, 3000 steps) if it fails. Bar unchanged (train loss 0.01, output within 0.25 cm of the target). **Prediction:** the child floor falls
+  from 0.12 to under 0.05 for the rung-0 model; the total stays above 0.01 (L1 about 0.1); the deeper net reaches about 0.05. **Refuting:** the
+  rung-0 model's child term stays above 0.1 (then the holes were not the floor).

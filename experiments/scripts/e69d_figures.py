@@ -207,7 +207,7 @@ def curves(cfg: dict, rungs: list[str]) -> None:
             if tag.startswith("chamfer_cm/"):
                 row[4].plot(x, y, marker=".", label=tag.split("/")[1])
         row[4].set_yscale("log")
-        row[4].set_title(f"{rung}: output Chamfer vs all-view GT (cm)")
+        row[4].set_title(f"{rung}: output Chamfer vs the target GT (cm)")
         row[4].set_xlabel("step")
         row[4].legend(fontsize=8)
     fig.savefig(FIG / f"e69d_curves_{'_'.join(rungs)}.jpg", dpi=80)
