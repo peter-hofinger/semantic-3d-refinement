@@ -39,6 +39,7 @@ from src.refinement.coarse_fine import (
     all_view_gt,
     build_scene,
     chamfer_cm,
+    conv,
     generate,
     init_bias,
     load_scene,
@@ -139,11 +140,43 @@ class Latent(CoarseFine):
         return logit, self.codes
 
 
+class Positional(CoarseFine):
+    """Diagnostic (rung 3): the full model plus Fourier features of each voxel's position.
+
+    NeRF's positional encoding (Mildenhall et al. 2020), sin and cos of 2^k pi c for
+    k < `bands` per normalised axis c. Voxels whose inputs are identical (empty space far
+    from every input point) become distinguishable, so the net can memorise a scene. At
+    about 0 loss, the input-only model's floor is information the inputs lack, not a
+    bug in targets, loss or optimizer (E98a closed its rung 3 the same way).
+    """
+
+    def __init__(self, cfg: dict) -> None:
+        """Build the configured model with `6 bands` more input channels."""
+        super().__init__(cfg["width"], tuple(cfg["widths"]), cfg["heads"], cfg["depth"])
+        self.bands = cfg["bands"]
+        self.enc0 = conv(
+            cfg["width"] + 1 + 6 * self.bands, cfg["widths"][0], 1, cfg["depth"]
+        )
+
+    def grid(self, scene: GridScene) -> torch.Tensor:
+        """Input grid with the position channels appended."""
+        g = super().grid(scene)
+        axes = [(torch.arange(n, device=g.device) + 0.5) / n for n in scene.dims]
+        c = torch.stack(torch.meshgrid(*axes, indexing="ij"))
+        freq = (2.0 ** torch.arange(self.bands, device=g.device)) * torch.pi
+        arg = (c[:, None] * freq[None, :, None, None, None]).flatten(0, 1)
+        return torch.cat(
+            [g, torch.sin(arg)[None].to(g.dtype), torch.cos(arg)[None].to(g.dtype)], 1
+        )
+
+
 def build_model(cfg: dict, rates: tuple[float, float], voxels: int = 0) -> CoarseFine:
     """Return the configured model, biases at the base rates of the training scenes."""
     torch.manual_seed(cfg["seed"])
     if cfg.get("model") == "latent":
         model = Latent(cfg, voxels)
+    elif cfg.get("model") == "positional":
+        model = Positional(cfg)
     else:
         model = CoarseFine(
             cfg["width"], tuple(cfg["widths"]), cfg["heads"], cfg["depth"]
@@ -228,7 +261,7 @@ def rung_scenes(cfg: dict, rung: dict) -> tuple[list[str], list[str]]:
 def train(cfg: dict, rung_name: str) -> None:
     """Train one rung; log every step; save scores, model and clouds."""
     rung = cfg["rungs"][rung_name]
-    cfg = cfg | {k: v for k, v in rung.items() if k in cfg or k == "model"}
+    cfg = cfg | {k: v for k, v in rung.items() if k in cfg or k in {"model", "bands"}}
     out = Path(cfg["output_dir"]) / rung_name
     out.mkdir(parents=True, exist_ok=True)
     (out / "config.yaml").write_text(

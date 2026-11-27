@@ -39,6 +39,11 @@ rungs:
   # there, 1.00 where seen), the child loss half there. Capacity, the plan's second change: two convolutions per block
   # (receptive field about doubled), on top of the doubled widths
   overfit1_w2d2: {train: [ai_006_007_cam_00], steps: 2000, val: false, widths: [64, 96, 128], depth: 2}
+  # w2d2 trained best of all to step 1400 (coarse 0.001 nats, output 0.212 cm), then spiked to ~100 and died: a flat line
+  # at the trivial loss, every ReLU off. 3e-3 came from the shallow net; one change, the rate back to 1e-3
+  overfit1_w2d2_lr1e-3: {train: [ai_006_007_cam_00], steps: 3000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3}
+  # rung 3 memorisation check: the same plus Fourier features of the voxel position (Positional in e69d.py)
+  overfit1_pos: {train: [ai_006_007_cam_00], steps: 2000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, model: positional, bands: 8}
   # rung 4: the three dev scenes
   overfit_dev: {train: [ai_010_007_cam_00, ai_006_007_cam_00, ai_044_001_cam_00], steps: 6000, val: false}
   # rung 5: n train scenes (evenly spaced in the split's order), a random val scene after every step
