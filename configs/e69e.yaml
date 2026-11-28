@@ -18,6 +18,7 @@ layers: 1
 wavelengths: [2.0, 5.04, 12.7, 32.0]   # RoPE, child units: geometric from 2 to 32 (a window is 16 wide)
 lr: 1.0e-3
 seed: 0
+recompute: false   # gradient checkpointing per layer: same gradients, less memory, a second forward pass
 budget: 262144     # tokens per training step (random windows of one scene) and per generation chunk
 eval_every: 100    # steps between output scores (Chamfer against the oracle cloud)
 
@@ -32,5 +33,5 @@ rungs:
   overfit_windows8_long: {train: [ai_006_007_cam_00], steps: 20000, eval_every: 1000, windows: 8}
   overfit1_w192: {train: [ai_006_007_cam_00], steps: 3000, eval_every: 250, width: 192, heads: 8}
   overfit1_w192_l4: {train: [ai_006_007_cam_00], steps: 3000, eval_every: 500, width: 192, heads: 8, layers: 4}
-  overfit1_w192_l8: {train: [ai_006_007_cam_00], steps: 3000, eval_every: 500, width: 192, heads: 8, layers: 8}
+  overfit1_w192_l8: {train: [ai_006_007_cam_00], steps: 2500, eval_every: 500, width: 192, heads: 8, layers: 8, recompute: true}   # 8 layers exceed 10 GB without recompute
 

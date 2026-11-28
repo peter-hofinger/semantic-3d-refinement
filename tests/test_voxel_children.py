@@ -180,3 +180,18 @@ def test_subset_keeps_its_windows_tokens_and_targets() -> None:
     )
     b = vc.batch_of(part, torch.arange(len(sel)))
     assert torch.equal(b.cu, full.cu) and torch.equal(b.pos, full.pos)
+
+
+def test_recompute_gives_the_same_gradients() -> None:
+    if not torch.cuda.is_available():
+        pytest.skip("varlen_attn needs CUDA")
+    scene = vc.to_device(toy_scene(), torch.device("cuda"))
+    b = vc.batch_of(scene, torch.arange(len(scene.windows), device="cuda"))
+    grads = []
+    for recompute in (False, True):
+        torch.manual_seed(0)
+        model = vc.FineStage(24, 1, 2, [2.0, 4.0, 8.0, 16.0], recompute=recompute)
+        model = model.cuda()
+        vc.losses(*model(scene, b), scene, b)["total"].backward()
+        grads.append(torch.cat([p.grad.flatten() for p in model.parameters()]))
+    assert torch.allclose(grads[0], grads[1], atol=1e-5)

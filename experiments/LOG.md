@@ -7585,3 +7585,6 @@ Interim entry: the check that the plan puts before any table.
     The child BCE falls fast (0.242 → 0.078); the distance slowly (0.278 → 0.210).
 - **Fourth and last diagnostic, `overfit1_w192_l8`:** 8 layers (3.56 M), 3000 steps, about 50 min. Prediction: total 0.20-0.25 (child about
   0.04, distance about 0.18), output 0.2-0.25 cm: still far from 0.01, which would close rung 3's gate after this run.
+  The first attempt ran out of the 10 GB at its first step. With gradient checkpointing per layer (`recompute`, Chen et al. 2016; the
+  same gradients, tested) the step takes 1.19 s at a peak of 4.6 GiB, so the run is cut to 2500 steps (about 55 min, under the 60-min
+  limit) and compared with the 4-layer run at step 2500 (total 0.30).

@@ -44,6 +44,7 @@ from scipy.spatial import cKDTree
 from torch import Tensor, nn
 from torch.nn import functional as F  # noqa: N812 - PyTorch's convention
 from torch.nn.attention.varlen import varlen_attn
+from torch.utils.checkpoint import checkpoint
 
 SIDE = 4  # children per voxel side and voxels per window side
 CHILDREN = SIDE**3
@@ -357,9 +358,18 @@ class Block(nn.Module):
 class FineStage(nn.Module):
     """Child and point tokens, layers per window, a logit and a point per child."""
 
-    def __init__(self, width: int, heads: int, layers: int, wavelengths: list) -> None:
-        """Width, heads, layers; RoPE wavelengths in child units, one per pair."""
+    def __init__(
+        self, width: int, heads: int, layers: int, wavelengths: list, *,
+        recompute: bool = False,
+    ) -> None:  # fmt: skip
+        """Width, heads, layers; RoPE wavelengths in child units, one per pair.
+
+        recompute: keep no activations inside a layer during training and recompute
+        them in the backward pass (gradient checkpointing, Chen et al. 2016); the same
+        gradients for a second forward pass, so deep models fit the GPU.
+        """
         super().__init__()
+        self.recompute = recompute
         assert width % heads == 0 and width // heads == 6 * len(wavelengths)
         self.register_buffer(
             "freqs", 2 * math.pi / torch.tensor(wavelengths, dtype=torch.float32)
@@ -385,7 +395,12 @@ class FineStage(nn.Module):
             x[b.child_at] = self.child_in(child).float()
             x[b.point_at] = self.point_in(scene.points[b.point]).float()
             for block in self.blocks:
-                x = block(x, b.pos, self.freqs, b.cu)
+                if self.recompute and self.training:
+                    x = checkpoint(
+                        block, x, b.pos, self.freqs, b.cu, use_reentrant=False
+                    )
+                else:
+                    x = block(x, b.pos, self.freqs, b.cu)
             out = self.head(self.norm(x[b.child_at])).float()
         return out[..., 0], torch.sigmoid(out[..., 1:])
 

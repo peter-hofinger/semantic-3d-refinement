@@ -141,7 +141,13 @@ def scale_of(scene: ChildScene) -> float:
 def build_model(cfg: dict, rate: float) -> FineStage:
     """Build a config's fine stage, its child logit at the base rate."""
     torch.manual_seed(cfg["seed"])
-    model = FineStage(cfg["width"], cfg["heads"], cfg["layers"], cfg["wavelengths"])
+    model = FineStage(
+        cfg["width"],
+        cfg["heads"],
+        cfg["layers"],
+        cfg["wavelengths"],
+        recompute=cfg["recompute"],
+    )
     init_bias(model, rate)
     return model.to(DEVICE)
 
