@@ -7494,4 +7494,10 @@ Interim entry: the check that the plan puts before any table.
   and child about 0.04: the fine head maps one voxel feature to 64 points, and placement under 1 mm in a 4.6 cm child needs more than it gets.
   **Refuting number:** L1 under 0.04. If refuted, sharing three scenes in 1000 steps each was the limit (more steps, ask first); if not, the
   fine head is the next single change.
+- **Result (`overfit044`, 29 min; `e69d_curves_overfit044.jpg`).** Train terms, mean of 20 steps at steps 1000 / 2000 / 3000: child 0.036 /
+  0.041 / 0.025 (floor 0.010), L1 0.078 / 0.078 / 0.075 (floor 0.022), coarse 0.0009; output 1.256 cm (oracle 1.058, bar 2.116). With every step
+  on one scene the child loss halves against rung 4 (0.052 → 0.025) and still falls; the L1 barely moves (0.083 → 0.075) and is flat from step
+  1000 on. **Prediction** (L1 0.06-0.08): right. **Refuting number** (L1 under 0.04): not met. The L1 is bound by the model: the fine head
+  places every child's point from the parent's single feature, a mean over the voxel's points, which keeps little of where inside the voxel
+  the surface lies. Four loss spikes (steps 800, 1370, 1880, 2520), each recovered within 200-400 steps: the instability of rung 4 again.
 
