@@ -7569,3 +7569,13 @@ Interim entry: the check that the plan puts before any table.
   falling; pass if the distance reaches 0.01. `overfit1_w192`: the bedroom with width 192 (8 heads of 24; 0.45 M parameters), 3000 steps:
   capacity, the first change the plan names. Prediction: windows8 reaches 0.01-0.02 by step 20 000; w192 ends at total 0.45-0.5, a small
   gain, since the bedroom needs about 13 M parameters to memorise.
+- **Diagnostic results** (`e69e_curves_overfit_windows8_long_overfit1_w192.jpg`):
+  - `overfit_windows8_long` (10 min): total 0.152 / 0.072 / 0.045 / 0.022 / 0.018 / 0.0128 at steps 1k / 3k / 5k / 10k / 15k / 20k (child
+    under 0.0001 from step 10k; all of it is the distance), output 0.016 cm against the oracle with exactly the oracle's 2 705 points.
+    No plateau: the loss keeps falling towards 0 and the output matches the target, so targets, loss and optimiser work. Prediction
+    (0.01-0.02): right. The literal 0.01 is not reached in 20 000 steps; the curve is still falling.
+  - `overfit1_w192` (0.45 M parameters, 10 min): total 0.630 / 0.562 / 0.504 / 0.469 at steps 500 / 1000 / 2000 / 3000 (child 0.203,
+    distance 0.266), output 0.528 cm. Prediction (0.45-0.5): right. Four times the parameters: 0.521 → 0.469.
+- **Third diagnostic, `overfit1_w192_l4`:** the same with 4 layers (1.8 M parameters), 3000 steps, about 30 min: the slope of loss against
+  parameters. Prediction: total 0.38-0.43, output 0.35-0.45 cm; the bar stays out of reach, as the capacity estimate (about 13 M
+  parameters to memorise the bedroom) says.
