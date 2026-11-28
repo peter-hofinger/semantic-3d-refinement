@@ -24,6 +24,12 @@ lr: 3.0e-3   # from rung 3's probes: 3e-3 reaches 1e-3's step-3000 loss at step 
 seed: 0
 eval_every: 100   # steps between output scores (Chamfer of the generated cloud against the all-view GT)
 
+# floors of the 1 cm cube target for a model that knows the surface (LOG, 28.11.2026): rung 4's bar; dashed in the curves
+floors:
+  ai_006_007_cam_00: {coarse: 0.01, child: 0.076, l1: 0.135, oracle_cm: 0.139}
+  ai_010_007_cam_00: {coarse: 0.01, child: 0.120, l1: 0.079, oracle_cm: 0.453}
+  ai_044_001_cam_00: {coarse: 0.01, child: 0.010, l1: 0.022, oracle_cm: 1.058}
+
 rungs:
   # rung 3: one sample, the bedroom
   overfit1: {train: [ai_006_007_cam_00], steps: 3000, val: false, lr: 1.0e-3}
@@ -60,7 +66,8 @@ rungs:
   # rung 4: the three dev scenes, with rung 3's best model (w2d2 at 1e-3); 3000 steps to stay under the 30-min job limit,
   # scores every 250 steps (each scores three clouds)
   overfit_dev: {train: [ai_010_007_cam_00, ai_006_007_cam_00, ai_044_001_cam_00], steps: 3000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, eval_every: 250}
-  # rung 5: n train scenes (evenly spaced in the split's order), a random val scene after every step
-  n5: {train: 5, steps: 6000, val: true}
-  n10: {train: 10, steps: 6000, val: true}
-  n39: {train: 0, steps: 6000, val: true}   # 0: every train scene with a cache
+  # rung 5: n train scenes (evenly spaced in the split's order), a random val scene after every step; rung 4's model;
+  # 2400 steps keep each job under 30 min (about 0.7 s per step with the val pass and the per-step transfer)
+  n5: {train: 5, steps: 2400, val: true, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, eval_every: 400}
+  n10: {train: 10, steps: 2400, val: true, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, eval_every: 400}
+  n39: {train: 0, steps: 2400, val: true, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, eval_every: 400}   # 0: every cached train scene

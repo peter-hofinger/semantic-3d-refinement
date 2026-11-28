@@ -167,6 +167,25 @@ def scalars(path: Path) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     }
 
 
+def curve_series(
+    s: dict[str, tuple[np.ndarray, np.ndarray]], term: str, train: list[str] | int
+) -> list[tuple[str, str, np.ndarray, np.ndarray]]:
+    """(label, colour, steps, values): train split per scene when a rung trains on a few named scenes."""
+    out = []
+    if f"train/{term}" in s:
+        x, y = s[f"train/{term}"]
+        if isinstance(train, list) and len(train) > 1:
+            out += [
+                (name, f"C{i}", x[i :: len(train)], y[i :: len(train)])
+                for i, name in enumerate(train)
+            ]
+        else:
+            out.append(("train", "tab:blue", x, y))
+    if f"val/{term}" in s:
+        out.append(("val", "tab:red", *s[f"val/{term}"]))
+    return out
+
+
 def curves(cfg: dict, rungs: list[str]) -> None:
     """Train (and val) loss terms and the output Chamfer of each rung, log scale."""
     fig, axes = plt.subplots(
@@ -178,18 +197,20 @@ def curves(cfg: dict, rungs: list[str]) -> None:
     )
     for row, rung in zip(axes, rungs, strict=True):
         s = scalars(Path(cfg["output_dir"]) / rung)
+        train = cfg["rungs"][rung]["train"]
         for ax, term in zip(row[:4], ("total", "coarse", "child", "l1"), strict=True):
-            for split, colour in (("train", "tab:blue"), ("val", "tab:red")):
-                if f"{split}/{term}" in s:
-                    x, y = s[f"{split}/{term}"]
-                    ax.plot(x, y, c=colour, alpha=0.25, lw=0.5)
-                    k = max(1, len(y) // 100)
-                    ax.plot(
-                        x[k - 1 :],
-                        np.convolve(y, np.ones(k) / k, "valid"),
-                        c=colour,
-                        label=f"{split} (mean of {k})",
-                    )
+            for label, colour, x, y in curve_series(s, term, train):
+                ax.plot(x, y, c=colour, alpha=0.25, lw=0.5)
+                k = max(1, len(y) // 100)
+                ax.plot(
+                    x[k - 1 :],
+                    np.convolve(y, np.ones(k) / k, "valid"),
+                    c=colour,
+                    label=f"{label} (mean of {k})",
+                )
+                floor = cfg.get("floors", {}).get(label, {}).get(term)
+                if floor is not None:
+                    ax.axhline(floor, c=colour, ls="--", lw=1)
             ax.set_yscale("log")
             ax.set_title(
                 f"{rung}: {term}"
@@ -205,9 +226,15 @@ def curves(cfg: dict, rungs: list[str]) -> None:
             ax.legend(fontsize=8)
         for tag, (x, y) in s.items():
             if tag.startswith("chamfer_cm/"):
-                row[4].plot(x, y, marker=".", label=tag.split("/")[1])
+                name = tag.split("/")[1]
+                (line,) = row[4].plot(x, y, marker=".", label=name)
+                oracle = cfg.get("floors", {}).get(name, {}).get("oracle_cm")
+                if oracle is not None:
+                    row[4].axhline(2 * oracle, c=line.get_color(), ls="--", lw=1)
         row[4].set_yscale("log")
-        row[4].set_title(f"{rung}: output Chamfer vs the target GT (cm)")
+        row[4].set_title(
+            f"{rung}: output Chamfer vs the target GT (cm); dashed: 2x oracle"
+        )
         row[4].set_xlabel("step")
         row[4].legend(fontsize=8)
     fig.savefig(FIG / f"e69d_curves_{'_'.join(rungs)}.jpg", dpi=80)

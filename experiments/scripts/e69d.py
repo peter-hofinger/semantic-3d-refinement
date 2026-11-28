@@ -273,7 +273,7 @@ def rung_scenes(cfg: dict, rung: dict) -> tuple[list[str], list[str]]:
 
 
 def train(cfg: dict, rung_name: str) -> None:
-    """Train one rung; log every step; save scores, model and clouds."""
+    """Train one rung; log every step; save scores and model; scenes wait on the CPU (39 exceed the GPU)."""
     rung = cfg["rungs"][rung_name]
     cfg = cfg | {k: v for k, v in rung.items() if k in cfg or k in {"model", "bands"}}
     out = Path(cfg["output_dir"]) / rung_name
@@ -283,8 +283,7 @@ def train(cfg: dict, rung_name: str) -> None:
     )
     names, val_names = rung_scenes(cfg, rung)
     root = Path(cfg["root"])
-    load = lambda n: to_device(load_scene(root / n / f"{cfg['cache']}.npz"), DEVICE)  # noqa: E731
-    scenes = [load(n) for n in names]
+    scenes = [load_scene(root / n / f"{cfg['cache']}.npz") for n in names]
     vals = [load_scene(root / n / f"{cfg['cache']}.npz") for n in val_names]
     model = build_model(cfg, base_rates(scenes), int(np.prod(scenes[0].dims)))
     opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
@@ -301,14 +300,14 @@ def train(cfg: dict, rung_name: str) -> None:
         if step % cfg["eval_every"] == 0:
             row = {"step": step, "seconds": time.perf_counter() - t_start}
             for n, s in zip(names[:3], scenes[:3], strict=False):
-                row[n] = score(model, s)
+                row[n] = score(model, to_device(s, DEVICE))
                 writer.add_scalar(f"chamfer_cm/{n}", row[n]["chamfer_cm"], step)
             log.append(row)
             print(json.dumps(row))
         if step == rung["steps"]:
             break
         opt.zero_grad(set_to_none=True)
-        terms = losses(model, scenes[i])
+        terms = losses(model, to_device(scenes[i], DEVICE))
         terms["total"].backward()
         opt.step()
         for k, v in terms.items():

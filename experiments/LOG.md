@@ -7471,3 +7471,22 @@ Interim entry: the check that the plan puts before any table.
   under 1 mm in child units that are 5 cm wide, which memorisation does not reach in 1000 steps. **Refuting number:** all three under their
   floors. If curves still fall at step 3000, the job limit is the reason, and a longer run needs asking first.
 
+## E69d, rung 4 (dev, three scenes): not passed; each scene misses at least one bar, and the L1 sits near 0.1 child units on all three whatever their floor (issue #69, 28.11.2026)
+- **Run** (`overfit_dev`, w2d2 3.56 M, 1e-3, 3000 steps = 1000 per scene, 26 min; `e69d_curves_overfit_dev.jpg`, train terms split per scene,
+  dashed: each scene's floor and twice its oracle). Train terms, mean of each scene's last 20 steps; output at step 3000:
+
+  | scene | coarse (bar 0.01) | child (floor) | L1 (floor) | output cm (bar = 2x oracle) | verdict |
+  |---|---|---|---|---|---|
+  | ai_006_007 | 0.0024 | 0.086 (0.076) | 0.111 (0.135) | 0.295 (0.278) | child, output miss |
+  | ai_010_007 | 0.0006 | 0.048 (0.120) | 0.100 (0.079) | 0.557 (0.906) | L1 misses |
+  | ai_044_001 | 0.0016 | 0.052 (0.010) | 0.083 (0.022) | 1.329 (2.116) | child, L1 miss |
+
+  The three outputs differ (one model, three scenes). **Rung 4: not passed.**
+- **Predictions:** bedroom child about 0.07 and output about 0.3 cm: child wrong (0.086), output right (0.295). ai_044_001 misses its floors:
+  right. Refuting number (all three under their floors): not met.
+- **What the curves show:** (1) all terms spike together at step 1800 (child 0.05 → 0.4) and take about 800 steps to get back under their
+  pre-spike level: the deeper net is unstable at 1e-3 too, as it was at 3e-3 (rung 3), only later. (2) Every term still falls at step 3000,
+  slowly: bedroom child 0.092 at step 1500 → 0.086, L1 0.116 → 0.111. (3) The L1 lands at 0.08-0.11 child units on all three scenes,
+  although their floors range 0.022-0.135 and their children 1.0-4.6 cm: it tracks the model, not the target. On ai_044_001 that is 3.8 mm in a
+  4.6 cm child, where the target would allow 1 mm.
+
