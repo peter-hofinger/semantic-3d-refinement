@@ -1,0 +1,479 @@
+"""Points in the children of oracle voxels, from Deja View's points (issue #69, E69e).
+
+The fine stage of issue #69's generator, trained apart from the occupancy model so the
+two stages' errors stay separate: the parents are the voxels that hold a ground-truth
+point (the oracle), and the stage only places points inside them.
+
+Frame and grid: Deja View's 20 views lifted by its raw ray map, x = o + d r, in its own
+frame. The grid is the min-max box of those points, no padding (a stray point costs
+resolution, a percentile box drops real surface), with `resolution` cubic voxels along
+its longest side and every side rounded up to a multiple of 4, so windows of 4^3 voxels
+tile it. The ground truth enters by the inverse of the evaluation's Umeyama Sim(3).
+
+Targets: every voxel has 4^3 = 64 children. A child is occupied if it holds a GT point
+(every pixel of the 20 views at full size, no reduction); its target is the GT point
+g* nearest the child's centre c. For lambda in (0, 1), min_g |p - g| + lambda |p - c|
+>= lambda |g* - c| with equality at p = g* (triangle inequality), so g* is the exact
+optimum of "the nearest GT point with a pull to the centre", fixed and zero-loss.
+
+Tokens: one sequence per window of 4^3 voxels, holding a token per child of its parents
+(the parent's 20 statistics, `voxel_stats`, and the child centre's position) and a token
+per Deja View point in the window (position, colour, standardised log confidence, ray
+direction). Pre-norm transformer layers (Vaswani et al. 2017) attend inside each window
+with `torch.nn.attention.varlen.varlen_attn` on the packed windows, whose lengths vary
+with their parents and points (windowed attention as in Swin, Liu et al. 2021). Queries
+and keys are rotated by their position (3D RoPE, Su et al. 2021), so scores depend on
+relative position only; positions are inputs too, as RoPE leaves the values unrotated
+and a child must know where a point lies relative to itself to place its own.
+
+Output per child: a logit and a point p = child_min + child_size sigmoid(o), which never
+leaves its child. Loss = BCE over every child of the batch's parents + |p - g*|_2 in
+child units over the occupied ones, each a mean, weight 1. The distance is unsquared
+because the evaluation's Chamfer is: its minimiser under uncertainty is the geometric
+median, robust to a child that spans two surfaces, and its gradient keeps unit length
+up to the target.
+"""
+
+import dataclasses
+import math
+from pathlib import Path
+
+import numpy as np
+import torch
+from scipy.spatial import cKDTree
+from torch import Tensor, nn
+from torch.nn import functional as F  # noqa: N812 - PyTorch's convention
+from torch.nn.attention.varlen import varlen_attn
+
+SIDE = 4  # children per voxel side and voxels per window side
+CHILDREN = SIDE**3
+STATS = 20  # statistics per voxel, `voxel_stats`
+POINT_FEATURES = 10  # position in the window (3), colour (3), log confidence, ray (3)
+WINDOW = SIDE * SIDE  # window side in child units
+MAX_SEQUENCES = 65535  # varlen_attn puts sequences on CUDA's grid y axis, 2^16 - 1
+
+
+def grid_of(points: np.ndarray, resolution: int) -> tuple[np.ndarray, float, tuple]:
+    """Corner, voxel side and voxel counts of the min-max box of points (N, 3)."""
+    assert points.ndim == 2 and points.shape[1] == 3 and resolution % SIDE == 0  # noqa: PLR2004
+    lo = points.min(0)
+    extent = points.max(0) - lo
+    cell = float(extent.max()) / resolution
+    n = np.maximum(np.ceil(extent / cell - 1e-6), 1)
+    dims = tuple(int(SIDE * math.ceil(k / SIDE)) for k in n)
+    assert max(dims) == resolution, dims
+    return lo, cell, dims
+
+
+def voxel_of(g: np.ndarray, dims: tuple) -> np.ndarray:
+    """Integer voxel (N, 3) of grid coordinates (N, 3); the far faces join the last."""
+    return np.clip(np.floor(g), 0, np.array(dims) - 1).astype(np.int64)
+
+
+def flat(ijk: np.ndarray, dims: tuple) -> np.ndarray:
+    """Flat index (N,) of integer coordinates (N, 3), (i ny + j) nz + k."""
+    return (ijk[:, 0] * dims[1] + ijk[:, 1]) * dims[2] + ijk[:, 2]
+
+
+def unflat(index: np.ndarray, dims: tuple) -> np.ndarray:
+    """Integer coordinates (N, 3) of flat indices (N,)."""
+    return np.stack(
+        [index // (dims[1] * dims[2]), index // dims[2] % dims[1], index % dims[2]], 1
+    )
+
+
+def voxel_stats(  # noqa: PLR0913, PLR0917 - the per-point arrays of one scene, named
+    g: np.ndarray, view: np.ndarray, color: np.ndarray, conf: np.ndarray,
+    rays: np.ndarray, parents: np.ndarray, dims: tuple, views: int,
+) -> np.ndarray:  # fmt: skip
+    """Return the 20 statistics (G, 20) of the points in each parent voxel (G,).
+
+    log(1 + n); empty flag; mean offset in the voxel - 0.5 (3); covariance of the
+    offsets / (1/12), a uniform voxel's variance (xx, yy, zz, xy, xz, yz); mean colour
+    - 0.5 (3); mean and std of the standardised log confidence; mean ray direction (3,
+    unnormalised: its length is how much the rays agree); distinct views / views.
+    """
+    assert g.shape == color.shape == rays.shape
+    assert conf.shape == view.shape == (len(g),)
+    ijk = voxel_of(g, dims)
+    pos = np.searchsorted(parents, flat(ijk, dims)).clip(max=len(parents) - 1)
+    keep = parents[pos] == flat(ijk, dims)
+    pos, off = pos[keep], (g - ijk)[keep]
+    n = np.bincount(pos, minlength=len(parents)).astype(np.float64)
+
+    def mean(x: np.ndarray) -> np.ndarray:
+        """Mean (G, C) of rows x (N, C) per parent, 0 where a parent has none."""
+        sums = [np.bincount(pos, x[:, i], len(parents)) for i in range(x.shape[1])]
+        return np.stack(sums, 1) / np.maximum(n, 1)[:, None]
+
+    mo = mean(off)
+    pairs = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)]
+    cov = mean(np.stack([off[:, a] * off[:, b] for a, b in pairs], 1))
+    cov -= np.stack([mo[:, a] * mo[:, b] for a, b in pairs], 1)
+    c = conf[keep][:, None]
+    mc = mean(c)
+    sc = np.sqrt(np.maximum(mean(c**2) - mc**2, 0))
+    distinct = np.unique(pos * views + view[keep]) // views
+    occupied = n > 0
+    out = np.concatenate(
+        [
+            np.log1p(n)[:, None],
+            (~occupied)[:, None],
+            np.where(occupied[:, None], mo - 0.5, 0),
+            12 * cov,
+            np.where(occupied[:, None], mean(color[keep]) - 0.5, 0),
+            mc,
+            sc,
+            mean(rays[keep]),
+            np.bincount(distinct, minlength=len(parents))[:, None] / views,
+        ],
+        1,
+    ).astype(np.float32)
+    assert out.shape == (len(parents), STATS) and np.isfinite(out).all()
+    return out
+
+
+def child_targets(g: np.ndarray, dims: tuple) -> tuple[np.ndarray, ...]:
+    """Parents (G,), sorted child keys (C,) and targets (C, 3) of GT grid coordinates.
+
+    A key is voxel * 64 + child; a target is the child's GT point nearest its centre, in
+    child units [0, 1]^3. GT outside the box is dropped.
+    """
+    g = g[((g >= 0) & (g <= np.array(dims))).all(1)]
+    ijk = voxel_of(g, dims)
+    within = (g - ijk) * SIDE
+    sub = np.clip(np.floor(within), 0, SIDE - 1).astype(np.int64)
+    local = within - sub
+    key = flat(ijk, dims) * CHILDREN + (sub[:, 0] * SIDE + sub[:, 1]) * SIDE + sub[:, 2]
+    order = np.lexsort((np.linalg.norm(local - 0.5, axis=1), key))
+    keys, first = np.unique(key[order], return_index=True)
+    return np.unique(keys // CHILDREN), keys, local[order][first].astype(np.float32)
+
+
+@dataclasses.dataclass(frozen=True)
+class ChildScene:
+    """One scene's tokens and targets, by window; windows hold at least one parent."""
+
+    lo: Tensor  # (3,) float64 grid corner, Deja View's frame
+    cell: float  # voxel side
+    dims: tuple[int, int, int]
+    align: Tensor  # (4, 4) float64 Deja View -> GT frame, s R | t
+    windows: Tensor  # (W,) flat window index (window grid dims // 4), sorted
+    par_cu: Tensor  # (W + 1,) parents of each window
+    parents: Tensor  # (G,) flat voxel index, by window then voxel
+    stats: Tensor  # (G, 20)
+    pt_cu: Tensor  # (W + 1,) points of each window
+    points: Tensor  # (P, 10) position in the window / 16 - 0.5, colour, conf, ray
+    keys: Tensor  # (C,) sorted voxel * 64 + child of every occupied child
+    targets: Tensor  # (C, 3) target point in its child, [0, 1]^3
+
+
+def build_scene(  # noqa: PLR0913, PLR0917 - the arrays of one scene, named
+    points: np.ndarray, view: np.ndarray, color: np.ndarray, log_conf: np.ndarray,
+    rays: np.ndarray, gt: np.ndarray, align: np.ndarray, *, resolution: int,
+) -> ChildScene:  # fmt: skip
+    """Grid, tokens and targets of one scene; points and gt in Deja View's frame."""
+    assert points.shape == color.shape == rays.shape and gt.shape[1] == 3  # noqa: PLR2004
+    lo, cell, dims = grid_of(points, resolution)
+    g = (points - lo) / cell
+    conf = (log_conf - log_conf.mean()) / log_conf.std()
+    parents, keys, targets = child_targets((gt - lo) / cell, dims)
+    stats = voxel_stats(g, view, color, conf, rays, parents, dims, int(view.max()) + 1)
+    wdims = tuple(d // SIDE for d in dims)
+    p_win = flat(unflat(parents, dims) // SIDE, wdims)
+    order = np.lexsort((parents, p_win))
+    windows, p_count = np.unique(p_win[order], return_counts=True)
+    ijk = voxel_of(g, dims)
+    q_win = flat(ijk // SIDE, wdims)
+    pos = np.searchsorted(windows, q_win).clip(max=len(windows) - 1)
+    keep = windows[pos] == q_win
+    q_order = np.argsort(pos[keep], kind="stable")
+    q_count = np.bincount(pos[keep], minlength=len(windows))
+    origin = ijk[keep] // SIDE * SIDE
+    feats = np.concatenate(
+        [
+            (g[keep] - origin) / SIDE - 0.5,
+            color[keep] - 0.5,
+            conf[keep][:, None],
+            rays[keep],
+        ],
+        1,
+    )[q_order].astype(np.float32)
+    cu = lambda c: torch.from_numpy(np.concatenate([[0], np.cumsum(c)]))  # noqa: E731
+    return ChildScene(
+        torch.from_numpy(lo),
+        cell,
+        dims,
+        torch.from_numpy(align),
+        torch.from_numpy(windows),
+        cu(p_count),
+        torch.from_numpy(parents[order]),
+        torch.from_numpy(stats[order]),
+        cu(q_count),
+        torch.from_numpy(feats),
+        torch.from_numpy(keys),
+        torch.from_numpy(targets),
+    )
+
+
+def save_scene(scene: ChildScene, path: Path) -> None:
+    """Write a scene as one npz."""
+    np.savez(
+        path,
+        **{
+            f.name: np.asarray(getattr(scene, f.name))
+            for f in dataclasses.fields(ChildScene)
+        },
+    )
+
+
+def load_scene(path: Path) -> ChildScene:
+    """Read a scene written by `save_scene`."""
+    with np.load(path) as z:
+        return ChildScene(
+            **{
+                f.name: torch.from_numpy(z[f.name])
+                for f in dataclasses.fields(ChildScene)
+                if f.name not in {"cell", "dims"}
+            },
+            cell=float(z["cell"]),
+            dims=tuple(int(d) for d in z["dims"]),
+        )
+
+
+def to_device(scene: ChildScene, device: torch.device) -> ChildScene:
+    """Return the scene with its tensors on a device."""
+    return dataclasses.replace(
+        scene,
+        **{
+            f.name: getattr(scene, f.name).to(device)
+            for f in dataclasses.fields(ChildScene)
+            if isinstance(getattr(scene, f.name), Tensor)
+        },
+    )
+
+
+def ranges(start: Tensor, count: Tensor) -> Tensor:
+    """Concatenated aranges start[i] + [0, count[i]) as one index (sum count,)."""
+    offset = torch.cumsum(count, 0) - count
+    return torch.repeat_interleave(start - offset, count) + torch.arange(
+        int(count.sum()), device=count.device
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class Batch:
+    """Packed windows: parents and points taken, where each token sits, positions."""
+
+    parent: Tensor  # (B,) rows of scene.parents
+    point: Tensor  # (Q,) rows of scene.points
+    child_at: Tensor  # (B, 64) token of each child
+    point_at: Tensor  # (Q,) token of each point
+    pos: Tensor  # (T, 3) position in the window, child units
+    cu: Tensor  # (S + 1,) int32 window boundaries
+
+
+def tokens_per_window(scene: ChildScene) -> Tensor:
+    """Sequence length (W,) of each window: 64 per parent plus its points."""
+    return CHILDREN * scene.par_cu.diff() + scene.pt_cu.diff()
+
+
+def batch_of(scene: ChildScene, sel: Tensor) -> Batch:
+    """Pack the selected windows (S,) of a scene, children first in each window."""
+    n_par = scene.par_cu[sel + 1] - scene.par_cu[sel]
+    n_pt = scene.pt_cu[sel + 1] - scene.pt_cu[sel]
+    lengths = CHILDREN * n_par + n_pt
+    cu = torch.cat([lengths.new_zeros(1), torch.cumsum(lengths, 0)])
+    dev = sel.device
+    parent = ranges(scene.par_cu[sel], n_par)
+    point = ranges(scene.pt_cu[sel], n_pt)
+    w_par = torch.repeat_interleave(torch.arange(len(sel), device=dev), n_par)
+    w_pt = torch.repeat_interleave(torch.arange(len(sel), device=dev), n_pt)
+    rank_par = parent - scene.par_cu[sel][w_par]
+    rank_pt = point - scene.pt_cu[sel][w_pt]
+    child_at = (cu[w_par] + CHILDREN * rank_par)[:, None] + torch.arange(
+        CHILDREN, device=dev
+    )
+    point_at = cu[w_pt] + CHILDREN * n_par[w_pt] + rank_pt
+    pos = torch.empty(int(cu[-1]), 3, device=dev)
+    pos[child_at] = child_centres(scene, parent)
+    pos[point_at] = (scene.points[point, :3] + 0.5) * WINDOW
+    return Batch(parent, point, child_at, point_at, pos, cu.int())
+
+
+def child_centres(scene: ChildScene, parent: Tensor) -> Tensor:
+    """Centre (B, 64, 3) of each child of parents (B,), child units in the window."""
+    d1, d2 = scene.dims[1], scene.dims[2]
+    v = scene.parents[parent]
+    ijk = torch.stack([v // (d1 * d2), v // d2 % d1, v % d2], 1) % SIDE
+    c = torch.arange(CHILDREN, device=v.device)
+    sub = torch.stack([c // (SIDE * SIDE), c // SIDE % SIDE, c % SIDE], 1)
+    return (SIDE * ijk[:, None] + sub[None] + 0.5).float()
+
+
+def rope(x: Tensor, pos: Tensor, freqs: Tensor) -> Tensor:
+    """Rotate x (T, H, D) by positions (T, 3): D = 3 axes x len(freqs) pairs."""
+    t, h, d = x.shape
+    assert d == 6 * len(freqs) and pos.shape == (t, 3), (x.shape, pos.shape)
+    angle = pos[:, None, :, None] * freqs  # (T, 1, 3, F)
+    cos, sin = angle.cos(), angle.sin()
+    x1, x2 = x.float().reshape(t, h, 3, len(freqs), 2).unbind(-1)
+    return torch.stack([x1 * cos - x2 * sin, x1 * sin + x2 * cos], -1).view(t, h, d)
+
+
+def packed_attention(q: Tensor, k: Tensor, v: Tensor, cu: Tensor) -> Tensor:
+    """Self-attention inside each sequence of packed (T, H, D) rows, chunked."""
+    out = []
+    for s in range(0, len(cu) - 1, MAX_SEQUENCES):
+        c = cu[s : s + MAX_SEQUENCES + 1]
+        a, b = int(c[0]), int(c[-1])
+        longest = int(c.diff().max())
+        out.append(varlen_attn(q[a:b], k[a:b], v[a:b], c - a, c - a, longest, longest))
+    return torch.cat(out)
+
+
+class Block(nn.Module):
+    """Pre-norm transformer layer: RoPE self-attention per window, then an MLP."""
+
+    def __init__(self, width: int, heads: int) -> None:
+        """Width and heads; the head dim must split into 3 axes of RoPE pairs."""
+        super().__init__()
+        self.heads = heads
+        self.norm1, self.norm2 = nn.LayerNorm(width), nn.LayerNorm(width)
+        self.qkv, self.out = nn.Linear(width, 3 * width), nn.Linear(width, width)
+        self.mlp = nn.Sequential(
+            nn.Linear(width, 4 * width), nn.GELU(), nn.Linear(4 * width, width)
+        )
+
+    def forward(self, x: Tensor, pos: Tensor, freqs: Tensor, cu: Tensor) -> Tensor:
+        """Return the updated tokens (T, width)."""
+        q, k, v = self.qkv(self.norm1(x)).view(len(x), 3, self.heads, -1).unbind(1)
+        q, k = rope(q, pos, freqs), rope(k, pos, freqs)
+        a = packed_attention(*(t.bfloat16().contiguous() for t in (q, k, v)), cu)
+        x = x + self.out(a.reshape(len(x), -1).to(x.dtype))
+        return x + self.mlp(self.norm2(x))
+
+
+class FineStage(nn.Module):
+    """Child and point tokens, layers per window, a logit and a point per child."""
+
+    def __init__(self, width: int, heads: int, layers: int, wavelengths: list) -> None:
+        """Width, heads, layers; RoPE wavelengths in child units, one per pair."""
+        super().__init__()
+        assert width % heads == 0 and width // heads == 6 * len(wavelengths)
+        self.register_buffer(
+            "freqs", 2 * math.pi / torch.tensor(wavelengths, dtype=torch.float32)
+        )
+        self.child_in = nn.Linear(STATS + 3, width)
+        self.point_in = nn.Linear(POINT_FEATURES, width)
+        self.blocks = nn.ModuleList(Block(width, heads) for _ in range(layers))
+        self.norm = nn.LayerNorm(width)
+        self.head = nn.Linear(width, 4)
+
+    def forward(self, scene: ChildScene, b: Batch) -> tuple[Tensor, Tensor]:
+        """Child logits (B, 64) and points in their children (B, 64, 3), [0, 1]."""
+        width = self.head.in_features
+        with torch.autocast(b.pos.device.type, dtype=torch.bfloat16):
+            child = torch.cat(
+                [
+                    scene.stats[b.parent][:, None].expand(-1, CHILDREN, -1),
+                    b.pos[b.child_at] / WINDOW - 0.5,
+                ],
+                -1,
+            )
+            x = torch.empty(len(b.pos), width, device=b.pos.device)
+            x[b.child_at] = self.child_in(child).float()
+            x[b.point_at] = self.point_in(scene.points[b.point]).float()
+            for block in self.blocks:
+                x = block(x, b.pos, self.freqs, b.cu)
+            out = self.head(self.norm(x[b.child_at])).float()
+        return out[..., 0], torch.sigmoid(out[..., 1:])
+
+
+def init_bias(model: FineStage, rate: float) -> None:
+    """Start the child logit at its base rate (Lin et al. 2017), points centred."""
+    assert 0 < rate < 1
+    with torch.no_grad():
+        model.head.bias[0] = math.log(rate / (1 - rate))
+        model.head.bias[1:] = 0
+
+
+def child_keys(scene: ChildScene, parent: Tensor) -> Tensor:
+    """Keys (B, 64) of the children of parents (B,)."""
+    return scene.parents[parent][:, None] * CHILDREN + torch.arange(
+        CHILDREN, device=parent.device
+    )
+
+
+def member(keys: Tensor, sorted_set: Tensor) -> tuple[Tensor, Tensor]:
+    """Whether each key (N,) is in a sorted set (M,), and its (clamped) position."""
+    pos = torch.searchsorted(sorted_set, keys).clamp(max=len(sorted_set) - 1)
+    return sorted_set[pos] == keys, pos
+
+
+def losses(
+    logit: Tensor, point: Tensor, scene: ChildScene, b: Batch
+) -> dict[str, Tensor]:
+    """BCE over the batch's children, Euclidean distance over its occupied ones."""
+    occupied, where = member(child_keys(scene, b.parent).reshape(-1), scene.keys)
+    bce = F.binary_cross_entropy_with_logits(logit.reshape(-1), occupied.float())
+    diff = point.reshape(-1, 3)[occupied] - scene.targets[where[occupied]]
+    dist = torch.linalg.vector_norm(diff, dim=1).mean()
+    return {"child": bce, "dist": dist, "total": bce + dist}
+
+
+def points_of(scene: ChildScene, keys: Tensor, local: Tensor) -> Tensor:
+    """Points (N, 3) in Deja View's frame of child keys (N,) and positions in them."""
+    v, c = keys // CHILDREN, keys % CHILDREN
+    d1, d2 = scene.dims[1], scene.dims[2]
+    ijk = torch.stack([v // (d1 * d2), v // d2 % d1, v % d2], 1).double()
+    sub = torch.stack([c // (SIDE * SIDE), c // SIDE % SIDE, c % SIDE], 1).double()
+    return scene.lo + scene.cell * (ijk + (sub + local.double()) / SIDE)
+
+
+def oracle_points(scene: ChildScene) -> Tensor:
+    """Return the zero-loss cloud (C, 3): every target point."""
+    return points_of(scene, scene.keys, scene.targets)
+
+
+def window_batches(scene: ChildScene, budget: int) -> list[Tensor]:
+    """Split all windows, in order, into runs of at most `budget` tokens."""
+    lengths = tokens_per_window(scene).cpu()
+    out, start, total = [], 0, 0
+    for i, n in enumerate(lengths.tolist()):
+        if total + n > budget and i > start:
+            out.append(torch.arange(start, i))
+            start, total = i, 0
+        total += n
+    out.append(torch.arange(start, len(lengths)))
+    return out
+
+
+def random_windows(scene: ChildScene, budget: int, gen: torch.Generator) -> Tensor:
+    """Random windows of a scene, at most `budget` tokens (at least one window)."""
+    lengths = tokens_per_window(scene).cpu()
+    order = torch.randperm(len(lengths), generator=gen)
+    fits = torch.cumsum(lengths[order], 0) <= budget
+    fits[0] = True
+    return order[fits].sort().values
+
+
+@torch.no_grad()
+def generate(model: FineStage, scene: ChildScene, budget: int) -> Tensor:
+    """Return the model's cloud (N, 3), Deja View's frame: children with logit > 0."""
+    out = []
+    for sel in window_batches(scene, budget):
+        b = batch_of(scene, sel.to(scene.parents.device))
+        logit, point = model(scene, b)
+        keep = logit > 0
+        out.append(points_of(scene, child_keys(scene, b.parent)[keep], point[keep]))
+    return torch.cat(out)
+
+
+def chamfer_cm(points: np.ndarray, target: np.ndarray, scale: float) -> dict:
+    """Accuracy, completeness and Chamfer in cm of two clouds in a frame of `scale`."""
+    if len(points) == 0:
+        return {"acc_cm": math.inf, "comp_cm": math.inf, "chamfer_cm": math.inf}
+    acc = cKDTree(target).query(points, workers=-1)[0].mean() * 100 * scale
+    comp = cKDTree(points).query(target, workers=-1)[0].mean() * 100 * scale
+    return {"acc_cm": acc, "comp_cm": comp, "chamfer_cm": 0.5 * (acc + comp)}

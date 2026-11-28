@@ -7501,3 +7501,42 @@ Interim entry: the check that the plan puts before any table.
   places every child's point from the parent's single feature, a mean over the voxel's points, which keeps little of where inside the voxel
   the surface lies. Four loss spikes (steps 800, 1370, 1880, 2520), each recovered within 200-400 steps: the instability of rung 4 again.
 
+
+## Plan: E69e = issue #69's generator rebuilt from E69d's lessons, fine stage first on oracle parents (issue #69, 28.11.2026)
+- **Why a new letter:** E69d's rungs 3-4 stopped at floors its own design made (the 1 cm cube reduction of the GT aliased against the ~1 cm
+  children; the fine head saw one averaged feature per voxel, so its L1 stayed at 0.075 child units on ai_044_001 alone). Peter redesigned it
+  (28.11.2026); every change below has a measured reason in E69d's entries or in this one.
+- **Frame:** everything in Déjà View's own frame. Its 20 views are lifted by the raw ray map (origin + depth x direction), not a pinhole fit:
+  on 53 scenes the fit moves points by 1.1 cm (median) yet leaves their error against the GT pixels unchanged (median 4.65 cm raw, 4.71 cm
+  fitted; mean 11.98 / 11.99). The GT comes in by the inverse of the evaluation's Umeyama Sim(3) on the pixels (`labeled.align_output`);
+  distances are reported in cm by that Sim(3)'s scale.
+- **Grid:** the min-max box of the input points, no percentiles, no padding; 192 cubic voxels along its longest side, every side rounded up to a
+  multiple of 4 (windows of 4^3 voxels tile it; the later U-Net halves it twice). Measured on 53 scenes: the 1-99 % box drops a median 4.5 %
+  of the GT (max 21.6 %), a 5 % pad holds 99.9 % of the GT in only 13 scenes; min-max drops 0.05 % (max 7.5 %) at voxels a median 18 %
+  larger (max 92 %). A stray point costs resolution, a percentile box costs geometry.
+- **Targets:** the 20 input views' GT depth lifted at the full 1024 x 768, every pixel, no reduction. Parents (oracle) = voxels holding a GT
+  point; a child (4^3 per parent) is occupied if it holds one; its target point is the GT point nearest the child's centre. That target is
+  the exact optimum of Peter's loss min_g |p - g| + lambda |p - c| for any lambda in (0, 1) (triangle inequality), so the loss can use it
+  directly: fixed, zero at the oracle, away from the sigmoid's saturation.
+- **Inputs per parent voxel, 20 statistics of its Déjà View points:** log(1 + count), an empty flag, mean offset in the voxel (3), covariance of
+  the offsets (6, in units of a uniform voxel's variance 1/12), mean colour (3), mean and std of the standardised log confidence (2), mean ray
+  direction (3, unnormalised: its length is the directions' agreement), distinct views / 20 (1).
+- **Fine stage:** one sequence per window of 4^3 voxels: a token per child of its parents (the parent's 20 statistics and the child centre's
+  position in the window) and a token per Déjà View point in the window (position in the window, colour, standardised log confidence, ray
+  direction: 10). Pre-norm transformer layers with `varlen_attn` over the packed windows (lengths vary with the parents and points in a
+  window), 3D RoPE (Su et al. 2021) on positions in child units for relative attention scores; the positions are also inputs because RoPE
+  does not rotate values, and a child must know where a point is relative to itself to place its own. Per child: a logit and a point
+  child_min + child_size sigmoid(o). Loss = BCE over every child of the parents + the unsquared Euclidean distance (child units) to the
+  target, over occupied children (each a mean, weight 1). A step takes random windows of one scene up to a token budget.
+- **Rung 0 (setup):** under 1 M parameters, one transformer layer (width 96, 4 heads of 24 = 3 axes x 4 RoPE frequencies x 2), LayerNorm (the
+  ladder bans BatchNorm, not the transformer's own normalisation), no dropout, Adam at a constant rate, no weight decay, bf16 autocast.
+  Pass: runs end to end on the bedroom; the tests hold (zero loss at the oracle, RoPE scores depend only on relative position, packed
+  attention equals per-window attention, targets are the GT points nearest the centres, the grid holds every input point).
+- **Rung 0 result: passed.** 115 780 parameters. The bedroom in Déjà View's frame (`prep`, 11 s): 172 x 80 x 192 voxels of 4.96 cm (the
+  min-max box: E69d's 1-99 % box had 3.98 cm), 3.81 M input points of which 3.71 M lie in windows with a parent, 15.7 M GT pixels, 69 850
+  parents in 4 486 windows, 1.03 M occupied children (22.9 % of the parents' children), 8.18 M tokens; 18.7 % of the parents hold no
+  Déjà View point (the surface it put a voxel or more away). 20 steps of 262 144 tokens in 3.5 s: total 0.953 → 0.902 (child BCE
+  0.557 → 0.537, distance 0.396 → 0.365 child units). No child crosses logit 0 yet (base rate 0.23), so the cloud is empty and its Chamfer
+  undefined, as expected at the start. Tests: 9 new (grid, voxel statistics against a loop, nearest-to-centre targets, packing, RoPE
+  relative invariance, zero loss at the oracle and generate == oracle, finite gradient of the distance at 0, cache round trip, packed
+  attention against per-window SDPA across chunks); the full suite passes (339).

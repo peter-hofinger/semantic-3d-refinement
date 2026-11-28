@@ -1,0 +1,167 @@
+"""E69e's fine stage: grid, statistics, targets, packing, RoPE, oracle loss."""
+
+import numpy as np
+import pytest
+import torch
+from torch import Tensor
+from torch.nn import functional as F  # noqa: N812
+
+from src.refinement import voxel_children as vc
+
+
+def toy_scene(seed: int = 0) -> vc.ChildScene:
+    """A noisy plane of input points from 3 views and a GT plane slightly above it."""
+    rng = np.random.default_rng(seed)
+    n = 6000
+    pts = np.c_[rng.uniform(0, 1, (n, 2)), 0.3 + 0.01 * rng.standard_normal(n)]
+    pts = np.r_[pts, [[0, 0, 0], [1, 1, 1]]]
+    gt = np.c_[rng.uniform(0, 1, (5000, 2)), np.full(5000, 0.31)]
+    rays = rng.standard_normal(pts.shape)
+    rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+    return vc.build_scene(
+        pts,
+        rng.integers(0, 3, len(pts)),
+        rng.uniform(0, 1, pts.shape),
+        rng.standard_normal(len(pts)),
+        rays,
+        gt,
+        np.eye(4),
+        resolution=16,
+    )
+
+
+def test_grid_is_min_max_and_rounded_to_windows() -> None:
+    pts = np.random.default_rng(0).uniform(-1, [2, 0.5, 0.2], (500, 3))
+    lo, cell, dims = vc.grid_of(pts, 192)
+    assert np.allclose(lo, pts.min(0)) and dims[0] == 192
+    assert all(d % vc.SIDE == 0 for d in dims)
+    ijk = vc.voxel_of((pts - lo) / cell, dims)
+    assert (ijk >= 0).all() and (ijk < np.array(dims)).all()
+    assert ((pts.max(0) - lo) / cell <= np.array(dims) + 1e-9).all()
+
+
+def test_target_is_the_gt_point_nearest_the_child_centre() -> None:
+    dims = (4, 4, 4)
+    g = np.array([[1.05, 1.05, 1.05], [1.12, 1.12, 1.13], [3.9, 0.1, 0.1]])
+    parents, keys, targets = vc.child_targets(g, dims)
+    assert (parents == vc.flat(np.array([[1, 1, 1], [3, 0, 0]]), dims)).all()
+    assert len(keys) == 2
+    first = np.argmin(keys)
+    assert np.allclose(targets[first], [0.48, 0.48, 0.52], atol=1e-6)
+
+
+def test_voxel_stats_match_a_loop() -> None:
+    rng = np.random.default_rng(2)
+    dims = (4, 4, 4)
+    g = rng.uniform(0, 4, (300, 3))
+    view = rng.integers(0, 5, 300)
+    color, rays = rng.uniform(0, 1, (300, 3)), rng.standard_normal((300, 3))
+    conf = rng.standard_normal(300)
+    parents = np.array([0, 5, 21, 63])
+    out = vc.voxel_stats(g, view, color, conf, rays, parents, dims, 5)
+    ijk = vc.voxel_of(g, dims)
+    for row, p in zip(out, parents, strict=True):
+        m = vc.flat(ijk, dims) == p
+        if not m.any():
+            assert row[1] == 1 and np.allclose(np.delete(row, 1), 0)
+            continue
+        off = g[m] - ijk[m]
+        cov = np.cov(off.T, bias=True) * 12
+        want = np.r_[
+            np.log1p(m.sum()), 0, off.mean(0) - 0.5,
+            cov[0, 0], cov[1, 1], cov[2, 2], cov[0, 1], cov[0, 2], cov[1, 2],
+            color[m].mean(0) - 0.5, conf[m].mean(), conf[m].std(), rays[m].mean(0),
+            len(np.unique(view[m])) / 5,
+        ]  # fmt: skip
+        assert np.allclose(row, want, atol=1e-5)
+
+
+def test_batch_places_every_token_once_and_children_by_parent() -> None:
+    scene = toy_scene()
+    sel = torch.arange(len(scene.windows))
+    b = vc.batch_of(scene, sel)
+    taken = torch.cat([b.child_at.reshape(-1), b.point_at]).sort().values
+    assert (taken == torch.arange(int(b.cu[-1]))).all()
+    assert len(b.parent) == len(scene.parents) and len(b.point) == len(scene.points)
+    assert (b.pos >= 0).all() and (b.pos <= vc.WINDOW).all()
+    for w in range(len(sel)):
+        lo, hi = int(b.cu[w]), int(b.cu[w + 1])
+        n_par = int(scene.par_cu[w + 1] - scene.par_cu[w])
+        rows = b.child_at[scene.par_cu[w] : scene.par_cu[w + 1]].reshape(-1)
+        assert (rows == torch.arange(lo, lo + vc.CHILDREN * n_par)).all()
+        assert int(scene.pt_cu[w + 1] - scene.pt_cu[w]) == hi - lo - vc.CHILDREN * n_par
+
+
+def test_rope_scores_depend_only_on_relative_position() -> None:
+    torch.manual_seed(0)
+    freqs = 2 * torch.pi / torch.tensor([2.0, 5.0, 13.0, 32.0])
+    q, k = torch.randn(1, 1, 24), torch.randn(1, 1, 24)
+    a, b, shift = torch.rand(1, 3) * 16, torch.rand(1, 3) * 16, torch.rand(1, 3) * 50
+    s1 = (vc.rope(q, a, freqs) * vc.rope(k, b, freqs)).sum()
+    s2 = (vc.rope(q, a + shift, freqs) * vc.rope(k, b + shift, freqs)).sum()
+    assert torch.allclose(s1, s2, atol=1e-4)
+    assert torch.allclose(vc.rope(q, a, freqs).norm(), q.norm(), atol=1e-5)
+
+
+class OracleModel(vc.FineStage):
+    """Logits of +-30 at the targets, points at the targets."""
+
+    def forward(self, scene: vc.ChildScene, b: vc.Batch) -> tuple[Tensor, Tensor]:
+        occ, where = vc.member(vc.child_keys(scene, b.parent).reshape(-1), scene.keys)
+        logit = torch.where(occ, 30.0, -30.0).view(len(b.parent), vc.CHILDREN)
+        point = scene.targets[where].view(len(b.parent), vc.CHILDREN, 3)
+        return logit, point
+
+
+def test_loss_is_zero_at_the_oracle_and_generate_returns_it() -> None:
+    scene = toy_scene()
+    model = OracleModel(24, 1, 1, [2.0, 4.0, 8.0, 16.0])
+    b = vc.batch_of(scene, torch.arange(len(scene.windows)))
+    assert float(vc.losses(*model(scene, b), scene, b)["total"]) < 1e-10
+    out = vc.generate(model, scene, budget=5000)
+    oracle = vc.oracle_points(scene)
+    assert len(out) == len(oracle)
+    key = lambda p: np.lexsort(p.numpy().T)  # noqa: E731
+    assert torch.allclose(out[key(out)], oracle[key(oracle)])
+
+
+def test_distance_gradient_is_finite_at_zero() -> None:
+    x = torch.zeros(4, 3, requires_grad=True)
+    torch.linalg.vector_norm(x, dim=1).mean().backward()
+    assert torch.isfinite(x.grad).all()
+
+
+def test_save_load_round_trip(tmp_path) -> None:  # noqa: ANN001 - pytest's fixture
+    scene = toy_scene()
+    vc.save_scene(scene, tmp_path / "s.npz")
+    back = vc.load_scene(tmp_path / "s.npz")
+    assert back.dims == scene.dims and back.cell == scene.cell
+    assert all(
+        torch.equal(getattr(back, f), getattr(scene, f))
+        for f in ("parents", "stats", "points", "keys", "targets", "lo")
+    )
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="varlen_attn needs CUDA")
+def test_packed_attention_matches_per_window_attention_across_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    torch.manual_seed(0)
+    lengths = torch.tensor([1, 70, 2, 7, 33])
+    cu = torch.cat([torch.zeros(1), lengths.cumsum(0)]).int().cuda()
+    q, k, v = (
+        torch.randn(int(lengths.sum()), 2, 24, device="cuda").bfloat16()
+        for _ in range(3)
+    )
+    ref = torch.cat(
+        [
+            F.scaled_dot_product_attention(
+                *(t[a:b].transpose(0, 1) for t in (q, k, v))
+            ).transpose(0, 1)
+            for a, b in zip(cu[:-1].tolist(), cu[1:].tolist(), strict=True)
+        ]
+    )
+    whole = vc.packed_attention(q, k, v, cu)
+    assert torch.allclose(whole.float(), ref.float(), atol=2e-2)
+    monkeypatch.setattr(vc, "MAX_SEQUENCES", 2)
+    assert torch.equal(vc.packed_attention(q, k, v, cu), whole)
