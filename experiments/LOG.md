@@ -7448,3 +7448,26 @@ Interim entry: the check that the plan puts before any table.
   What it was meant to rule out (targets, loss or optimizer bugs) is ruled out: zero loss at the oracle (test), occupancy fitted by free codes,
   three target defects found and removed or measured (unseen surfaces, 504 px holes, cube aliasing), and the remaining loss sits at a measured
   floor of the target. No rung 4 or 5 has run.
+
+## Plan amendment: E69d's rungs 3-4 judged by the target's floor; rung 4 on dev with the deeper net (issue #69, 28.11.2026)
+- **Decision (Peter, 28.11.2026):** the 0.01 loss bar is replaced by the measured floor of the 1 cm cube target, and rung 3 counts as closed on
+  it (`full_overfit1_w2d2`: child 0.055 under 0.076, L1 0.095 under 0.135, output 0.244 cm). The ladder's literal bar is not met; this is a
+  deviation, recorded here.
+- **Floors per dev scene** (the same scratch check as rung 3: the 20 frames at full size, raw GT pixels against the 1 cm cube target; oracle =
+  Chamfer of the zero-loss output against the target):
+
+  | scene | grid | cell cm | GT voxels | children | child floor | L1 floor | oracle cm |
+  |---|---|---|---|---|---|---|---|
+  | ai_006_007 | 160x192x80 | 3.98 | 84.7 k | 1.14 M | 0.076 | 0.135 | 0.139 |
+  | ai_010_007 | 152x192x64 | 6.85 | 56.1 k | 0.87 M | 0.120 | 0.079 | 0.453 |
+  | ai_044_001 | 104x192x56 | 18.25 | 44.7 k | 0.63 M | 0.010 | 0.022 | 1.058 |
+
+  On ai_044_001 a child is 4.6 cm, four times a 1 cm cube, so the aliasing nearly vanishes; on ai_010_007 a child (1.7 cm) holds about three
+  cubes and their union is noisier.
+- **Rung 4 (`overfit_dev`):** w2d2 (3.56 M), lr 1e-3, the three dev scenes in turn, 3000 steps (1000 per scene; job about 25 min). Pass, per
+  scene, on the train terms of its last steps: coarse at most 0.01, child and L1 at most their floor, and the output within twice its oracle;
+  the three outputs differ (one model, three scenes). **Prediction:** the bedroom ends above rung 3 (it sees a third of the steps): child about
+  0.07, output about 0.3 cm; ai_044_001 misses its tiny floors (child above 0.01): its children are 4.6 cm, so its L1 asks for placement to
+  under 1 mm in child units that are 5 cm wide, which memorisation does not reach in 1000 steps. **Refuting number:** all three under their
+  floors. If curves still fall at step 3000, the job limit is the reason, and a longer run needs asking first.
+

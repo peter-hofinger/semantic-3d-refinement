@@ -57,8 +57,9 @@ rungs:
   # grid aliases against the 1 cm children (floors 0.076 nats child, 0.135 L1 for a model that knows the surface); cache
   # built with child_targets: raw, cache: e69d_r192_gt20raw_1cm
   raw_overfit1: {train: [ai_006_007_cam_00], steps: 2000, val: false, cache: e69d_r192_gt20raw_1cm}
-  # rung 4: the three dev scenes
-  overfit_dev: {train: [ai_010_007_cam_00, ai_006_007_cam_00, ai_044_001_cam_00], steps: 6000, val: false}
+  # rung 4: the three dev scenes, with rung 3's best model (w2d2 at 1e-3); 3000 steps to stay under the 30-min job limit,
+  # scores every 250 steps (each scores three clouds)
+  overfit_dev: {train: [ai_010_007_cam_00, ai_006_007_cam_00, ai_044_001_cam_00], steps: 3000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, eval_every: 250}
   # rung 5: n train scenes (evenly spaced in the split's order), a random val scene after every step
   n5: {train: 5, steps: 6000, val: true}
   n10: {train: 10, steps: 6000, val: true}
