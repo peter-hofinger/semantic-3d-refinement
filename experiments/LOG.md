@@ -7579,3 +7579,9 @@ Interim entry: the check that the plan puts before any table.
 - **Third diagnostic, `overfit1_w192_l4`:** the same with 4 layers (1.8 M parameters), 3000 steps, about 30 min: the slope of loss against
   parameters. Prediction: total 0.38-0.43, output 0.35-0.45 cm; the bar stays out of reach, as the capacity estimate (about 13 M
   parameters to memorise the bedroom) says.
+  - `overfit1_w192_l4` (1.79 M parameters, 26 min; `e69e_curves_overfit1_overfit1_w192_overfit1_w192_l4.jpg`): total 0.485 / 0.393 / 0.320 /
+    0.288 at steps 500 / 1000 / 2000 / 3000 (child 0.078, distance 0.210 child units), output 0.296 cm, all still falling. Prediction (0.38-0.43,
+    0.35-0.45 cm): wrong, better. Depth buys far more than width: 0.12 M / 1 layer 0.521, 0.45 M / 1 layer 0.469, 1.79 M / 4 layers 0.288.
+    The child BCE falls fast (0.242 → 0.078); the distance slowly (0.278 → 0.210).
+- **Fourth and last diagnostic, `overfit1_w192_l8`:** 8 layers (3.56 M), 3000 steps, about 50 min. Prediction: total 0.20-0.25 (child about
+  0.04, distance about 0.18), output 0.2-0.25 cm: still far from 0.01, which would close rung 3's gate after this run.
