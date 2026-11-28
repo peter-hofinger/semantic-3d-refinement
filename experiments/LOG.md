@@ -7489,4 +7489,9 @@ Interim entry: the check that the plan puts before any table.
   slowly: bedroom child 0.092 at step 1500 → 0.086, L1 0.116 → 0.111. (3) The L1 lands at 0.08-0.11 child units on all three scenes,
   although their floors range 0.022-0.135 and their children 1.0-4.6 cm: it tracks the model, not the target. On ai_044_001 that is 3.8 mm in a
   4.6 cm child, where the target would allow 1 mm.
+- **Diagnostic, decided by Peter (28.11.2026): `overfit044`**, ai_044_001 alone, rung 4's model, rate and steps (3000, every step on this
+  scene, three times rung 4's). Question: does the L1 stay near 0.08 child units when one scene gets every step? **Prediction:** yes, L1 0.06-0.08
+  and child about 0.04: the fine head maps one voxel feature to 64 points, and placement under 1 mm in a 4.6 cm child needs more than it gets.
+  **Refuting number:** L1 under 0.04. If refuted, sharing three scenes in 1000 steps each was the limit (more steps, ask first); if not, the
+  fine head is the next single change.
 

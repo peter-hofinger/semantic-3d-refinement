@@ -66,6 +66,9 @@ rungs:
   # rung 4: the three dev scenes, with rung 3's best model (w2d2 at 1e-3); 3000 steps to stay under the 30-min job limit,
   # scores every 250 steps (each scores three clouds)
   overfit_dev: {train: [ai_010_007_cam_00, ai_006_007_cam_00, ai_044_001_cam_00], steps: 3000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, eval_every: 250}
+  # rung-4 diagnostic: ai_044_001 alone (its floors are the smallest: child 0.010, L1 0.022), rung 4's model and steps; does the
+  # L1 still stop near 0.08 child units when one scene gets every step?
+  overfit044: {train: [ai_044_001_cam_00], steps: 3000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, eval_every: 250}
   # rung 5: n train scenes (evenly spaced in the split's order), a random val scene after every step; rung 4's model;
   # 2400 steps keep each job under 30 min (about 0.7 s per step with the val pass and the per-step transfer)
   n5: {train: 5, steps: 2400, val: true, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, eval_every: 400}
