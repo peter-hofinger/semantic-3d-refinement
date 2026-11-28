@@ -165,3 +165,18 @@ def test_packed_attention_matches_per_window_attention_across_chunks(
     assert torch.allclose(whole.float(), ref.float(), atol=2e-2)
     monkeypatch.setattr(vc, "MAX_SEQUENCES", 2)
     assert torch.equal(vc.packed_attention(q, k, v, cu), whole)
+
+
+def test_subset_keeps_its_windows_tokens_and_targets() -> None:
+    scene = toy_scene()
+    sel = torch.tensor([0, 2])
+    part = vc.subset(scene, sel)
+    full = vc.batch_of(scene, sel)
+    assert torch.equal(part.parents, scene.parents[full.parent])
+    assert torch.equal(part.points, scene.points[full.point])
+    assert torch.isin(part.keys // vc.CHILDREN, part.parents).all()
+    assert len(part.keys) == int(
+        torch.isin(scene.keys // vc.CHILDREN, part.parents).sum()
+    )
+    b = vc.batch_of(part, torch.arange(len(sel)))
+    assert torch.equal(b.cu, full.cu) and torch.equal(b.pos, full.pos)

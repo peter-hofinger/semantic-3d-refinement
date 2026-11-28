@@ -7540,3 +7540,32 @@ Interim entry: the check that the plan puts before any table.
   undefined, as expected at the start. Tests: 9 new (grid, voxel statistics against a loop, nearest-to-centre targets, packing, RoPE
   relative invariance, zero loss at the oracle and generate == oracle, finite gradient of the distance at 0, cache round trip, packed
   attention against per-window SDPA across chunks); the full suite passes (339).
+- **Rules for the unattended climb (Peter, 28.11.2026):** rung 3 passes at train loss at most 0.01 (BCE + distance) and the generated cloud
+  within 0.1 cm Chamfer of the oracle cloud; a failed rung allows up to about 4 diagnostic runs, one change each, pre-registered here, then
+  the climb stops at the gate; single-GPU jobs up to 60 min; if rung 5 passes, the occupancy U-Net's ladder starts.
+- **Rung 1 (data): passed** (`e69e_data.jpg`). Two one-voxel slabs of the bedroom: Déjà View's points lie on or beside the targets along every
+  wall (the GT's inverse alignment is right); the zoom shows one target per occupied child on the child grid and Déjà View spread about half
+  a voxel around the surface. Ranges: offsets within ±0.5, a uniform voxel's covariance near 1, positions in the window uniform in ±0.5,
+  confidence standardised; the spikes at 0 are the 18.7 % of parents without a point. Targets lie 0-0.85 child units from their centres.
+- **Rung 2 (speed): passed.** Bedroom, `profile`: a step of 262 144 tokens takes 60 ms (pack 1, forward 20, backward 39, Adam 0.4), plus
+  28 ms to move the scene to the GPU; 1 M tokens take 232 ms; peak 1.7 GiB (6.1 GiB at 1 M). The bedroom's 8.18 M tokens are 31 steps.
+- **Rung 3 plan.** (a) `overfit1`: the bedroom, all windows, rung-0 model, 3000 steps (about 5 min). (b) `overfit_windows8`: the same model
+  on 8 fixed windows, all in every step, 3000 steps: the bug check, a sample small enough to memorise. **Capacity:** at loss 0.01 the
+  bedroom's targets hold about 26 M bits (4.47 M children x H(0.229) = 3.5 M bits of occupancy; 1.03 M points x 3 coordinates at about
+  0.005 child units, 7.4 bits each, 23 M bits), about 13 M parameters at the 2 bits per parameter that transformers store (Allen-Zhu and Li
+  2024), unless the inputs predict the targets to 0.005 child units (0.06 mm), which Déjà View's half-voxel spread rules out. **Prediction:**
+  (a) misses the bar: total 0.3-0.5, output 0.3-1 cm against the oracle; (b) passes: total under 0.01 by step 3000. **Refuting:** (a) under
+  0.01, or (b) above 0.05 (then a bug). If (a) fails and (b) passes, the diagnostics are capacity (width, then layers) and the rate, one
+  change each, up to four runs, then the gate stays closed.
+- **Rung 3, first runs** (`e69e_curves_overfit1_overfit_windows8.jpg`; train terms, mean of 20 steps at steps 500 / 1000 / 2000 / 3000):
+  - `overfit1` (5 min): total 0.681 / 0.603 / 0.554 / 0.521 (child 0.242, distance 0.278 child units); output 0.784 cm against the oracle,
+    still falling. Prediction (total 0.3-0.5, output 0.3-1 cm): total slightly above, output right. Bar missed, as predicted.
+  - `overfit_windows8` (68 s): child 0.057 / 0.0079 / 0.0018 / 0.0010, distance 0.183 / 0.136 / 0.098 / 0.076; output 0.103 cm. Prediction
+    (total under 0.01): wrong; the refuting number (above 0.05, "a bug") is met by the distance alone. The occupancy is memorised; the
+    distance falls steadily, about x0.75 per 1000 steps, with spikes every 300-500 steps that it recovers from. A slow, still-falling
+    curve is not yet evidence of a bug: the unsquared distance gives every point a unit-length gradient up to its target, so Adam at a
+    constant 1e-3 approaches by steps of the rate's size.
+- **Diagnostics (one change each):** `overfit_windows8_long`: the same, 20 000 steps (about 8 min): a bug would plateau, slow optimisation keeps
+  falling; pass if the distance reaches 0.01. `overfit1_w192`: the bedroom with width 192 (8 heads of 24; 0.45 M parameters), 3000 steps:
+  capacity, the first change the plan names. Prediction: windows8 reaches 0.01-0.02 by step 20 000; w192 ends at total 0.45-0.5, a small
+  gain, since the bedroom needs about 13 M parameters to memorise.

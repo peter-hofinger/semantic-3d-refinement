@@ -24,3 +24,11 @@ eval_every: 100    # steps between output scores (Chamfer against the oracle clo
 rungs:
   # rung 0: the bedroom end to end, a few steps
   setup: {train: [ai_006_007_cam_00], steps: 20}
+  # rung 3: the bedroom, every window (random windows up to the budget per step)
+  overfit1: {train: [ai_006_007_cam_00], steps: 3000, eval_every: 250}
+  # rung-3 bug check: 8 fixed random windows of the bedroom, all of them every step (one batch, within the model's capacity)
+  overfit_windows8: {train: [ai_006_007_cam_00], steps: 3000, eval_every: 250, windows: 8}
+  # rung-3 diagnostics: the bug check run longer; capacity (width) on the bedroom
+  overfit_windows8_long: {train: [ai_006_007_cam_00], steps: 20000, eval_every: 1000, windows: 8}
+  overfit1_w192: {train: [ai_006_007_cam_00], steps: 3000, eval_every: 250, width: 192, heads: 8}
+

@@ -431,6 +431,25 @@ def points_of(scene: ChildScene, keys: Tensor, local: Tensor) -> Tensor:
     return scene.lo + scene.cell * (ijk + (sub + local.double()) / SIDE)
 
 
+def subset(scene: ChildScene, sel: Tensor) -> ChildScene:
+    """Restrict a scene to windows sel (S,), sorted: their parents, points, targets."""
+    par = ranges(scene.par_cu[sel], scene.par_cu[sel + 1] - scene.par_cu[sel])
+    pts = ranges(scene.pt_cu[sel], scene.pt_cu[sel + 1] - scene.pt_cu[sel])
+    cu = lambda c: torch.cat([c.new_zeros(1), torch.cumsum(c, 0)])  # noqa: E731
+    keep = torch.isin(scene.keys // CHILDREN, scene.parents[par])
+    return dataclasses.replace(
+        scene,
+        windows=scene.windows[sel],
+        par_cu=cu(scene.par_cu[sel + 1] - scene.par_cu[sel]),
+        parents=scene.parents[par],
+        stats=scene.stats[par],
+        pt_cu=cu(scene.pt_cu[sel + 1] - scene.pt_cu[sel]),
+        points=scene.points[pts],
+        keys=scene.keys[keep],
+        targets=scene.targets[keep],
+    )
+
+
 def oracle_points(scene: ChildScene) -> Tensor:
     """Return the zero-loss cloud (C, 3): every target point."""
     return points_of(scene, scene.keys, scene.targets)

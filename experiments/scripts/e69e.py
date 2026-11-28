@@ -2,6 +2,7 @@
 
 Any argument key=value overrides that setting of the config.
 `prep <cfg> <split|scene>...`  caches every scene's tokens and targets (CPU)
+`profile <cfg> <scene>`        times loading, packing, forward, backward and Adam (rung 2)
 `train <cfg> <rung>`           trains one rung; TensorBoard events, scores, config and
                                model go to <output_dir>/<rung>/
 
@@ -44,6 +45,7 @@ from src.refinement.voxel_children import (
     oracle_points,
     random_windows,
     save_scene,
+    subset,
     to_device,
 )
 
@@ -153,6 +155,46 @@ def score(model: FineStage, scene: ChildScene, budget: int) -> dict[str, float]:
     return chamfer_cm(points, oracle, scale_of(scene)) | {"points": len(points)}
 
 
+def profile(cfg: dict, name: str, steps: int = 12) -> None:
+    """Print the median time of each stage of a training step, and the peak memory."""
+    t0 = time.perf_counter()
+    cpu = load_scene(Path(cfg["root"]) / name / f"{cfg['cache']}.npz")
+    t_load = time.perf_counter() - t0
+    model = build_model(cfg, 0.2)
+    opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
+    gen = torch.Generator().manual_seed(0)
+    times = {k: [] for k in ("transfer", "pack", "forward", "backward", "adam")}
+
+    def lap(key: str, t: float) -> float:
+        torch.cuda.synchronize()
+        now = time.perf_counter()
+        times[key].append(now - t)
+        return now
+
+    for _ in range(steps):
+        t = time.perf_counter()
+        scene = to_device(cpu, DEVICE)
+        t = lap("transfer", t)
+        b = batch_of(scene, random_windows(scene, cfg["budget"], gen).to(DEVICE))
+        t = lap("pack", t)
+        opt.zero_grad(set_to_none=True)
+        terms = losses(*model(scene, b), scene, b)
+        t = lap("forward", t)
+        terms["total"].backward()
+        t = lap("backward", t)
+        opt.step()
+        lap("adam", t)
+    ms = {k: 1000 * float(np.median(v[2:])) for k, v in times.items()}
+    print(
+        json.dumps(
+            {"load_s": t_load, "tokens": int(b.cu[-1])}
+            | {f"{k}_ms": v for k, v in ms.items()}
+            | {"step_ms": sum(ms.values()) - ms["transfer"]}
+            | {"peak_gib": torch.cuda.max_memory_allocated() / 2**30}
+        )
+    )
+
+
 def train(cfg: dict, rung_name: str) -> None:
     """Train one rung on random windows of one scene per step; log every step."""
     rung = cfg["rungs"][rung_name]
@@ -165,6 +207,17 @@ def train(cfg: dict, rung_name: str) -> None:
     root = Path(cfg["root"])
     names = rung["train"]
     scenes = [load_scene(root / n / f"{cfg['cache']}.npz") for n in names]
+    if "windows" in rung:  # a fixed random subset of each scene's windows (diagnostic)
+        pick = torch.Generator().manual_seed(cfg["seed"])
+        scenes = [
+            subset(
+                s,
+                torch.randperm(len(s.windows), generator=pick)[: rung["windows"]]
+                .sort()
+                .values,
+            )
+            for s in scenes
+        ]
     rate = float(np.mean([len(s.keys) / (CHILDREN * len(s.parents)) for s in scenes]))
     model = build_model(cfg, rate)
     opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
@@ -208,6 +261,8 @@ def main() -> None:
     if command == "prep":
         for name in scenes_of(cfg, args):
             print(json.dumps(prep_scene(cfg, name)), flush=True)
+    elif command == "profile":
+        profile(cfg, args[0])
     elif command == "train":
         train(cfg, args[0])
     else:
