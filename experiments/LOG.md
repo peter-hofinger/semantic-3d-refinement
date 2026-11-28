@@ -7588,3 +7588,31 @@ Interim entry: the check that the plan puts before any table.
   The first attempt ran out of the 10 GB at its first step. With gradient checkpointing per layer (`recompute`, Chen et al. 2016; the
   same gradients, tested) the step takes 1.19 s at a peak of 4.6 GiB, so the run is cut to 2500 steps (about 55 min, under the 60-min
   limit) and compared with the 4-layer run at step 2500 (total 0.30).
+  - `overfit1_w192_l8` (3.57 M parameters, 53 min; `e69e_curves_overfit1_w192_l4_overfit1_w192_l8.jpg`): total 0.489 / 0.376 / 0.298 / 0.276
+    at steps 500 / 1000 / 2000 / 2500 (child 0.071, distance 0.205), output 0.284 cm; the 4-layer run had 0.303 and about 0.30 cm at step
+    2500. Prediction (0.20-0.25, 0.2-0.25 cm): wrong, worse. Doubling the depth buys 0.027.
+
+## E69e, rung 3 summary: not passed; the bug check converges, the bedroom stays far above 0.01 at every tried size; the gate is closed (issue #69, 28.11.2026)
+- **Bedroom, train loss at step 3000 (2500 for 8 layers) and output against the oracle cloud:**
+
+  | run | parameters | layers x width | total (bar 0.01) | child BCE | distance | output cm (bar 0.1) |
+  |---|---|---|---|---|---|---|
+  | overfit1 | 0.12 M | 1 x 96 | 0.521 | 0.242 | 0.278 | 0.784 |
+  | overfit1_w192 | 0.45 M | 1 x 192 | 0.469 | 0.203 | 0.266 | 0.528 |
+  | overfit1_w192_l4 | 1.79 M | 4 x 192 | 0.288 | 0.078 | 0.210 | 0.296 |
+  | overfit1_w192_l8 (2500 steps) | 3.57 M | 8 x 192 | 0.276 | 0.071 | 0.205 | 0.284 |
+
+- **Bug check:** 8 fixed windows reach 0.0128 at step 20 000 with the output 0.016 cm from the oracle; targets, loss and optimiser work,
+  and the loss approaches 0 where the sample fits the model.
+- **Reading:** the occupancy is learnable (child BCE 0.24 → 0.07 with depth); the distance to the GT point nearest each child's centre is
+  the hard part (0.28 → 0.21 child units, 2.6 mm on 1.24 cm children), and every curve still falls at the end. The bedroom's targets hold
+  about 26 M bits at loss 0.01; the largest model that fits a step on the 10 GB card in the 60-min limit (3.57 M) closes only part of that.
+  Depth helps (1 → 4 layers: 0.469 → 0.288), more depth little (4 → 8: 0.303 → 0.276 at step 2500), so steps are now as much the limit
+  as parameters (2500 steps of 262 k tokens are 80 passes over the bedroom).
+- **Not yet working, and what is missing** (CLAUDE.md's wording; this is no "approach fails"): rung 3's literal bar needs either far longer
+  training or a sample the model can memorise. The decision is Peter's: (a) accept rung 3 on the bug check and the output trend and go
+  to rung 4 with the 4-layer model (the best size per minute: 0.288 in 26 min); (b) define rung 3's sample as a fixed part of the bedroom
+  (for example 64 windows) that the 4-layer model can memorise to 0.01; (c) longer bedroom runs past the 60-min limit.
+- **Also found:** prep now covers all 54 scenes (ai_003_001 works with raw rays); two have a broken input for rung 5: ai_003_001 (0.5 cm
+  voxels, 95.5 % of parents without a Déjà View point: its alignment fails) and ai_024_017 (31 cm voxels from stray points, 82.6 % empty
+  parents). Median over scenes: 7.3 M tokens, 6.8 cm voxels, 26.8 % of parents without a point.
