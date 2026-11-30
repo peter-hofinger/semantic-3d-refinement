@@ -8690,3 +8690,32 @@ Interim entry: the check that the plan puts before any table.
   it rises by less than 0.1 cm on 2 of the 3 dev scenes (paired per scene: the dev scenes differ by about 5 cm;
   bf16 rerun noise is at most 0.014 cm). Step 2 (joint refiner with vs without segments at that N) only if step
   1 finds a failure mode.
+
+## E101a: Déjà View against the number of views -> not refuted: below 7 views the error grows on 3 / 3 dev and 10 / 11 val scenes, all over the image, not at edges; from 13 views on it is flat (issue #101, 30.11.2026)
+- **Commit:** fada32f (runs), table mode added after. 3080, both runs at a clean tree: `runs/e101a_views-20261130-122911`
+  (dev), `-123149` (val); `experiments/results/e101a_{dev,val}.txt`, `experiments/figures/e101a_views.jpg`. Déjà View
+  0.12-1.70 s per forward (2 to 13 views), scoring 53 s for dev. The full score at N = 20 reproduces the 3080's
+  `scene_eval` dev numbers exactly (1.601 / 1.846 / 7.053 cm), so the direct scoring matches `scene_eval`'s.
+- **Change from the plan:** `scene_eval` is not called. Its disagreement diagnostic asserts when no two views overlap,
+  and views 0 and 19 overlap 0 % in the bedroom (13-100 % elsewhere, recorded per scene). Both scores use the same
+  functions as its Déjà View variant instead; the disagreement diagnostic is dropped.
+- **Results** (shared-view Chamfer in cm, views 0 and 19 under their own Sim(3); N minus N = 20, per scene):
+
+  | | N = 2 | N = 4 | N = 7 | N = 13 |
+  |---|---|---|---|---|
+  | dev (010_007, 006_007, 044_001) | +4.45 +13.42 +61.58 | +2.26 +11.64 +3.44 | +1.35 +1.45 +0.58 | +2.29 +1.02 -0.42 |
+  | val, scenes above +0.1 | 9 / 11 | 10 / 11 | 7 / 11 | 3 / 11 |
+  | val, median | +2.27 | +1.48 | +0.66 | -0.09 |
+
+- **Prediction:** not refuted. N = 20 to 4 raises shared-view Chamfer by more than 0.1 cm on 3 / 3 dev scenes (by
+  2.3-11.6 cm), and on 10 / 11 val scenes (median +1.48 cm; 003_010 -0.07). From 13 views on the error is flat on
+  val (median -0.09 cm), so the 20-view setting sits on the plateau.
+- **Where it goes:** at few views the error rises inside surfaces as much as anywhere. Bedroom, N = 20 -> 4: interior
+  pixels 3.8 -> 26.7 cm mean point error, GT depth edges 28.5 -> 40.8 cm (edge pixels are already the worst at 20
+  views and change least). In the figure view 0's error at 2 and 4 views is a smooth gradient over the whole image:
+  the view is misplaced or mis-scaled relative to the other core view, not misshaped at boundaries. Structure and
+  object pixels rise alike.
+- **Conclusion:** few views is a real failure mode of Déjà View on Hypersim, but it looks like relative pose and
+  scale between views, not boundary bleeding or thin parts, so masks used as boundaries are not the obvious fix.
+  Not yet measured: how much of it a separate Sim(3) per view removes (placement vs shape). Step 2 (joint refiner
+  with vs without segments at N = 4) not run yet. Test not touched.

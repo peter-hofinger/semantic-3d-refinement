@@ -286,7 +286,7 @@ def figure(run_dir: Path, path: Path) -> None:
     ladder = summary["config"]["ladder"]
     maps = [arrays[f"error_n{n}"] for n in ladder]
     top = float(np.nanpercentile(np.concatenate([m.ravel() for m in maps]), 95))
-    fig = plt.figure(figsize=(3.2 * len(ladder), 7.2))
+    fig = plt.figure(figsize=(3.2 * len(ladder), 6.6), layout="constrained")
     grid = fig.add_gridspec(2, len(ladder), height_ratios=[1, 1.2])
     for i, (n, m) in enumerate(zip(ladder, maps, strict=True)):
         ax = fig.add_subplot(grid[0, i])
@@ -312,9 +312,12 @@ def figure(run_dir: Path, path: Path) -> None:
                 label=scene.removesuffix("_cam_00"),
             )
         ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.minorticks_off()
         ax.set_xticks(ladder, [str(n) for n in ladder])
         ax.set_xlabel("views given to Déjà View")
         ax.set_ylabel("Chamfer (cm)")
+        ax.set_yticks(ticks := [2, 3, 5, 10, 20, 50], [str(t) for t in ticks])
         ax.set_title(f"Chamfer, {title}")
         ax.legend(fontsize=7)
     scene, view = (
@@ -329,15 +332,49 @@ def figure(run_dir: Path, path: Path) -> None:
     print(f"wrote {path}")
 
 
+def table(run_dir: Path) -> None:
+    """Print a finished run per scene and N: both Chamfers and the region errors (cm)."""
+    summary = yaml.safe_load((run_dir / "run.yaml").read_text(encoding="utf-8"))
+    ladder = summary["config"]["ladder"]
+    print(
+        f"{run_dir.name} at {summary['git']}; point error = distance to the pixel's GT"
+    )
+    print("point after the Sim(3), mean over the region (cm)")
+    for scene, rec in summary["scenes"].items():
+        print(f"{scene}: views 0 and 19 overlap {rec['core_overlap_pct']:.1f}%")
+        print(
+            "   N | shared: Chamfer  edge  interior  structure  object | full: Chamfer"
+        )
+        for n in ladder:
+            sh, fu = rec[n]["shared"], rec[n]["full"]
+            print(
+                f"  {n:2d} | {sh['chamfer_cm']:15.3f} {sh['edge_error_cm']:5.1f} "
+                f"{sh['interior_error_cm']:9.1f} {sh['structure_error_cm']:10.1f} "
+                f"{sh['object_error_cm']:7.1f} | {fu['chamfer_cm']:13.3f}"
+            )
+    for n in ladder:
+        rise = [
+            rec[n]["shared"]["chamfer_cm"] - rec[ladder[-1]]["shared"]["chamfer_cm"]
+            for rec in summary["scenes"].values()
+        ]
+        print(
+            f"shared Chamfer, N = {n} minus N = {ladder[-1]}: "
+            + " ".join(f"{r:+.3f}" for r in rise)
+        )
+
+
 def main() -> None:
-    """Run E101a, or draw its figure from a finished run."""
+    """Run E101a, or print or draw a finished run."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--cfg", type=Path, default=Path("configs/e101a_views.yaml"))
     parser.add_argument("--splits", nargs="+", default=["dev"])
     parser.add_argument("--figure", type=Path, help="a finished run to draw")
+    parser.add_argument("--table", type=Path, help="a finished run to print")
     parser.add_argument("--root", type=Path, help="scene folder to write subsets in")
     args = parser.parse_args()
-    if args.figure is not None:
+    if args.table is not None:
+        table(args.table)
+    elif args.figure is not None:
         figure(args.figure, Path("experiments/figures/e101a_views.jpg"))
     else:
         run(args.cfg, args.splits, args.root)
