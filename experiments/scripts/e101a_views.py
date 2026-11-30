@@ -1,0 +1,347 @@
+"""E101a (issue #101): Déjà View's error against the number of views it sees.
+
+Each scene's 20 cached views are cut to nested subsets: the two ends of the capture
+(N = 2), the uniform four (`select_frames`, N = 4), then twice the midpoints between
+neighbouring chosen views, rounded half up (N = 7, 13), then all 20. Nested, so every
+view of a smaller set is in each larger one and the spacing about halves per step;
+plain uniform subsets are not nested (views 6 and 13 leave at N = 8).
+
+Per subset the views, GT, per-view SAM 3 masks and DSINE normals are sliced from the
+N = 20 caches and Déjà View K16 runs on the subset's images. Mask ids are view-local
+(id // ID_STRIDE is the view, as the association asserts), so they are re-encoded to
+the view's new index. Everything is cached next to the originals as
+`<prefix>_views_n<N>of20_uniform_504.npz`; N = 20 uses the originals.
+
+Two scores per scene and N, both computed as `scene_eval`'s Déjà View variant is
+(pixels lifted through the pinhole fits, one Umeyama Sim(3) on the scored pixels,
+`score_output`); the labels passed are the GT's, as only surface scores are read:
+- full: all views of the subset. Fewer views cover less of the room, so this score
+  also moves for that reason alone.
+- shared: only the core views (0 and 19, the N = 2 set) under their own Sim(3), against
+  those views' GT. Every N is scored on the same pixels.
+Both also split the aligned per-pixel point error (cm) into GT depth edges
+(`depth_edges`, dilated by `edge_radius` px) vs the rest, and structure classes vs
+the rest. `scene_eval` itself is not called: its disagreement diagnostic needs
+overlapping views, and views 0 and 19 do not overlap in every scene. How much they
+do is recorded as the share of view 0's GT points that land in view 19's image in
+front of its camera (`core_overlap_pct`).
+
+`uv run python experiments/scripts/e101a_views.py --cfg configs/e101a_views.yaml
+--splits dev` writes `runs/e101a_views-<time>/{run.yaml, results.npz}`;
+`--figure runs/e101a_views-<time>` draws `experiments/figures/e101a_views.jpg`.
+"""
+
+import argparse
+import itertools
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import yaml
+from scipy import ndimage
+
+from src.analysis.edges import depth_edges
+from src.analysis.scene_eval import VOCABULARIES, git_hash, input_paths, split_scenes
+from src.evaluation.labeled import align_output, ground_truth_cloud, score_output
+from src.geometry import Geometry
+from src.loaders.frames import select_frames
+from src.loaders.ground_truth import GroundTruth
+from src.loaders.views import Views
+from src.refinement.multiview import points_from_rays, scene_from_geometry
+from src.segmentation.base import ID_STRIDE, Segmentation
+
+SURFACE = ("accuracy_cm", "completeness_cm", "chamfer_cm")
+
+
+def nested_ladder(total: int) -> list[np.ndarray]:
+    """Sorted view indices for N = 2, 4, 7, 13 and `total`, each set inside the next."""
+    assert total >= 13, total
+    sets = [np.array([0, total - 1]), select_frames(np.zeros((total, 3)), 4)]
+    for _ in range(2):
+        s = sets[-1]
+        sets.append(np.union1d(s, (s[:-1] + s[1:] + 1) // 2))
+    sets.append(np.arange(total))
+    for small, large in itertools.pairwise(sets):
+        assert np.isin(small, large).all(), (small, large)
+    return sets
+
+
+def subset_name(views: str, n: int, total: int) -> str:
+    """`views_n20_uniform_504` -> `views_n4of20_uniform_504`; the full set keeps its name."""
+    head = f"views_n{total}_"
+    assert views.startswith(head), views
+    return views if n == total else views.replace(head, f"views_n{n}of{total}_", 1)
+
+
+def slice_masks(masks: Segmentation, idx: np.ndarray) -> Segmentation:
+    """Keep the views `idx` of per-view masks, ids re-encoded to the new view index."""
+    ids = masks.instance_ids[idx].copy()
+    remap = {}
+    for new, old in enumerate(idx.tolist()):
+        view = ids[new]
+        found = view >= 0
+        assert (view[found] // ID_STRIDE == old).all(), old
+        view[found] += (new - old) * ID_STRIDE
+        remap |= {
+            m: m + (new - old) * ID_STRIDE
+            for m in masks.classes
+            if m // ID_STRIDE == old
+        }
+    out = Segmentation(
+        ids,
+        {remap[m]: c for m, c in masks.classes.items() if m in remap},
+        {remap[m]: s for m, s in masks.scores.items() if m in remap},
+    )
+    assert out.instance_ids.shape == (len(idx), *masks.instance_ids.shape[1:])
+    return out
+
+
+def write_subset(raw: dict, scene: str, idx: np.ndarray, name: str) -> None:
+    """Slice the N = 20 caches of views, GT, masks and normals to the views `idx`."""
+    full = input_paths(raw, scene)
+    out = input_paths(raw | {"views": name}, scene)
+    views = Views.load(full["views"])
+    Views(
+        views.scene_id,
+        [views.names[i] for i in idx],
+        views.images[idx],
+        views.intrinsics[idx],
+        views.cam_to_world[idx],
+    ).save(out["views"])
+    gt = GroundTruth.load(full["gt"])
+    GroundTruth(gt.instance_ids[idx], gt.depth[idx], gt.classes).save(out["gt"])
+    slice_masks(Segmentation.load(full["masks"]), idx).save(out["masks"])
+    normals = np.load(full["normals"])
+    assert list(normals) == ["normals"], list(normals)
+    np.savez_compressed(out["normals"], normals=normals["normals"][idx])
+
+
+def prepare(raw: dict, scenes: list[str], ladder: list[np.ndarray]) -> dict:
+    """Write every missing subset and its Déjà View geometry; seconds per forward."""
+    from src.backbone.dejaview import DejaViewBackbone  # noqa: PLC0415 (GPU only)
+
+    backbone = DejaViewBackbone(steps=16)
+    assert raw["backbone"] == "dejaview_k16", raw["backbone"]
+    total = len(ladder[-1])
+    seconds: dict = {}
+    for scene in scenes:
+        for idx in ladder[:-1]:
+            name = subset_name(raw["views"], len(idx), total)
+            paths = input_paths(raw | {"views": name}, scene)
+            if not paths["masks"].is_file():
+                write_subset(raw, scene, idx, name)
+            if paths["geometry"].is_file():
+                continue
+            views = Views.load(paths["views"])
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            geometry = backbone.predict(views)
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            seconds[scene, len(idx)] = time.perf_counter() - t0
+            geometry.save(paths["geometry"])
+            print(f"{scene} N={len(idx)}: Déjà View {seconds[scene, len(idx)]:.2f} s")
+    return seconds
+
+
+def overlap_pct(gt: GroundTruth, views: Views, a: int, b: int) -> float:
+    """Share (%) of view a's GT points that project into view b's image, in front."""
+    valid = gt.depth[a] > 0
+    truth = ground_truth_cloud(
+        gt.depth[[a]], gt.instance_ids[[a]], gt.classes,
+        views.intrinsics[[a]], views.cam_to_world[[a]],
+    )  # fmt: skip
+    cam = (truth.points - views.cam_to_world[b, :3, 3]) @ views.cam_to_world[b, :3, :3]
+    z = cam[:, 2]
+    uv = cam[:, :2] / np.where(z > 0, z, np.inf)[:, None]
+    k = views.intrinsics[b]
+    u, v = k[0, 0] * uv[:, 0] + k[0, 2], k[1, 1] * uv[:, 1] + k[1, 2]
+    h, w = valid.shape
+    inside = (z > 0) & (u >= 0) & (u < w) & (v >= 0) & (v < h)
+    return float(100.0 * inside.mean())
+
+
+def view_scores(
+    raw: dict, cfg: dict, scene: str, idx: np.ndarray, scored: np.ndarray,
+    evaluated: list[str],
+) -> tuple[dict, np.ndarray]:  # fmt: skip
+    """Scores of the views `scored` of subset `idx`'s output, and their error maps (cm)."""
+    assert np.isin(scored, idx).all(), (scored, idx)
+    full = input_paths(raw, scene)
+    views, gt = Views.load(full["views"]), GroundTruth.load(full["gt"])
+    name = subset_name(raw["views"], len(idx), len(views))
+    geometry = Geometry.load(input_paths(raw | {"views": name}, scene)["geometry"])
+    scene_t = scene_from_geometry(geometry)
+    points = points_from_rays(scene_t.depth.double(), scene_t.rays.double()).numpy()
+    points = points[np.searchsorted(idx, scored)]
+    truth = ground_truth_cloud(
+        gt.depth[scored],
+        gt.instance_ids[scored],
+        gt.classes,
+        views.intrinsics[scored],
+        views.cam_to_world[scored],
+    )
+    labels = Segmentation(gt.instance_ids[scored].astype(np.int32), dict(gt.classes))
+    scores = score_output(truth, points, labels, evaluated)
+    pred, _, _ = align_output(truth, points)
+    error = 100.0 * np.linalg.norm(pred - truth.points, axis=1)
+    assert np.isfinite(error).all(), scene
+    valid = gt.depth[scored] > 0
+    edges = np.stack(
+        [
+            ndimage.binary_dilation(depth_edges(d, v), iterations=cfg["edge_radius"])
+            & v
+            for d, v in zip(gt.depth[scored], valid, strict=True)
+        ]
+    )
+    structure_ids = [i for i, c in gt.classes.items() if c in cfg["structure"]]
+    structure = np.isin(gt.instance_ids[scored], structure_ids)
+    regions = {
+        "edge": edges[truth.pixels],
+        "interior": ~edges[truth.pixels],
+        "structure": structure[truth.pixels],
+        "object": ~structure[truth.pixels],
+    }
+    out = {k: float(scores[k]) for k in SURFACE}
+    out |= {f"{r}_error_cm": float(error[m].mean()) for r, m in regions.items()}
+    out |= {f"{r}_pixels": int(m.sum()) for r, m in regions.items()}
+    maps = np.full(valid.shape, np.nan, np.float32)
+    maps[truth.pixels] = error
+    return out, maps
+
+
+def run(cfg_path: Path, splits: list[str], root: Path | None) -> Path:
+    """Prepare the subsets, score them both ways, save run.yaml and results.npz.
+
+    `root` replaces the eval config's scene folder, where the subsets are written.
+    """
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    raw = yaml.safe_load(Path(cfg["eval"]).read_text(encoding="utf-8"))
+    raw |= {} if root is None else {"root": str(root)}
+    evaluated = list(VOCABULARIES[raw["vocabulary"]])
+    by_split = split_scenes(raw, splits)
+    scenes = [s for names in by_split.values() for s in names]
+    ladder = nested_ladder(20)
+    assert [len(s) for s in ladder] == cfg["ladder"], [len(s) for s in ladder]
+    core = np.array(cfg["core"])
+    assert np.array_equal(core, ladder[0]), (core, ladder[0])
+
+    out = Path(raw["output_dir"]) / f"{cfg_path.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
+    out.mkdir(parents=True)
+    t0 = time.perf_counter()
+    forward = prepare(raw, scenes, ladder)
+    stages = {"prepare_s": time.perf_counter() - t0}
+
+    records: dict = {}
+    arrays = {}
+    t0 = time.perf_counter()
+    for scene in scenes:
+        full = input_paths(raw, scene)
+        views, gt = Views.load(full["views"]), GroundTruth.load(full["gt"])
+        records[scene] = {"core_overlap_pct": overlap_pct(gt, views, *core.tolist())}
+        for idx in ladder:
+            n = len(idx)
+            whole, _ = view_scores(raw, cfg, scene, idx, idx, evaluated)
+            shared, maps = view_scores(raw, cfg, scene, idx, core, evaluated)
+            records[scene][n] = {
+                "views": idx.tolist(),
+                "full": whole,
+                "shared": shared,
+                "dejaview_s": forward.get((scene, n)),
+            }
+            if scene == cfg["figure"]["scene"]:
+                arrays[f"error_n{n}"] = maps[cfg["core"].index(cfg["figure"]["view"])]
+            print(
+                f"{scene} N={n}: full {whole['chamfer_cm']:.3f} "
+                f"shared {shared['chamfer_cm']:.3f} cm Chamfer"
+            )
+    stages["score_s"] = time.perf_counter() - t0
+    summary = {
+        "config": cfg,
+        "eval": raw,
+        "git": git_hash(),
+        "splits": {k: list(v) for k, v in by_split.items()},
+        "stages": stages,
+        "scenes": records,
+    }
+    (out / "run.yaml").write_text(
+        yaml.safe_dump(summary, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )
+    np.savez_compressed(out / "results.npz", **arrays)
+    print(f"wrote {out}")
+    return out
+
+
+def figure(run_dir: Path, path: Path) -> None:
+    """Error maps of the figure view per N, and both Chamfers against N per scene."""
+    import matplotlib as mpl  # noqa: PLC0415
+
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    summary = yaml.safe_load((run_dir / "run.yaml").read_text(encoding="utf-8"))
+    arrays = np.load(run_dir / "results.npz")
+    ladder = summary["config"]["ladder"]
+    maps = [arrays[f"error_n{n}"] for n in ladder]
+    top = float(np.nanpercentile(np.concatenate([m.ravel() for m in maps]), 95))
+    fig = plt.figure(figsize=(3.2 * len(ladder), 7.2))
+    grid = fig.add_gridspec(2, len(ladder), height_ratios=[1, 1.2])
+    for i, (n, m) in enumerate(zip(ladder, maps, strict=True)):
+        ax = fig.add_subplot(grid[0, i])
+        im = ax.imshow(m, cmap="magma", vmin=0, vmax=top)
+        ax.set_title(f"N = {n} views")
+        ax.axis("off")
+    fig.colorbar(
+        im,
+        ax=fig.axes[: len(ladder)],
+        shrink=0.8,
+        label="point error after Sim(3) (cm)",
+    )
+    bottom = grid[1, :].subgridspec(1, 2, wspace=0.25)
+    for col, (key, title) in enumerate(
+        [("shared", "shared views 0 + 19"), ("full", "all views used")]
+    ):
+        ax = fig.add_subplot(bottom[0, col])
+        for scene, rec in summary["scenes"].items():
+            ax.plot(
+                ladder,
+                [rec[n][key]["chamfer_cm"] for n in ladder],
+                marker="o",
+                label=scene.removesuffix("_cam_00"),
+            )
+        ax.set_xscale("log")
+        ax.set_xticks(ladder, [str(n) for n in ladder])
+        ax.set_xlabel("views given to Déjà View")
+        ax.set_ylabel("Chamfer (cm)")
+        ax.set_title(f"Chamfer, {title}")
+        ax.legend(fontsize=7)
+    scene, view = (
+        summary["config"]["figure"]["scene"],
+        summary["config"]["figure"]["view"],
+    )
+    fig.suptitle(
+        f"E101a: Déjà View K16 on nested view subsets. Top: {scene} view {view}, same pixels "
+        "and colour scale for every N. Bottom: Chamfer per scene."
+    )
+    fig.savefig(path, dpi=110, pil_kwargs={"quality": 90})
+    print(f"wrote {path}")
+
+
+def main() -> None:
+    """Run E101a, or draw its figure from a finished run."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cfg", type=Path, default=Path("configs/e101a_views.yaml"))
+    parser.add_argument("--splits", nargs="+", default=["dev"])
+    parser.add_argument("--figure", type=Path, help="a finished run to draw")
+    parser.add_argument("--root", type=Path, help="scene folder to write subsets in")
+    args = parser.parse_args()
+    if args.figure is not None:
+        figure(args.figure, Path("experiments/figures/e101a_views.jpg"))
+    else:
+        run(args.cfg, args.splits, args.root)
+
+
+if __name__ == "__main__":
+    main()

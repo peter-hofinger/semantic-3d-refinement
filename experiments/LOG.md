@@ -8674,3 +8674,19 @@ Interim entry: the check that the plan puts before any table.
   gain), and the semantic flag is refuted: SAM 3 ties no classes in both seeds (val difference <= 0.001 cm). The
   limit is the matches: RAFT at these baselines constrains depth less precisely than Deja View already is, so
   fitting them can at best leave the geometry nearly unchanged. Test not touched.
+
+## Plan: E101a = Déjà View against the number of views (issue #101, 30.11.2026)
+- **Why:** every result so far uses 20 views. The semantic results were negative where geometry is well
+  determined (#50, #81, #86); with few views it is not, so that is the most likely place for a failure mode, and
+  for semantics to help at all.
+- **Setting:** `experiments/scripts/e101a_views.py`, `configs/e101a_views.yaml`. Nested subsets of the 20 cached
+  views: N = 2 (views 0, 19), 4 (0, 6, 13, 19), 7 (+ 3, 10, 16), 13 (+ the next midpoints), 20. Views, GT, SAM 3
+  masks and DSINE normals sliced from the N = 20 caches (mask ids re-encoded per view), Déjà View K16 rerun per
+  subset; N = 20 is the existing cache. Two scores per scene and N: full (`scene_eval`'s Déjà View variant on the
+  subset, unchanged) and shared (only views 0 and 19, one Umeyama Sim(3) on their pixels, `score_output` against
+  their GT), plus the shared per-pixel error at GT depth edges vs the rest and on wall / floor / ceiling vs the
+  rest. Dev first (3080), val after.
+- **Prediction / refuted if:** shared-view Chamfer grows clearly below 7 views. Refuted if, from N = 20 to N = 4,
+  it rises by less than 0.1 cm on 2 of the 3 dev scenes (paired per scene: the dev scenes differ by about 5 cm;
+  bf16 rerun noise is at most 0.014 cm). Step 2 (joint refiner with vs without segments at that N) only if step
+  1 finds a failure mode.
