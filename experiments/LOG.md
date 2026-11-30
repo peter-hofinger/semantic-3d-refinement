@@ -8782,3 +8782,34 @@ Interim entry: the check that the plan puts before any table.
   the `gt_focal` Chamfer rises by more than half of the `per_view` rise on 2 of the 3 dev scenes. `inv_affine` is
   read the same way (more than half left: the warp is not an affine error in inverse depth either). Dev first
   (3080), val after.
+
+## E101c: what the per-view warp is -> refuted: not the focal length; a per-view affine refit of inverse depth does not remove it either, and the error sits on single surfaces (issue #101, 30.11.2026)
+- **Commit:** 88c4aab, 3080, clean tree: `runs/e101a_views-20261130-131806` (dev), `-132016` (val);
+  `experiments/results/e101c_{dev,val}.txt`, `experiments/figures/e101c_warp.jpg`. Scoring only, about 1 min per
+  split. `shared` and `per_view` reproduce E101b's to the last digit. No pixel was clamped by the depth fit.
+- **Focal length:** Déjà View's fitted fx is close to the GT's and only slightly worse with fewer views: fx / GT fx
+  1.006-1.030 at N = 4 vs 1.000-1.009 at N = 20 on dev, 1.004-1.025 vs 0.986-1.012 on val.
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own Sim(3); ratio = arm's rise / `per_view` rise,
+  N = 20 -> 4; 1 = the change removes none of the rise):
+
+  | | per_view rise | gt_focal ratio | inv_affine ratio | both ratio |
+  |---|---|---|---|---|
+  | dev 010_007 | +2.10 | 0.99 | 0.97 | 0.86 |
+  | dev 006_007 (bedroom) | +7.17 | 1.00 | 0.70 | 0.70 |
+  | dev 044_001 | +2.42 | 1.40 | 0.68 | 1.12 |
+  | val, 11 scenes, median | +1.43 | 0.99 | 1.06 | 1.28 |
+
+- **Prediction:** refuted. With the GT intrinsics the 4-view rise stays (ratio 0.99-1.40 on 3 / 3 dev scenes, median
+  0.99 on val); the figure's GT-pinhole row matches the Déjà View-pinhole row. The `inv_affine` ratio is above one
+  half on 3 / 3 dev scenes too.
+- **Caveat on `inv_affine`:** it is not the best affine depth correction for this metric. Least squares on inverse
+  depth weights near pixels, so the fit already raises the 20-view error on several scenes (004_004 3.99 -> 10.03 cm,
+  044_003 6.92 -> 9.34 cm, bedroom 2.04 -> 2.55 cm) and makes the bedroom's 2-view error worse (9.28 -> 21.70 cm). It
+  rules out "an affine error in inverse depth, fitted in inverse depth", not every image-wide depth correction.
+- **Figure:** bedroom view 0 at N = 4. In every row the error is concentrated on one surface (the right-hand wall, at
+  the top of the colour scale, about 60 cm) while the desk, bed and chair stay around 10-15 cm. So the warp is
+  mostly one surface placed at the wrong depth relative to the rest of the view, which no image-wide correction can fix.
+- **Conclusion:** at few views Déjà View places whole surfaces at the wrong depth inside a view. The cause is not the
+  camera (focal length), and an image-wide refit of inverse depth does not remove it. A per-surface depth correction could fix it, and that is where
+  segments could matter. Next, if wanted: an oracle per GT instance (each segment's own depth scale and shift,
+  fitted on the 3D point error) against the same per view, at N = 4. Test not touched.
