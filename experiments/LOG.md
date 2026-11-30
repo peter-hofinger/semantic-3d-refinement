@@ -7616,3 +7616,5 @@ Interim entry: the check that the plan puts before any table.
 - **Also found:** prep now covers all 54 scenes (ai_003_001 works with raw rays); two have a broken input for rung 5: ai_003_001 (0.5 cm
   voxels, 95.5 % of parents without a Déjà View point: its alignment fails) and ai_024_017 (31 cm voxels from stray points, 82.6 % empty
   parents). Median over scenes: 7.3 M tokens, 6.8 cm voxels, 26.8 % of parents without a point.
+- **Decision (Peter, 30.11.2026):** option (a). Rung 3 is accepted on the 8-window bug check and the size trend; rung 4 (`dev`)
+  follows with the 4-layer x 192 model. It is run by a second agent (Gemini 4 Neon), which first audits commits d448f85..dd3c574.
