@@ -23,6 +23,10 @@ Two scores per scene and N, both computed as `scene_eval`'s Déjà View variant 
   pixels by its own Umeyama Sim(3) (`align_each_view`); the joint Sim(3) fitted on
   top is then close to the identity. shared minus per_view is the error that the
   relative placement and scale of the two views explains; per_view is their shape.
+- E101c, per view as well, so a view's shape is set by its depth and pinhole only:
+  `gt_focal` lifts Déjà View's depth through the GT intrinsics, `inv_affine` refits
+  the depth per view as a / d + b to the GT inverse depth (an oracle), and
+  `gt_focal_inv_affine` does both. `focal_ratio` is the fitted fx over the GT fx.
 Both also split the aligned per-pixel point error (cm) into GT depth edges
 (`depth_edges`, dilated by `edge_radius` px) vs the rest, and structure classes vs
 the rest. `scene_eval` itself is not called: its disagreement diagnostic needs
@@ -52,6 +56,7 @@ from src.evaluation.labeled import (
     LabeledCloud,
     align_output,
     ground_truth_cloud,
+    lift,
     score_output,
     umeyama,
 )
@@ -63,6 +68,12 @@ from src.refinement.multiview import points_from_rays, scene_from_geometry
 from src.segmentation.base import ID_STRIDE, Segmentation
 
 SURFACE = ("accuracy_cm", "completeness_cm", "chamfer_cm")
+FAR_M = 1000.0  # m, where `inverse_affine` puts pixels fitted at or past infinity
+WARPS = {  # E101c's per-view scores: (camera, depth_fit), one change each and both
+    "gt_focal": ("gt", False),
+    "inv_affine": ("dejaview", True),
+    "gt_focal_inv_affine": ("gt", True),
+}
 
 
 def nested_ladder(total: int) -> list[np.ndarray]:
@@ -189,14 +200,38 @@ def align_each_view(truth: LabeledCloud, points: np.ndarray) -> np.ndarray:
     return out
 
 
+def inverse_affine(depth: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, int]:
+    """Depth 1 / (a / d + b), a, b least squares on 1 / target where target > 0; clamped.
+
+    A pixel whose fitted inverse depth is not above 1 / FAR_M lies at or past
+    infinity; it is clamped to FAR_M so it stays a point, and counted.
+    """
+    assert depth.shape == target.shape, (depth.shape, target.shape)
+    assert (depth > 0).all()
+    fit = target > 0
+    a, b = np.polyfit(1.0 / depth[fit], 1.0 / target[fit], 1)
+    inverse = a / depth.astype(np.float64) + b
+    clamped = inverse <= 1.0 / FAR_M
+    out = 1.0 / np.where(clamped, 1.0 / FAR_M, inverse)
+    assert np.isfinite(out).all()
+    assert (out > 0).all()
+    return out, int(clamped.sum())
+
+
 def view_scores(
     raw: dict, cfg: dict, scene: str, idx: np.ndarray, scored: np.ndarray,
-    evaluated: list[str], *, per_view: bool = False,
+    evaluated: list[str], *, per_view: bool = False, camera: str = "dejaview",
+    depth_fit: bool = False,
 ) -> tuple[dict, np.ndarray]:  # fmt: skip
     """Scores of the views `scored` of subset `idx`'s output, and their error maps (cm).
 
-    `per_view` first aligns each scored view on its own (`align_each_view`).
+    `per_view` first aligns each scored view on its own (`align_each_view`). Under
+    it the pose drops out, so E101c rebuilds each view from depth and pinhole only:
+    `camera="gt"` lifts through the GT intrinsics, `depth_fit` refits the depth by
+    `inverse_affine` to the GT depth.
     """
+    assert camera in {"dejaview", "gt"}, camera
+    assert per_view or (camera == "dejaview" and not depth_fit), "E101c is per view"
     assert np.isin(scored, idx).all(), (scored, idx)
     full = input_paths(raw, scene)
     views, gt = Views.load(full["views"]), GroundTruth.load(full["gt"])
@@ -204,7 +239,19 @@ def view_scores(
     geometry = Geometry.load(input_paths(raw | {"views": name}, scene)["geometry"])
     scene_t = scene_from_geometry(geometry)
     points = points_from_rays(scene_t.depth.double(), scene_t.rays.double()).numpy()
-    points = points[np.searchsorted(idx, scored)]
+    at = np.searchsorted(idx, scored)
+    points = points[at]
+    clamped = 0
+    if camera == "gt" or depth_fit:
+        depth = scene_t.depth.double().numpy()[at]
+        k = scene_t.k.double().numpy()[at]
+        k[:, :2, 2] += 0.5
+        k = views.intrinsics[scored].astype(np.float64) if camera == "gt" else k
+        for v in range(len(scored)):
+            if depth_fit:
+                depth[v], c = inverse_affine(depth[v], gt.depth[scored[v]])
+                clamped += c
+            points[v] = lift(depth[v], k[v], np.eye(4))
     truth = ground_truth_cloud(
         gt.depth[scored],
         gt.instance_ids[scored],
@@ -235,12 +282,25 @@ def view_scores(
         "structure": structure[truth.pixels],
         "object": ~structure[truth.pixels],
     }
-    out = {k: float(scores[k]) for k in SURFACE}
+    out = {k: float(scores[k]) for k in SURFACE} | {"clamped_pixels": clamped}
     out |= {f"{r}_error_cm": float(error[m].mean()) for r, m in regions.items()}
     out |= {f"{r}_pixels": int(m.sum()) for r, m in regions.items()}
     maps = np.full(valid.shape, np.nan, np.float32)
     maps[truth.pixels] = error
     return out, maps
+
+
+def focal_ratio(raw: dict, scene: str, idx: np.ndarray, scored: np.ndarray) -> list:
+    """Déjà View's fitted fx over the GT fx, per view `scored` of subset `idx`."""
+    full = input_paths(raw, scene)
+    views = Views.load(full["views"])
+    name = subset_name(raw["views"], len(idx), len(views))
+    geometry = Geometry.load(input_paths(raw | {"views": name}, scene)["geometry"])
+    k = scene_from_geometry(geometry).k.double().numpy()[np.searchsorted(idx, scored)]
+    ratio = k[:, 0, 0] / views.intrinsics[scored, 0, 0]
+    assert np.isfinite(ratio).all(), ratio
+    assert (ratio > 0).all(), ratio
+    return [float(r) for r in ratio]
 
 
 def run(cfg_path: Path, splits: list[str], root: Path | None) -> Path:
@@ -284,16 +344,30 @@ def run(cfg_path: Path, splits: list[str], root: Path | None) -> Path:
                 "full": whole,
                 "shared": shared,
                 "per_view": each,
+                "focal_ratio": focal_ratio(raw, scene, idx, core),
                 "dejaview_s": forward.get((scene, n)),
             }
+            warp_maps = {}
+            for key, (camera, depth_fit) in WARPS.items():
+                records[scene][n][key], warp_maps[key] = view_scores(
+                    raw, cfg, scene, idx, core, evaluated,
+                    per_view=True, camera=camera, depth_fit=depth_fit,
+                )  # fmt: skip
             if scene == cfg["figure"]["scene"]:
                 at = cfg["core"].index(cfg["figure"]["view"])
                 arrays[f"error_n{n}"] = maps[at]
                 arrays[f"per_view_error_n{n}"] = each_maps[at]
+                for key, m in warp_maps.items():
+                    arrays[f"{key}_error_n{n}"] = m[at]
             print(
                 f"{scene} N={n}: full {whole['chamfer_cm']:.3f} "
                 f"shared {shared['chamfer_cm']:.3f} "
-                f"per view {each['chamfer_cm']:.3f} cm Chamfer"
+                f"per view {each['chamfer_cm']:.3f} "
+                + " ".join(
+                    f"{k} {records[scene][n][k]['chamfer_cm']:.3f}" for k in WARPS
+                )
+                + " cm Chamfer, fx / GT fx "
+                + " ".join(f"{r:.3f}" for r in records[scene][n]["focal_ratio"])
             )
     stages["score_s"] = time.perf_counter() - t0
     summary = {
@@ -434,6 +508,72 @@ def figure_split(run_dir: Path, path: Path) -> None:
     print(f"wrote {path}")
 
 
+def figure_warps(run_dir: Path, path: Path) -> None:
+    """E101c: the figure view's per-view error maps per arm, and each arm's Chamfer per N."""
+    import matplotlib as mpl  # noqa: PLC0415
+
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    summary = yaml.safe_load((run_dir / "run.yaml").read_text(encoding="utf-8"))
+    arrays = np.load(run_dir / "results.npz")
+    ladder = summary["config"]["ladder"]
+    titles = {
+        "per_view": "DV depth, DV pinhole",
+        "gt_focal": "DV depth, GT pinhole",
+        "inv_affine": "fitted 1/d, DV pinhole",
+        "gt_focal_inv_affine": "fitted 1/d, GT pinhole",
+    }
+    maps = {a: [arrays[f"{a}_error_n{n}"] for n in ladder] for a in titles}
+    top = float(
+        np.nanpercentile(np.concatenate([m.ravel() for m in maps["per_view"]]), 95)
+    )
+    fig = plt.figure(figsize=(3.2 * len(ladder), 13.5), layout="constrained")
+    grid = fig.add_gridspec(len(titles) + 1, len(ladder), height_ratios=[1] * 4 + [1.3])
+    for r, (arm, title) in enumerate(titles.items()):
+        for i, (n, m) in enumerate(zip(ladder, maps[arm], strict=True)):
+            ax = fig.add_subplot(grid[r, i])
+            im = ax.imshow(m, cmap="magma", vmin=0, vmax=top)
+            ax.set_title(f"N = {n}, {title}", fontsize=8)
+            ax.axis("off")
+    fig.colorbar(
+        im,
+        ax=fig.axes[: len(titles) * len(ladder)],
+        shrink=0.6,
+        label="point error after the view's own Sim(3) (cm)",
+    )
+    bottom = grid[len(titles), :].subgridspec(1, len(titles), wspace=0.3)
+    for col, (arm, title) in enumerate(titles.items()):
+        ax = fig.add_subplot(bottom[0, col])
+        for scene, rec in summary["scenes"].items():
+            ax.plot(
+                ladder,
+                [rec[n][arm]["chamfer_cm"] for n in ladder],
+                marker="o",
+                label=scene.removesuffix("_cam_00"),
+            )
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.minorticks_off()
+        ax.set_xticks(ladder, [str(n) for n in ladder])
+        ax.set_ylim(1, 50)
+        ax.set_xlabel("views given to Déjà View")
+        ax.set_ylabel("Chamfer, views 0 + 19 (cm)")
+        ax.set_yticks(ticks := [1, 2, 3, 5, 10, 20, 50], [str(t) for t in ticks])
+        ax.set_title(title, fontsize=9)
+        ax.legend(fontsize=6)
+    scene, view = (
+        summary["config"]["figure"]["scene"],
+        summary["config"]["figure"]["view"],
+    )
+    fig.suptitle(
+        f"E101c: what the per-view warp is. Top: {scene} view {view}, each row one "
+        "change, same pixels and colour scale. Bottom: Chamfer per scene, same axes."
+    )
+    fig.savefig(path, dpi=100, pil_kwargs={"quality": 90})
+    print(f"wrote {path}")
+
+
 def table(run_dir: Path) -> None:
     """Print a finished run per scene and N: both Chamfers and the region errors (cm)."""
     summary = yaml.safe_load((run_dir / "run.yaml").read_text(encoding="utf-8"))
@@ -490,6 +630,33 @@ def table(run_dir: Path) -> None:
             f"per-view rise / shared rise, N = {n} vs {ladder[-1]}: "
             + " ".join(f"{r:+.2f}" for r in share)
         )
+    if "gt_focal" not in next(iter(summary["scenes"].values()))[ladder[-1]]:
+        return
+    arms = ["per_view", *WARPS]
+    print("E101c, views 0 + 19, each under its own Sim(3): Chamfer " + " | ".join(arms))
+    for scene, rec in summary["scenes"].items():
+        print(f"  {scene}:")
+        for n in ladder:
+            print(
+                f"    {n:2d}: "
+                + " | ".join(f"{rec[n][a]['chamfer_cm']:7.3f}" for a in arms)
+                + "   fx / GT fx "
+                + " ".join(f"{r:.3f}" for r in rec[n]["focal_ratio"])
+                + f"   clamped px {rec[n]['inv_affine']['clamped_pixels']}"
+            )
+    for arm, n in itertools.product(WARPS, ladder[:-1]):
+        share = [
+            (rec[n][arm]["chamfer_cm"] - rec[ladder[-1]][arm]["chamfer_cm"])
+            / (
+                rec[n]["per_view"]["chamfer_cm"]
+                - rec[ladder[-1]]["per_view"]["chamfer_cm"]
+            )
+            for rec in summary["scenes"].values()
+        ]
+        print(
+            f"{arm} rise / per-view rise, N = {n} vs {ladder[-1]}: "
+            + " ".join(f"{r:+.2f}" for r in share)
+        )
 
 
 def main() -> None:
@@ -505,8 +672,11 @@ def main() -> None:
         table(args.table)
     elif args.figure is not None:
         figure(args.figure, Path("experiments/figures/e101a_views.jpg"))
-        if "per_view_error_n2" in np.load(args.figure / "results.npz"):
+        kept = np.load(args.figure / "results.npz")
+        if "per_view_error_n2" in kept:
             figure_split(args.figure, Path("experiments/figures/e101b_per_view.jpg"))
+        if "gt_focal_error_n2" in kept:
+            figure_warps(args.figure, Path("experiments/figures/e101c_warp.jpg"))
     else:
         run(args.cfg, args.splits, args.root)
 

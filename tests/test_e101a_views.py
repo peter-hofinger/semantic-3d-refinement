@@ -4,13 +4,50 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from experiments.scripts.e101a_views import (
+    FAR_M,
     align_each_view,
+    inverse_affine,
     nested_ladder,
     slice_masks,
     subset_name,
 )
-from src.evaluation.labeled import align_output, ground_truth_cloud
+from src.evaluation.labeled import align_output, ground_truth_cloud, lift
 from src.segmentation.base import ID_STRIDE, NO_INSTANCE, Segmentation
+
+
+def test_inverse_affine_recovers_a_known_affine_map_of_inverse_depth() -> None:
+    rng = np.random.default_rng(1)
+    target = rng.uniform(1.0, 6.0, (6, 8))
+    target[0, 0] = 0.0
+    depth = 1.0 / ((1.0 / np.where(target > 0, target, 1.0) - 0.05) / 2.5)
+    out, clamped = inverse_affine(depth, target)
+    assert clamped == 0
+    np.testing.assert_allclose(out[target > 0], target[target > 0], rtol=1e-9)
+
+
+def test_inverse_affine_clamps_pixels_fitted_past_infinity() -> None:
+    target = np.array([[1.0, 2.0, 0.0]])
+    depth = np.array([[1.0, 2.0, 1e6]])
+    out, clamped = inverse_affine(depth, target)
+    assert clamped == 1
+    np.testing.assert_allclose(out[0, :2], target[0, :2], rtol=1e-9)
+    assert out[0, 2] == FAR_M
+
+
+def test_a_wrong_focal_length_is_a_warp_the_true_pinhole_removes() -> None:
+    rng = np.random.default_rng(2)
+    depth = rng.uniform(1.0, 3.0, (1, 6, 8))
+    k = np.array([[5.0, 0.0, 4.0], [0.0, 5.0, 3.0], [0.0, 0.0, 1.0]])
+    truth = ground_truth_cloud(
+        depth, np.zeros((1, 6, 8), np.int64), {}, k[None], np.eye(4)[None]
+    )
+    wide = k.copy()
+    wide[0, 0] *= 1.3
+    wide[1, 1] *= 1.3
+    warped = align_each_view(truth, lift(depth[0], wide, np.eye(4))[None])
+    exact = align_each_view(truth, lift(depth[0], k, np.eye(4))[None])
+    assert np.linalg.norm(warped[truth.pixels] - truth.points, axis=1).mean() > 0.01
+    np.testing.assert_allclose(exact[truth.pixels], truth.points, atol=1e-9)
 
 
 def test_each_view_undoes_its_own_similarity_where_one_joint_cannot() -> None:

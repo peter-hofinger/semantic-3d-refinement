@@ -8765,3 +8765,20 @@ Interim entry: the check that the plan puts before any table.
   with cross-view instance correspondences is not the main lever either; a per-view (or per-segment) correction of
   shape is. Not yet measured: whether the warp is the predicted intrinsics (score with the GT focal length) or the
   depth (a per-view affine fit in inverse depth). Step 2 not run. Test not touched.
+
+## Plan: E101c = what the per-view warp at few views is: focal length or depth (issue #101, 30.11.2026)
+- **Why:** E101b found that at 4 views most of the error left on views 0 + 19 is per-view shape, a smooth warp
+  over the whole image that no similarity removes. Under a per-view Sim(3) the pose drops out, so a view's shape is
+  set by two things only: its depth map and the pinhole fitted to its rays. A wrong focal length stretches a view
+  sideways against its depth, which the bright left and right image borders of the bedroom map would fit.
+- **Setting:** `experiments/scripts/e101a_views.py`, same subsets and caches, no new forward passes. Three more
+  per-view scores (each view under its own Sim(3), then scored as `per_view`), one change each:
+  - `gt_focal`: Déjà View's depth lifted through the GT intrinsics instead of its fitted pinhole.
+  - `inv_affine`: Déjà View's pinhole, depth replaced by the per-view least-squares fit a / d + b of the GT inverse
+    depth (an oracle; the proposal's per-segment form, here one segment per view).
+  - `gt_focal_inv_affine`: both.
+  Also recorded: Déjà View's fitted fx / GT fx per core view and N.
+- **Prediction / refuted if:** the 4-view warp is mostly a wrong focal length. Refuted if, from N = 20 to N = 4,
+  the `gt_focal` Chamfer rises by more than half of the `per_view` rise on 2 of the 3 dev scenes. `inv_affine` is
+  read the same way (more than half left: the warp is not an affine error in inverse depth either). Dev first
+  (3080), val after.
