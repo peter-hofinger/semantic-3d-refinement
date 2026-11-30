@@ -8734,3 +8734,34 @@ Interim entry: the check that the plan puts before any table.
   Chamfer rises by more than half of the `shared` rise on 2 of the 3 dev scenes (paired per scene; bf16 rerun
   noise at most 0.014 cm). Dev first (3080), val after. If not refuted, step 2 targets relative pose / scale
   (joint refiner with vs without segment correspondences at N = 4); if refuted, per-view shape is the target.
+
+## E101b: placement vs shape of the few-view error -> refuted: at 4 views most of the rise is per-view shape, not relative placement (issue #101, 30.11.2026)
+- **Commit:** fe08585, 3080, clean tree: `runs/e101a_views-20261130-130121` (dev), `-130236` (val);
+  `experiments/results/e101b_{dev,val}.txt`, `experiments/figures/e101b_per_view.jpg`. Scoring only, about 1 min per
+  split. The joint (`shared`) scores reproduce E101a's to the last digit (same caches, deterministic scoring).
+- **Results** (Chamfer on views 0 + 19 in cm, N = 4 minus N = 20; per-view = each view aligned by its own Sim(3);
+  ratio = per-view rise / joint rise, 1 = none of the rise is placement):
+
+  | | joint rise | per-view rise | ratio |
+  |---|---|---|---|
+  | dev 010_007 | +2.26 | +2.10 | 0.93 |
+  | dev 006_007 (bedroom) | +11.64 | +7.17 | 0.62 |
+  | dev 044_001 | +3.44 | +2.42 | 0.70 |
+  | val, 10 scenes with a joint rise > 0.1 | median +1.75 | median +1.45 | 0.56-1.54, median 0.94 |
+
+  (val 003_010: joint rise -0.07, per-view +0.19, ratio not meaningful.)
+- **Prediction:** refuted. The per-view rise is more than half of the joint rise on 3 / 3 dev scenes (0.62-0.93), and
+  on 10 / 10 val scenes with a rise. Relative placement and scale between the two views explain 7-38 % of the
+  4-view rise on dev, a median 6 % on val.
+- **Where placement does matter:** with 2 views, on the scenes whose core views barely overlap: 044_001 joint 72.0 vs
+  per-view 22.9 cm, bedroom 15.8 vs 9.3 cm (010_007: 6.9 vs 6.9). From 4 views on the two scores differ by less than
+  the rise itself.
+- **Figure:** bedroom view 0. At N = 4 the per-view map still shows a smooth left-right gradient over the whole
+  image, so E101a's gradient is a distortion inside the view that no similarity removes. The per-view fit lowers
+  view 0's RMS point error (61.0 -> 47.8 cm) but not its mean (31.9 -> 33.4 cm): the joint fit had left a few far
+  pixels at up to 447 cm, which least squares then weights down.
+- **Conclusion:** at 4 views Déjà View misshapes each view (a smooth warp, e.g. a wrong field of view or a
+  depth-dependent scale), more than it misplaces the views relative to each other. So constraining relative pose
+  with cross-view instance correspondences is not the main lever either; a per-view (or per-segment) correction of
+  shape is. Not yet measured: whether the warp is the predicted intrinsics (score with the GT focal length) or the
+  depth (a per-view affine fit in inverse depth). Step 2 not run. Test not touched.

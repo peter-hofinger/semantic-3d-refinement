@@ -1,0 +1,41 @@
+e101a_views-20261130-130121 at fe085856b2971a3194b73d8d4ab6f7de38cd755b; point error = distance to the pixel's GT
+point after the Sim(3), mean over the region (cm)
+ai_010_007_cam_00: views 0 and 19 overlap 52.4%
+   N | shared: Chamfer  edge  interior  structure  object | full: Chamfer
+   2 |           6.855  46.0      10.5        9.2    21.3 |         6.855
+   4 |           4.658  45.8       7.6        6.8    17.7 |         3.684
+   7 |           3.756  42.7       6.2        5.5    15.4 |         2.321
+  13 |           4.696  40.2       7.8        7.0    16.6 |         2.177
+  20 |           2.403  39.3       3.7        4.1    10.4 |         1.601
+ai_006_007_cam_00: views 0 and 19 overlap 0.0%
+   N | shared: Chamfer  edge  interior  structure  object | full: Chamfer
+   2 |          15.750  51.5      34.7       24.6    46.9 |        15.750
+   4 |          13.968  40.8      26.7       25.9    30.9 |         8.915
+   7 |           3.784  29.9       6.2        8.3    10.5 |         3.130
+  13 |           3.345  29.0       5.8        8.6     9.4 |         2.154
+  20 |           2.330  28.5       3.8        6.5     7.8 |         1.846
+ai_044_001_cam_00: views 0 and 19 overlap 20.4%
+   N | shared: Chamfer  edge  interior  structure  object | full: Chamfer
+   2 |          72.043 202.1     176.5      177.4   185.8 |        72.043
+   4 |          13.900  99.5      30.0       36.5    43.5 |        11.677
+   7 |          11.049  95.7      22.8       28.6    39.8 |         8.701
+  13 |          10.047  96.5      18.8       25.5    35.5 |         7.008
+  20 |          10.465  97.2      19.0       25.6    36.2 |         7.053
+shared Chamfer, N = 2 minus N = 20: +4.451 +13.420 +61.578
+shared Chamfer, N = 4 minus N = 20: +2.255 +11.637 +3.435
+shared Chamfer, N = 7 minus N = 20: +1.352 +1.453 +0.584
+shared Chamfer, N = 13 minus N = 20: +2.293 +1.015 -0.419
+shared Chamfer, N = 20 minus N = 20: +0.000 +0.000 +0.000
+per_view Chamfer, N = 2 minus N = 20: +4.526 +7.242 +13.297
+per_view Chamfer, N = 4 minus N = 20: +2.098 +7.171 +2.419
+per_view Chamfer, N = 7 minus N = 20: +1.391 +1.166 +0.349
+per_view Chamfer, N = 13 minus N = 20: +2.184 +0.917 -0.579
+per_view Chamfer, N = 20 minus N = 20: +0.000 +0.000 +0.000
+E101b, views 0 + 19: Chamfer shared | per view (each view its own Sim(3))
+  ai_010_007_cam_00: 2: 6.855 | 6.918  4: 4.658 | 4.491  7: 3.756 | 3.783  13: 4.696 | 4.576  20: 2.403 | 2.392
+  ai_006_007_cam_00: 2: 15.750 | 9.280  4: 13.968 | 9.208  7: 3.784 | 3.204  13: 3.345 | 2.954  20: 2.330 | 2.037
+  ai_044_001_cam_00: 2: 72.043 | 22.885  4: 13.900 | 12.006  7: 11.049 | 9.937  13: 10.047 | 9.008  20: 10.465 | 9.588
+per-view rise / shared rise, N = 2 vs 20: +1.02 +0.54 +0.22
+per-view rise / shared rise, N = 4 vs 20: +0.93 +0.62 +0.70
+per-view rise / shared rise, N = 7 vs 20: +1.03 +0.80 +0.60
+per-view rise / shared rise, N = 13 vs 20: +0.95 +0.90 +1.38
