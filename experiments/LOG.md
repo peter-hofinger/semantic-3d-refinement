@@ -8719,3 +8719,18 @@ Interim entry: the check that the plan puts before any table.
   scale between views, not boundary bleeding or thin parts, so masks used as boundaries are not the obvious fix.
   Not yet measured: how much of it a separate Sim(3) per view removes (placement vs shape). Step 2 (joint refiner
   with vs without segments at N = 4) not run yet. Test not touched.
+
+## Plan: E101b = placement vs shape of Déjà View's few-view error (issue #101, 30.11.2026)
+- **Why:** E101a found the shared-view error rising below 7 views as a smooth gradient over whole images, which
+  looks like the core views placed or scaled wrongly relative to each other, not misshaped. If so, the candidate
+  for semantics is cross-view identity (instance correspondences that constrain relative pose and scale), not
+  boundaries. This measures that split before building anything.
+- **Setting:** `experiments/scripts/e101a_views.py` (same script, config, subsets and Déjà View caches as E101a; no
+  new forward passes). A third score per scene and N, `per_view`: each core view (0, 19) is first moved onto its
+  own GT pixels by its own Umeyama Sim(3), then the pair is scored exactly as `shared` (the joint Sim(3) that
+  `score_output` fits on top is then close to the identity). `shared` minus `per_view` is the part of the error
+  that relative placement and scale between the two views explains; what is left is per-view shape.
+- **Prediction / refuted if:** the few-view rise is mostly placement. Refuted if, from N = 20 to N = 4, `per_view`
+  Chamfer rises by more than half of the `shared` rise on 2 of the 3 dev scenes (paired per scene; bf16 rerun
+  noise at most 0.014 cm). Dev first (3080), val after. If not refuted, step 2 targets relative pose / scale
+  (joint refiner with vs without segment correspondences at N = 4); if refuted, per-view shape is the target.

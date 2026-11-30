@@ -19,6 +19,10 @@ Two scores per scene and N, both computed as `scene_eval`'s Déjà View variant 
   also moves for that reason alone.
 - shared: only the core views (0 and 19, the N = 2 set) under their own Sim(3), against
   those views' GT. Every N is scored on the same pixels.
+- per_view (E101b): as shared, but each core view is first moved onto its own GT
+  pixels by its own Umeyama Sim(3) (`align_each_view`); the joint Sim(3) fitted on
+  top is then close to the identity. shared minus per_view is the error that the
+  relative placement and scale of the two views explains; per_view is their shape.
 Both also split the aligned per-pixel point error (cm) into GT depth edges
 (`depth_edges`, dilated by `edge_radius` px) vs the rest, and structure classes vs
 the rest. `scene_eval` itself is not called: its disagreement diagnostic needs
@@ -28,7 +32,8 @@ front of its camera (`core_overlap_pct`).
 
 `uv run python experiments/scripts/e101a_views.py --cfg configs/e101a_views.yaml
 --splits dev` writes `runs/e101a_views-<time>/{run.yaml, results.npz}`;
-`--figure runs/e101a_views-<time>` draws `experiments/figures/e101a_views.jpg`.
+`--figure runs/e101a_views-<time>` draws `experiments/figures/e101a_views.jpg` and,
+for a run with per-view scores, `experiments/figures/e101b_per_view.jpg`.
 """
 
 import argparse
@@ -43,7 +48,13 @@ from scipy import ndimage
 
 from src.analysis.edges import depth_edges
 from src.analysis.scene_eval import VOCABULARIES, git_hash, input_paths, split_scenes
-from src.evaluation.labeled import align_output, ground_truth_cloud, score_output
+from src.evaluation.labeled import (
+    LabeledCloud,
+    align_output,
+    ground_truth_cloud,
+    score_output,
+    umeyama,
+)
 from src.geometry import Geometry
 from src.loaders.frames import select_frames
 from src.loaders.ground_truth import GroundTruth
@@ -163,11 +174,29 @@ def overlap_pct(gt: GroundTruth, views: Views, a: int, b: int) -> float:
     return float(100.0 * inside.mean())
 
 
+def align_each_view(truth: LabeledCloud, points: np.ndarray) -> np.ndarray:
+    """Per-pixel points (V, H, W, 3), each view moved by its own Sim(3) onto its GT."""
+    assert truth.pixels is not None
+    assert points.shape == (*truth.pixels.shape, 3), (points.shape, truth.pixels.shape)
+    bounds = np.concatenate([[0], np.cumsum(truth.pixels.sum((1, 2)))])
+    out = np.full(points.shape, np.nan)
+    for v, (lo, hi) in enumerate(itertools.pairwise(bounds)):
+        pred = points[v][truth.pixels[v]].astype(np.float64)
+        found = np.isfinite(pred).all(1)
+        s, rotation, t = umeyama(pred[found], truth.points[lo:hi][found])
+        out[v] = s * points[v].astype(np.float64) @ rotation.T + t
+    assert np.array_equal(np.isfinite(out), np.isfinite(points)), "NaN pattern moved"
+    return out
+
+
 def view_scores(
     raw: dict, cfg: dict, scene: str, idx: np.ndarray, scored: np.ndarray,
-    evaluated: list[str],
+    evaluated: list[str], *, per_view: bool = False,
 ) -> tuple[dict, np.ndarray]:  # fmt: skip
-    """Scores of the views `scored` of subset `idx`'s output, and their error maps (cm)."""
+    """Scores of the views `scored` of subset `idx`'s output, and their error maps (cm).
+
+    `per_view` first aligns each scored view on its own (`align_each_view`).
+    """
     assert np.isin(scored, idx).all(), (scored, idx)
     full = input_paths(raw, scene)
     views, gt = Views.load(full["views"]), GroundTruth.load(full["gt"])
@@ -183,6 +212,8 @@ def view_scores(
         views.intrinsics[scored],
         views.cam_to_world[scored],
     )
+    if per_view:
+        points = align_each_view(truth, points)
     labels = Segmentation(gt.instance_ids[scored].astype(np.int32), dict(gt.classes))
     scores = score_output(truth, points, labels, evaluated)
     pred, _, _ = align_output(truth, points)
@@ -245,17 +276,24 @@ def run(cfg_path: Path, splits: list[str], root: Path | None) -> Path:
             n = len(idx)
             whole, _ = view_scores(raw, cfg, scene, idx, idx, evaluated)
             shared, maps = view_scores(raw, cfg, scene, idx, core, evaluated)
+            each, each_maps = view_scores(
+                raw, cfg, scene, idx, core, evaluated, per_view=True
+            )
             records[scene][n] = {
                 "views": idx.tolist(),
                 "full": whole,
                 "shared": shared,
+                "per_view": each,
                 "dejaview_s": forward.get((scene, n)),
             }
             if scene == cfg["figure"]["scene"]:
-                arrays[f"error_n{n}"] = maps[cfg["core"].index(cfg["figure"]["view"])]
+                at = cfg["core"].index(cfg["figure"]["view"])
+                arrays[f"error_n{n}"] = maps[at]
+                arrays[f"per_view_error_n{n}"] = each_maps[at]
             print(
                 f"{scene} N={n}: full {whole['chamfer_cm']:.3f} "
-                f"shared {shared['chamfer_cm']:.3f} cm Chamfer"
+                f"shared {shared['chamfer_cm']:.3f} "
+                f"per view {each['chamfer_cm']:.3f} cm Chamfer"
             )
     stages["score_s"] = time.perf_counter() - t0
     summary = {
@@ -332,6 +370,70 @@ def figure(run_dir: Path, path: Path) -> None:
     print(f"wrote {path}")
 
 
+def figure_split(run_dir: Path, path: Path) -> None:
+    """E101b: the figure view's error maps joint vs per view, and both Chamfers per N."""
+    import matplotlib as mpl  # noqa: PLC0415
+
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    summary = yaml.safe_load((run_dir / "run.yaml").read_text(encoding="utf-8"))
+    arrays = np.load(run_dir / "results.npz")
+    ladder = summary["config"]["ladder"]
+    rows = [
+        ("error_n", "one Sim(3) for views 0 + 19"),
+        ("per_view_error_n", "one Sim(3) per view"),
+    ]
+    maps = [[arrays[f"{key}{n}"] for n in ladder] for key, _ in rows]
+    top = float(np.nanpercentile(np.concatenate([m.ravel() for m in maps[0]]), 95))
+    fig = plt.figure(figsize=(3.2 * len(ladder), 9.4), layout="constrained")
+    grid = fig.add_gridspec(3, len(ladder), height_ratios=[1, 1, 1.2])
+    for r, ((_, label), row) in enumerate(zip(rows, maps, strict=True)):
+        for i, (n, m) in enumerate(zip(ladder, row, strict=True)):
+            ax = fig.add_subplot(grid[r, i])
+            im = ax.imshow(m, cmap="magma", vmin=0, vmax=top)
+            ax.set_title(f"N = {n}, {label}", fontsize=8)
+            ax.axis("off")
+    fig.colorbar(
+        im,
+        ax=fig.axes[: 2 * len(ladder)],
+        shrink=0.8,
+        label="point error after the Sim(3) (cm)",
+    )
+    bottom = grid[2, :].subgridspec(1, 2, wspace=0.25)
+    for col, (key, title) in enumerate(
+        [("shared", "one Sim(3) for both"), ("per_view", "one Sim(3) per view")]
+    ):
+        ax = fig.add_subplot(bottom[0, col])
+        for scene, rec in summary["scenes"].items():
+            ax.plot(
+                ladder,
+                [rec[n][key]["chamfer_cm"] for n in ladder],
+                marker="o",
+                label=scene.removesuffix("_cam_00"),
+            )
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.minorticks_off()
+        ax.set_xticks(ladder, [str(n) for n in ladder])
+        ax.set_ylim(1, 100)
+        ax.set_xlabel("views given to Déjà View")
+        ax.set_ylabel("Chamfer, views 0 + 19 (cm)")
+        ax.set_yticks(ticks := [1, 2, 3, 5, 10, 20, 50, 100], [str(t) for t in ticks])
+        ax.set_title(f"Chamfer, {title}")
+        ax.legend(fontsize=7)
+    scene, view = (
+        summary["config"]["figure"]["scene"],
+        summary["config"]["figure"]["view"],
+    )
+    fig.suptitle(
+        f"E101b: placement vs shape. Top: {scene} view {view}, aligned jointly with view 19 "
+        "vs on its own; same pixels and colour scale. Bottom: Chamfer per scene, same axes."
+    )
+    fig.savefig(path, dpi=110, pil_kwargs={"quality": 90})
+    print(f"wrote {path}")
+
+
 def table(run_dir: Path) -> None:
     """Print a finished run per scene and N: both Chamfers and the region errors (cm)."""
     summary = yaml.safe_load((run_dir / "run.yaml").read_text(encoding="utf-8"))
@@ -352,14 +454,41 @@ def table(run_dir: Path) -> None:
                 f"{sh['interior_error_cm']:9.1f} {sh['structure_error_cm']:10.1f} "
                 f"{sh['object_error_cm']:7.1f} | {fu['chamfer_cm']:13.3f}"
             )
-    for n in ladder:
+    split = "per_view" in next(iter(summary["scenes"].values()))[ladder[-1]]
+    keys = ["shared", "per_view"] if split else ["shared"]
+    for key, n in itertools.product(keys, ladder):
         rise = [
-            rec[n]["shared"]["chamfer_cm"] - rec[ladder[-1]]["shared"]["chamfer_cm"]
+            rec[n][key]["chamfer_cm"] - rec[ladder[-1]][key]["chamfer_cm"]
             for rec in summary["scenes"].values()
         ]
         print(
-            f"shared Chamfer, N = {n} minus N = {ladder[-1]}: "
+            f"{key} Chamfer, N = {n} minus N = {ladder[-1]}: "
             + " ".join(f"{r:+.3f}" for r in rise)
+        )
+    if not split:
+        return
+    print("E101b, views 0 + 19: Chamfer shared | per view (each view its own Sim(3))")
+    for scene, rec in summary["scenes"].items():
+        print(
+            f"  {scene}: "
+            + "  ".join(
+                f"{n}: {rec[n]['shared']['chamfer_cm']:.3f} | "
+                f"{rec[n]['per_view']['chamfer_cm']:.3f}"
+                for n in ladder
+            )
+        )
+    for n in ladder[:-1]:
+        share = [
+            (
+                rec[n]["per_view"]["chamfer_cm"]
+                - rec[ladder[-1]]["per_view"]["chamfer_cm"]
+            )
+            / (rec[n]["shared"]["chamfer_cm"] - rec[ladder[-1]]["shared"]["chamfer_cm"])
+            for rec in summary["scenes"].values()
+        ]
+        print(
+            f"per-view rise / shared rise, N = {n} vs {ladder[-1]}: "
+            + " ".join(f"{r:+.2f}" for r in share)
         )
 
 
@@ -376,6 +505,8 @@ def main() -> None:
         table(args.table)
     elif args.figure is not None:
         figure(args.figure, Path("experiments/figures/e101a_views.jpg"))
+        if "per_view_error_n2" in np.load(args.figure / "results.npz"):
+            figure_split(args.figure, Path("experiments/figures/e101b_per_view.jpg"))
     else:
         run(args.cfg, args.splits, args.root)
 

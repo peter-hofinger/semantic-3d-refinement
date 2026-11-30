@@ -1,9 +1,40 @@
 import itertools
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
-from experiments.scripts.e101a_views import nested_ladder, slice_masks, subset_name
+from experiments.scripts.e101a_views import (
+    align_each_view,
+    nested_ladder,
+    slice_masks,
+    subset_name,
+)
+from src.evaluation.labeled import align_output, ground_truth_cloud
 from src.segmentation.base import ID_STRIDE, NO_INSTANCE, Segmentation
+
+
+def test_each_view_undoes_its_own_similarity_where_one_joint_cannot() -> None:
+    rng = np.random.default_rng(0)
+    depth = rng.uniform(1.0, 3.0, (2, 6, 8))
+    depth[0, 0, 0] = 0.0
+    k = np.array([[5.0, 0.0, 4.0], [0.0, 5.0, 3.0], [0.0, 0.0, 1.0]])
+    c2w = np.stack([np.eye(4)] * 2)
+    c2w[1, :3, 3] = [0.5, 0.0, 0.2]
+    truth = ground_truth_cloud(
+        depth, np.zeros((2, 6, 8), np.int64), {}, np.stack([k, k]), c2w
+    )
+    points = np.full((2, 6, 8, 3), np.nan)
+    points[truth.pixels] = truth.points
+    for v, (s, axis, t) in enumerate(
+        [(0.7, [1, 2, 3], [1, 0, 0]), (1.6, [3, 0, 1], [0, 2, 1])]
+    ):
+        rotation = Rotation.from_rotvec(0.4 * np.array(axis) / np.linalg.norm(axis))
+        points[v] = s * rotation.apply(points[v].reshape(-1, 3)).reshape(6, 8, 3) + t
+    aligned = align_each_view(truth, points)
+    assert np.isnan(aligned[0, 0, 0]).all()
+    np.testing.assert_allclose(aligned[truth.pixels], truth.points, atol=1e-9)
+    joint, _, _ = align_output(truth, points)
+    assert np.linalg.norm(joint - truth.points, axis=1).mean() > 0.1
 
 
 def test_ladder_is_nested_and_matches_the_issue() -> None:
