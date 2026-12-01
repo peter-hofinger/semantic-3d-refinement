@@ -8871,3 +8871,23 @@ Interim entry: the check that the plan puts before any table.
   least-squares fit, per tile wins on dev. Not yet tested: the same arms with a fit that edge pixels cannot drive
   (robust loss, or interior pixels only), which is the fair version of the segment-vs-tile comparison. Test not
   touched.
+
+## Plan: E101e = does per GT instance beat per tile once depth edges cannot drive the fit? (issue #101, 01.12.2026)
+- **Why:** E101d's least-squares refit was set by the pixels at GT depth edges (30-100 cm error vs about 3 cm
+  inside surfaces, where Déjà View bleeds the neighbouring surface's depth): each instance's scale and shift chased
+  its own bled edge and raised its interior, so per GT instance lost to per tile, even at 20 views. A fit those
+  pixels cannot drive is the fair version of the segment-vs-tile comparison.
+- **Setting:** as E101d (same script, subsets, caches, three arms, 5 rounds, 100 px), one change: the depth refit
+  and the Sim(3) it alternates with are both fitted on interior pixels only (`affine.fit: interior`): the scored
+  pixels minus the GT depth edges dilated by `edge_radius` = 2 px, the edge region E101a-d already report. The fitted
+  (a, b) is applied to every pixel of its group, edges included, and all pixels are scored as before. A group needs
+  100 interior pixels for its own fit, and `grid_affine` gets as many tiles as `segment_affine` has such groups.
+  Chosen over a robust loss (IRLS Huber / Cauchy), which needs a scale that would have to be picked; the radius is
+  the one already reported, not tuned. If DV's bleeding is wider than 2 px this fit is still partly driven by it;
+  the region errors in the table show that.
+- **Prediction / refuted if:** with the edge pixels out of the fit, following GT instances is what removes the
+  few-view local error. Refuted if `segment_affine` is not lower than `grid_affine` at N = 4 on 2 of the 3 dev
+  scenes. Sanity (the estimator, not the hypothesis): the interior-only per-instance refit should not raise the
+  N = 20 Chamfer above `per_view` (Déjà View's depth) on any dev scene; if it does, the fit is still not right, and
+  that is said. Dev first (3080), val after. Tests: a corruption confined to edge pixels moves the all-pixel fit but
+  not the interior-only one; with `fit` all True the result is E101d's.

@@ -99,13 +99,13 @@ def test_segment_affine_recovers_a_known_per_segment_corruption() -> None:
     pixels = np.ones(truth.shape, bool)
     groups = affine_groups(ids, pixels, "segment", 2)
     depth, rms = affine_depth(
-        pred, rays, pixels, target.reshape(-1, 3), groups, pose, 3, 2
+        pred, rays, pixels, target.reshape(-1, 3), groups, pose, 3, 2, pixels
     )
     np.testing.assert_allclose(depth, truth, rtol=1e-9)
     assert rms[-1] < 1e-8
     view = affine_groups(ids, pixels, "view", 2)
     depth, rms = affine_depth(
-        pred, rays, pixels, target.reshape(-1, 3), view, pose, 3, 2
+        pred, rays, pixels, target.reshape(-1, 3), view, pose, 3, 2, pixels
     )
     assert rms[-1] > 10.0
     assert all(b <= a + 1e-9 for a, b in itertools.pairwise(rms))
@@ -118,10 +118,26 @@ def test_affine_fit_of_exact_depth_is_the_identity() -> None:
     for kind in ["view", "segment", "grid"]:
         groups = affine_groups(ids, pixels, kind, 2)
         depth, rms = affine_depth(
-            truth, rays, pixels, target[pixels], groups, pose, 2, 2
+            truth, rays, pixels, target[pixels], groups, pose, 2, 2, pixels
         )
         np.testing.assert_allclose(depth, truth, rtol=1e-9)
         assert max(rms) < 1e-8
+
+
+def test_interior_fit_ignores_a_corruption_confined_to_edge_pixels() -> None:
+    truth, ids, pred, rays, pose, target = per_segment_corruption()
+    edge = np.zeros(truth.shape, bool)
+    edge[:, 3:5] = True
+    pred = np.where(edge, truth + 1.5, truth)
+    pixels = np.ones(truth.shape, bool)
+    groups = affine_groups(ids, ~edge, "segment", 2)
+    flat = target.reshape(-1, 3)
+    depth, rms = affine_depth(pred, rays, pixels, flat, groups, pose, 3, 2, ~edge)
+    np.testing.assert_allclose(depth[~edge], truth[~edge], rtol=1e-9)
+    np.testing.assert_allclose(depth[edge], pred[edge], rtol=1e-9)
+    assert max(rms) < 1e-8
+    depth, _ = affine_depth(pred, rays, pixels, flat, groups, pose, 3, 2, pixels)
+    assert np.abs(depth[~edge] - truth[~edge]).max() > 0.05
 
 
 def test_grid_has_at_least_as_many_tiles_as_asked_and_not_many_more() -> None:

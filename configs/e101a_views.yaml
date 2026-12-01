@@ -7,4 +7,5 @@ core: [0, 19]                      # the N = 2 set, in every subset: the shared-
 edge_radius: 2                     # px the GT depth edges are dilated by, region split
 structure: [wall, floor, ceiling]  # GT classes of the structure region
 figure: {scene: ai_006_007_cam_00, view: 0}  # bedroom, a presentation view in the core
-affine: {rounds: 5, min_pixels: 100}  # E101d: Sim(3) / depth-affine alternations, px for a group's own fit
+affine: {rounds: 5, min_pixels: 100, fit: interior}  # E101d/e: Sim(3) / depth-affine alternations,
+  # px for a group's own fit, pixels fitted on (all = E101d, interior = off the dilated GT depth edges, E101e)

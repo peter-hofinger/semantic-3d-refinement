@@ -31,6 +31,9 @@ Two scores per scene and N, both computed as `scene_eval`'s Déjà View variant 
   error (`affine_depth`, an oracle) per view (`view_affine`), per GT instance
   (`segment_affine`) and, as the control with about as many parameters and no
   semantics, per image tile (`grid_affine`).
+- E101e, as E101d with `affine.fit: interior`: the refit and its Sim(3) are fitted on
+  the scored pixels off the dilated GT depth edges only, so the depth bled across an
+  edge cannot set a group's (a, b); the fit is applied to all pixels (`all` = E101d).
 Both also split the aligned per-pixel point error (cm) into GT depth edges
 (`depth_edges`, dilated by `edge_radius` px) vs the rest, and structure classes vs
 the rest. `scene_eval` itself is not called: its disagreement diagnostic needs
@@ -230,6 +233,7 @@ def inverse_affine(depth: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, i
 def affine_depth(
     depth: np.ndarray, rays: np.ndarray, pixels: np.ndarray, target: np.ndarray,
     groups: np.ndarray, start: np.ndarray, rounds: int, min_pixels: int,
+    fit: np.ndarray,
 ) -> tuple[np.ndarray, list[float]]:  # fmt: skip
     """Depth a_g d + b_g per group g, fitted on the 3D error under the view's Sim(3).
 
@@ -242,17 +246,21 @@ def affine_depth(
     (s = 1) instead: a Sim(3) fitted to depth that is wrong per surface is far off,
     and from there the alternation needs tens of rounds (toy test: 30). Every pixel
     first takes the whole view's fit; a group (id >= 0) with at least `min_pixels`
-    scored pixels then takes its own. Returns the depth and the RMS of the 3D error
-    (cm) after each round.
+    fitted pixels then takes its own. Only the pixels `fit` (a subset of `pixels`)
+    enter the sums and the Sim(3); the fit is applied to all. Returns the depth and
+    the RMS of the 3D error (cm) over `fit` after each round.
     """
     assert depth.shape == pixels.shape == groups.shape == rays.shape[:2], depth.shape
     assert target.shape == (pixels.sum(), 3), (target.shape, pixels.sum())
+    assert fit.shape == pixels.shape, (fit.shape, pixels.shape)
+    assert not (fit & ~pixels).any(), "fit pixels must be scored"
     assert start.shape == (4, 4), start.shape
     assert np.isfinite(depth).all(), "depth"
     assert np.isfinite(target).all(), "target"
     assert rounds >= 1, rounds
     assert min_pixels >= 2, min_pixels
-    ids, counts = np.unique(groups[pixels], return_counts=True)
+    target = target[fit[pixels]]
+    ids, counts = np.unique(groups[fit], return_counts=True)
     own = ids[(ids >= 0) & (counts >= min_pixels)]
     label = np.where(np.isin(groups, own), np.searchsorted(own, groups) + 1, 0)
     out = depth.astype(np.float64)
@@ -260,9 +268,9 @@ def affine_depth(
     rms = []
     for i in range(rounds):
         if i > 0:
-            s, rotation, t = umeyama(out[pixels, None] * rays[pixels], target)
+            s, rotation, t = umeyama(out[fit, None] * rays[fit], target)
         y = (target - t) @ rotation / s
-        d, r, at = out[pixels], rays[pixels], label[pixels]
+        d, r, at = out[fit], rays[fit], label[fit]
         rr, ry = (r * r).sum(1), (r * y).sum(1)
         terms = np.stack([d * d * rr, d * rr, rr, d * ry, ry], axis=1)
         sums = np.stack(
@@ -272,7 +280,7 @@ def affine_depth(
         normal = sums[:, [0, 1, 1, 2]].reshape(-1, 2, 2)
         a, b = (np.linalg.pinv(normal, rcond=1e-10) @ sums[:, 3:, None])[..., 0].T
         out = a[label] * out + b[label]
-        error = s * np.linalg.norm(out[pixels, None] * rays[pixels] - y, axis=1)
+        error = s * np.linalg.norm(out[fit, None] * rays[fit] - y, axis=1)
         rms.append(float(100.0 * np.sqrt((error**2).mean())))
     assert np.isfinite(out).all()
     return out, rms
@@ -343,6 +351,17 @@ def view_scores(
         views.cam_to_world[scored],
     )
     assert truth.pixels is not None
+    valid = gt.depth[scored] > 0
+    edges = np.stack(
+        [
+            ndimage.binary_dilation(depth_edges(d, v), iterations=cfg["edge_radius"])
+            & v
+            for d, v in zip(gt.depth[scored], valid, strict=True)
+        ]
+    )
+    fitted = (
+        truth.pixels & ~edges if cfg["affine"]["fit"] == "interior" else truth.pixels
+    )
     fit: dict = {}
     if camera == "gt" or depth_fit or affine is not None:
         depth = scene_t.depth.double().numpy()[at]
@@ -356,14 +375,14 @@ def view_scores(
                 clamped += c
             if affine is not None:
                 groups = affine_groups(
-                    gt.instance_ids[scored[v]], truth.pixels[v], affine,
+                    gt.instance_ids[scored[v]], fitted[v], affine,
                     cfg["affine"]["min_pixels"],
                 )  # fmt: skip
                 depth[v], rms = affine_depth(
                     depth[v], lift(np.ones_like(depth[v]), k[v], np.eye(4)),
                     truth.pixels[v], truth.points[bounds[v] : bounds[v + 1]],
                     groups, views.cam_to_world[scored[v]], cfg["affine"]["rounds"],
-                    cfg["affine"]["min_pixels"],
+                    cfg["affine"]["min_pixels"], fitted[v],
                 )  # fmt: skip
                 fit.setdefault("fit_rms_cm", []).append(rms)
                 fit.setdefault("groups", []).append(len(np.unique(groups)))
@@ -375,14 +394,6 @@ def view_scores(
     pred, _, _ = align_output(truth, points)
     error = 100.0 * np.linalg.norm(pred - truth.points, axis=1)
     assert np.isfinite(error).all(), scene
-    valid = gt.depth[scored] > 0
-    edges = np.stack(
-        [
-            ndimage.binary_dilation(depth_edges(d, v), iterations=cfg["edge_radius"])
-            & v
-            for d, v in zip(gt.depth[scored], valid, strict=True)
-        ]
-    )
     structure_ids = [i for i, c in gt.classes.items() if c in cfg["structure"]]
     structure = np.isin(gt.instance_ids[scored], structure_ids)
     regions = {
@@ -473,9 +484,15 @@ def run(cfg_path: Path, splits: list[str], root: Path | None) -> Path:
                 for key, m in warp_maps.items():
                     arrays[f"{key}_error_n{n}"] = m[at]
                 view = cfg["figure"]["view"]
+                valid = gt.depth[view] > 0
+                if cfg["affine"]["fit"] == "interior":
+                    valid &= ~ndimage.binary_dilation(
+                        depth_edges(gt.depth[view], valid),
+                        iterations=cfg["edge_radius"],
+                    )
                 for key, kind in AFFINE.items():
                     arrays[f"{key}_groups"] = affine_groups(
-                        gt.instance_ids[view], gt.depth[view] > 0, kind,
+                        gt.instance_ids[view], valid, kind,
                         cfg["affine"]["min_pixels"],
                     )  # fmt: skip
             print(
@@ -781,7 +798,7 @@ def table(run_dir: Path) -> None:
         return
     arms = ["per_view", *AFFINE]
     print(
-        "E101d, views 0 + 19, each under its own Sim(3): Chamfer "
+        f"{experiment(summary)}, views 0 + 19, each under its own Sim(3): Chamfer "
         + " | ".join(arms)
         + "; groups per view grid | segment; 3D RMS (cm) per round, segment, view 0"
     )
@@ -820,8 +837,13 @@ def table(run_dir: Path) -> None:
         )
 
 
+def experiment(summary: dict) -> str:
+    """E101d or E101e, by the pixels a finished run's depth refit was fitted on."""
+    return "E101e" if summary["config"]["affine"].get("fit") == "interior" else "E101d"
+
+
 def figure_affine(run_dir: Path, path: Path) -> None:
-    """E101d: the figure view's error maps per depth refit and its groups, Chamfer per N."""
+    """E101d/e: the figure view's error maps per depth refit, its groups, Chamfer per N."""
     import matplotlib as mpl  # noqa: PLC0415
 
     mpl.use("Agg")
@@ -889,7 +911,9 @@ def figure_affine(run_dir: Path, path: Path) -> None:
         summary["config"]["figure"]["view"],
     )
     fig.suptitle(
-        f"E101d: oracle depth refits (fitted on GT). Top: {scene} view {view}, same "
+        f"{experiment(summary)}: oracle depth refits (fitted on GT"
+        + (", interior pixels" if experiment(summary) == "E101e" else "")
+        + f"). Top: {scene} view {view}, same "
         "pixels and colour scale; right: the groups. Bottom: Chamfer per scene."
     )
     fig.savefig(path, dpi=100, pil_kwargs={"quality": 90})
@@ -915,7 +939,10 @@ def main() -> None:
         if "gt_focal_error_n2" in kept:
             figure_warps(args.figure, Path("experiments/figures/e101c_warp.jpg"))
         if "segment_affine_error_n2" in kept:
-            figure_affine(args.figure, Path("experiments/figures/e101d_affine.jpg"))
+            summary = yaml.safe_load((args.figure / "run.yaml").read_text("utf-8"))
+            name = {"E101d": "e101d_affine", "E101e": "e101e_affine_interior"}
+            path = Path(f"experiments/figures/{name[experiment(summary)]}.jpg")
+            figure_affine(args.figure, path)
     else:
         run(args.cfg, args.splits, args.root)
 
