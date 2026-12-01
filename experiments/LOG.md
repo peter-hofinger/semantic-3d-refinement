@@ -8834,3 +8834,40 @@ Interim entry: the check that the plan puts before any table.
   3 dev scenes, OR `segment_affine` is not lower than `grid_affine` at N = 4 on 2 of the 3 dev scenes. Dev first
   (3080), val after. Tests: a known per-segment (a, b) corruption is recovered exactly by `segment_affine` and not
   by `view_affine`; the fit of exact depth is the identity.
+
+## E101d: oracle depth refit per GT instance vs per view vs per tile -> refuted: per tile beats per GT instance at 4 views on 3 / 3 dev scenes; the least-squares fit makes per-instance worse even at 20 views (issue #101, 01.12.2026)
+- **Commit:** 74ffe62, 3080, clean tree: `runs/e101a_views-20261201-152704` (dev), `-153017` (val);
+  `experiments/results/e101d_{dev,val}.txt`, `experiments/figures/e101d_affine.jpg`. Scoring only, about 3 min per
+  split. The E101a-c scores reproduce E101c's to the last digit (the figures redraw byte-identical). The alternation
+  has converged by round 3 of 5 everywhere (RMS per round in the table).
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own Sim(3), N = 4 / N = 20; ratio = arm's rise /
+  `per_view` rise, N = 20 -> 4):
+
+  | | DV depth | per view | per tile | per GT instance | tile ratio | instance ratio |
+  |---|---|---|---|---|---|---|
+  | dev 010_007 | 4.49 / 2.39 | 4.34 / 2.28 | 3.00 / 2.33 | 4.44 / 3.41 | 0.32 | 0.49 |
+  | dev 006_007 (bedroom) | 9.21 / 2.04 | 8.54 / 2.13 | 2.59 / 2.08 | 4.28 / 3.62 | 0.07 | 0.09 |
+  | dev 044_001 | 12.01 / 9.59 | 11.41 / 9.28 | 9.92 / 8.34 | 11.00 / 8.98 | 0.66 | 0.83 |
+  | val, 11 scenes, median | 6.71 / 5.28 | 6.24 / 5.50 | 5.05 / 4.90 | 4.70 / 3.73 | 0.59 | 0.62 |
+
+  Groups per view: 10-59 GT instances (with own fit), tiles at least as many.
+- **Prediction:** refuted by its second half. Per GT instance is not lower than per tile at N = 4 on 3 / 3 dev
+  scenes (+1.44, +1.69, +1.08 cm); on val it is lower on 3 / 11 (004_003 -4.08, 004_010 -0.35, 031_004 -0.36 cm).
+  The first half alone would not refute: the per-instance rise is below half the `per_view` rise on 2 / 3 dev scenes
+  (0.49, 0.09, 0.83). But that ratio is flattered: the per-instance refit already raises the 20-view Chamfer above
+  Déjà View's own (dev 2.39 -> 3.41, 2.04 -> 3.62 cm), so it starts the ladder higher.
+- **Why the per-instance fit loses (not a bug):** it lowers what it minimises, the RMS 3D error, more than any other
+  arm in every case (bedroom N = 4 view 0: 45.3 cm per view, 16.8 per tile, 16.7 per instance). That sum is
+  dominated by pixels at depth edges (30-100 cm error vs about 3 cm inside surfaces), where Déjà View bleeds the
+  neighbouring surface's depth into the instance. Each instance's scale and shift chase its own bled edge, so the
+  edge error falls (bedroom N = 20: 28.4 -> 21.6 cm) and the interior rises (3.3 -> 6.3 cm); Chamfer reads the
+  interior. Tiles cut across edges, so a tile's bled pixels are a smaller and two-sided share.
+- **Figure:** bedroom view 0. At N = 4 both per-tile and per-instance remove the right wall's ~60 cm error; per tile
+  leaves seams between tiles, per instance a low haze over whole surfaces and bright small objects. Per view changes
+  nothing visible.
+- **Conclusion:** a correction that varies across the image removes most of the few-view rise (per tile: 0.07-0.66
+  of it on dev, median 0.59 val); one per view removes almost none (0.88-0.98 dev). So the few-view error is local
+  depth error, as E101c's maps showed. That following GT segments is what matters is not shown: under a
+  least-squares fit, per tile wins on dev. Not yet tested: the same arms with a fit that edge pixels cannot drive
+  (robust loss, or interior pixels only), which is the fair version of the segment-vs-tile comparison. Test not
+  touched.
