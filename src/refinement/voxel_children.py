@@ -555,3 +555,66 @@ def chamfer_cm(points: np.ndarray, target: np.ndarray, scale: float) -> dict:
     acc = cKDTree(target).query(points, workers=-1)[0].mean() * 100 * scale
     comp = cKDTree(points).query(target, workers=-1)[0].mean() * 100 * scale
     return {"acc_cm": acc, "comp_cm": comp, "chamfer_cm": 0.5 * (acc + comp)}
+
+
+def trivial_losses(scene: ChildScene, rate: float) -> dict[str, float]:
+    """Full-scene loss of constant base-rate logit and centred child points (0.5)."""
+    assert 0 < rate < 1
+    logit = math.log(rate / (1.0 - rate))
+    pos_loss = math.log1p(math.exp(-logit))
+    neg_loss = math.log1p(math.exp(logit))
+    n_child = CHILDREN * len(scene.parents)
+    n_occ = len(scene.keys)
+    bce = (n_occ * pos_loss + (n_child - n_occ) * neg_loss) / max(n_child, 1)
+    dist = (
+        float(torch.linalg.vector_norm(scene.targets.float() - 0.5, dim=1).mean())
+        if n_occ > 0
+        else 0.0
+    )
+    return {"child": bce, "dist": dist, "total": bce + dist}
+
+
+def _dv_grid_coords(scene: ChildScene, *, parents_only: bool) -> tuple[Tensor, Tensor]:
+    """Grid coordinates (P, 3) float64 and flat voxel indices (P,) of window points."""
+    dev = scene.points.device
+    if len(scene.points) == 0:
+        return torch.empty((0, 3), dtype=torch.float64, device=dev), torch.empty(
+            0, dtype=torch.long, device=dev
+        )
+    wd1, wd2 = scene.dims[1] // SIDE, scene.dims[2] // SIDE
+    w = scene.windows
+    w_ijk = torch.stack([w // (wd1 * wd2), w // wd2 % wd1, w % wd2], 1)
+    origin = torch.repeat_interleave(w_ijk * SIDE, scene.pt_cu.diff(), 0).double()
+    g = (scene.points[:, :3].double() + 0.5) * SIDE + origin
+    dims_t = torch.tensor(scene.dims, dtype=torch.long, device=dev)
+    ijk = torch.floor(g).long().clamp(min=0).minimum(dims_t - 1)
+    d1, d2 = scene.dims[1], scene.dims[2]
+    v = (ijk[:, 0] * d1 + ijk[:, 1]) * d2 + ijk[:, 2]
+    if parents_only and len(scene.parents) > 0:
+        keep, _ = member(v, scene.parents.sort().values)
+        return g[keep], v[keep]
+    if parents_only:
+        return g[:0], v[:0]
+    return g, v
+
+
+def dv_points_of(scene: ChildScene, *, parents_only: bool = False) -> Tensor:
+    """Deja View points (P, 3) in Deja View's frame, optionally only in parents."""
+    g, _ = _dv_grid_coords(scene, parents_only=parents_only)
+    return scene.lo.double() + scene.cell * g
+
+
+def dv_child_means_in_parents(scene: ChildScene) -> Tensor:
+    """Mean Deja View point (N, 3) per child holding >=1 point inside oracle parents."""
+    g, v = _dv_grid_coords(scene, parents_only=True)
+    if len(g) == 0:
+        return torch.empty((0, 3), dtype=torch.float64, device=g.device)
+    dims_t = torch.tensor(scene.dims, dtype=torch.long, device=g.device)
+    ijk = torch.floor(g).long().clamp(min=0).minimum(dims_t - 1)
+    sub = torch.floor((g - ijk.double()) * SIDE).long().clamp(0, SIDE - 1)
+    key = v * CHILDREN + (sub[:, 0] * SIDE + sub[:, 1]) * SIDE + sub[:, 2]
+    _, inv, counts = torch.unique(key, return_inverse=True, return_counts=True)
+    pts = scene.lo.double() + scene.cell * g
+    sums = torch.zeros((len(counts), 3), dtype=torch.float64, device=g.device)
+    sums.index_add_(0, inv, pts)
+    return sums / counts[:, None].double()

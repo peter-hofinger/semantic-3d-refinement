@@ -342,3 +342,50 @@ def test_zero_inputs_and_eval_losses() -> None:
     out = vc.eval_losses(oracle, zeroed, budget=5000)
     assert out["total"] < 1e-10
     assert oracle.training
+
+
+def test_trivial_losses_matches_zero_weight_model() -> None:
+    scene = toy_scene()
+    rate = 0.25
+    got = vc.trivial_losses(scene, rate)
+    b = vc.batch_of(scene, torch.arange(len(scene.windows)))
+    logit = torch.full((len(b.parent), vc.CHILDREN), math.log(rate / (1.0 - rate)))
+    point = torch.full((len(b.parent), vc.CHILDREN, 3), 0.5)
+    want = vc.losses(logit, point, scene, b)
+    for k in ("child", "dist", "total"):
+        assert math.isclose(got[k], float(want[k]), rel_tol=1e-5, abs_tol=1e-5)
+
+
+def test_dv_points_of_and_child_means_in_parents() -> None:
+    # Two windows along z: w=0 (z=0..3) and w=1 (z=4..7), non-globally-sorted parents
+    pts = np.array(
+        [
+            [0.05, 0.05, 0.05],  # parent v=0, child (0,0,0)
+            [0.15, 0.05, 0.05],  # parent v=0, child (0,0,0) -> mean x=0.10
+            [0.05, 0.05, 4.05],  # parent in w=1 (v=4), child (0,0,0)
+            [0.05, 0.05, 1.05],  # non-parent voxel in w=0 (v=1)
+            [7.99, 7.99, 7.99],  # box corner
+        ],
+        dtype=np.float64,
+    )
+    gt = np.array([[0.1, 0.1, 4.1], [0.1, 0.1, 0.1]], dtype=np.float64)
+    n = len(pts)
+    scene = vc.build_scene(
+        pts,
+        np.zeros(n, dtype=np.int64),
+        np.full((n, 3), 0.5),
+        np.arange(n, dtype=np.float64),
+        np.tile([0.0, 0.0, 1.0], (n, 1)),
+        gt,
+        np.eye(4),
+        resolution=8,
+    )
+    all_pts = vc.dv_points_of(scene, parents_only=False).numpy()
+    assert len(all_pts) == 4  # v=1, both v=0 pts, v=4, and corner is in w=7 (no parent)
+    par_pts = vc.dv_points_of(scene, parents_only=True).numpy()
+    assert len(par_pts) == 3
+    means = vc.dv_child_means_in_parents(scene).numpy()
+    assert len(means) == 2
+    means_sorted = means[np.argsort(means[:, 2])]
+    assert np.allclose(means_sorted[0], [0.10, 0.05, 0.05], atol=1e-5)
+    assert np.allclose(means_sorted[1], [0.05, 0.05, 4.05], atol=1e-5)

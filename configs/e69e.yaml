@@ -21,6 +21,7 @@ seed: 0
 recompute: false   # gradient checkpointing per layer: same gradients, less memory, a second forward pass
 budget: 262144     # tokens per training step (random windows of one scene) and per generation chunk
 eval_every: 100    # steps between output scores (Chamfer against the oracle cloud)
+val_every: 10      # steps between random val-batch loss logs
 
 rungs:
   # rung 0: the bedroom end to end, a few steps
@@ -38,4 +39,8 @@ rungs:
   overfit_dev: {train: [ai_006_007_cam_00, ai_010_007_cam_00, ai_044_001_cam_00], steps: 3000, eval_every: 500, width: 192, heads: 8, layers: 4}
   # rung-4 diagnostic 1: double steps (~2000/scene) to test whether 3000 steps was under-trained
   overfit_dev_s6000: {train: [ai_006_007_cam_00, ai_010_007_cam_00, ai_044_001_cam_00], steps: 6000, eval_every: 1000, width: 192, heads: 8, layers: 4}
+  # rung 5: generalize from 5 -> 10 -> 40 train scenes to 11 unseen val scenes
+  gen_n5: {train: [train], train_count: 5, val: [val], steps: 3000, eval_every: 500, width: 192, heads: 8, layers: 4}
+  gen_n10: {train: [train], train_count: 10, val: [val], steps: 3000, eval_every: 500, width: 192, heads: 8, layers: 4}
+  gen_n40: {train: [train], val: [val], steps: 6000, eval_every: 1000, width: 192, heads: 8, layers: 4}
 

@@ -181,6 +181,9 @@ def curves(cfg: dict, rungs: list[str]) -> None:
                     c=colour,
                     label=f"{split} (mean of {k})",
                 )
+            if f"val_full/{term}" in s:
+                x, y = s[f"val_full/{term}"]
+                ax.plot(x, y, c="darkred", marker="o", ms=3, lw=1.5, label="val full")
             if term == "total":
                 ax.axhline(0.01, c="k", ls="--", lw=1, label="rung-3 bar 0.01")
             ax.set_yscale("log")
@@ -193,6 +196,11 @@ def curves(cfg: dict, rungs: list[str]) -> None:
         for tag, (x, y) in s.items():
             if tag.startswith("chamfer_cm/"):
                 row[3].plot(x, y, marker=".", label=tag.split("/")[1])
+        if "val_full/chamfer_cm_mean" in s:
+            x, y = s["val_full/chamfer_cm_mean"]
+            row[3].plot(
+                x, y, c="darkred", marker="o", ms=4, lw=2, label="val mean (11 scenes)"
+            )
         row[3].axhline(0.1, c="k", ls="--", lw=1, label="rung-3 bar 0.1 cm")
         row[3].set_yscale("log")
         row[3].set_title(f"{rung}: output Chamfer vs oracle (cm)")

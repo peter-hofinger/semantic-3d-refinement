@@ -12,6 +12,7 @@ by the inverse of the evaluation's Umeyama Sim(3) on the pixels (`align_output`)
 """
 
 import json
+import math
 import random
 import sys
 import time
@@ -33,11 +34,14 @@ from src.loaders.hypersim.scene import HypersimScene
 from src.loaders.views import Views
 from src.refinement.voxel_children import (
     CHILDREN,
+    SIDE,
     ChildScene,
     FineStage,
     batch_of,
     build_scene,
     chamfer_cm,
+    dv_child_means_in_parents,
+    dv_points_of,
     eval_losses,
     generate,
     init_bias,
@@ -48,6 +52,7 @@ from src.refinement.voxel_children import (
     save_scene,
     subset,
     to_device,
+    trivial_losses,
     zero_inputs,
 )
 
@@ -64,6 +69,18 @@ def scenes_of(cfg: dict, items: list[str]) -> list[str]:
         else:
             out.append(item)
     return out
+
+
+def resolve_scenes(
+    cfg: dict,
+    spec: list[str],
+    count: int | None = None,
+    exclude: list[str] | None = None,
+) -> list[str]:
+    """Expand splits, drop any excluded scenes, and optionally take the first `count`."""
+    drop = set(exclude or ())
+    names = [n for n in scenes_of(cfg, spec) if n not in drop]
+    return names[: int(count)] if count is not None else names
 
 
 def frame_points(scene: HypersimScene, names: list[str]) -> Iterator[np.ndarray]:
@@ -155,12 +172,19 @@ def build_model(cfg: dict, rate: float) -> FineStage:
 
 
 def score(model: FineStage, scene: ChildScene, budget: int) -> dict[str, float]:
-    """Chamfer (cm) of the generated cloud against the oracle cloud, and its size."""
+    """Chamfer (cm & child units) of the generated cloud vs oracle, and its size."""
     model.eval()
     points = generate(model, scene, budget).cpu().numpy()
     model.train()
     oracle = oracle_points(scene).cpu().numpy()
-    return chamfer_cm(points, oracle, scale_of(scene)) | {"points": len(points)}
+    scale = scale_of(scene)
+    res = chamfer_cm(points, oracle, scale)
+    child_cm = 100.0 * scene.cell * scale / SIDE
+    return res | {
+        "chamfer_child": res["chamfer_cm"] / child_cm,
+        "cell_cm": 100.0 * scene.cell * scale,
+        "points": len(points),
+    }
 
 
 def profile(cfg: dict, name: str, steps: int = 12) -> None:
@@ -208,7 +232,12 @@ def train(cfg: dict, rung_name: str, overrides: dict | None = None) -> None:
     rung = cfg["rungs"][rung_name]
     cfg = (
         cfg
-        | {k: v for k, v in rung.items() if k in cfg or k in {"steps", "windows"}}
+        | {
+            k: v
+            for k, v in rung.items()
+            if k in cfg
+            or k in {"steps", "windows", "val", "val_every", "train_count", "exclude"}
+        }
         | (overrides or {})
     )
     out = Path(cfg["output_dir"]) / rung_name
@@ -217,7 +246,9 @@ def train(cfg: dict, rung_name: str, overrides: dict | None = None) -> None:
         yaml.safe_dump({"config": cfg, "rung": rung_name, "git": git_hash()})
     )
     root = Path(cfg["root"])
-    names = rung["train"]
+    names = resolve_scenes(
+        cfg, rung["train"], rung.get("train_count"), rung.get("exclude")
+    )
     scenes = [load_scene(root / n / f"{cfg['cache']}.npz") for n in names]
     if "windows" in cfg:  # a fixed random subset of each scene's windows (diagnostic)
         pick = torch.Generator().manual_seed(cfg["seed"])
@@ -230,27 +261,94 @@ def train(cfg: dict, rung_name: str, overrides: dict | None = None) -> None:
             )
             for s in scenes
         ]
+    val_names = resolve_scenes(cfg, rung["val"]) if "val" in rung else []
+    val_scenes = [load_scene(root / n / f"{cfg['cache']}.npz") for n in val_names]
     rate = float(np.mean([len(s.keys) / (CHILDREN * len(s.parents)) for s in scenes]))
     model = build_model(cfg, rate)
     opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
     writer = SummaryWriter(out)
     gen = torch.Generator().manual_seed(cfg["seed"])
     rng = random.Random(cfg["seed"])  # noqa: S311 - picks a scene, not a secret
+    val_gen = torch.Generator().manual_seed(cfg["seed"] + 1)
+    val_rng = random.Random(cfg["seed"] + 1)  # noqa: S311 - picks a val scene
     n_params = sum(p.numel() for p in model.parameters())
-    print(f"{rung_name}: {len(names)} scenes, {n_params} parameters, rate {rate:.4f}")
-    log, t_start = [], time.perf_counter()
+    print(
+        f"{rung_name}: {len(names)} train, {len(val_names)} val, {n_params} params, rate {rate:.4f}"
+    )
+    log, t_start, best_val = [], time.perf_counter(), math.inf
     steps = int(cfg["steps"])
+    val_every = int(cfg.get("val_every", 10))
     for step in range(steps + 1):
         if step % cfg["eval_every"] == 0 or step == steps:
-            row = {"step": step, "seconds": time.perf_counter() - t_start}
+            row: dict = {"step": step, "seconds": time.perf_counter() - t_start}
             for n, s in zip(names[:3], scenes[:3], strict=False):
                 s_dev = to_device(s, DEVICE)
                 row[n] = score(model, s_dev, cfg["budget"])
                 if step == steps:
                     row[n]["loss"] = eval_losses(model, s_dev, cfg["budget"])
                 writer.add_scalar(f"chamfer_cm/{n}", row[n]["chamfer_cm"], step)
+            if val_scenes:
+                val_rows = {}
+                for vn, vs in zip(val_names, val_scenes, strict=True):
+                    s_dev = to_device(vs, DEVICE)
+                    val_rows[vn] = score(model, s_dev, cfg["budget"]) | {
+                        "loss": eval_losses(model, s_dev, cfg["budget"])
+                    }
+                finite_ch = [
+                    r["chamfer_cm"]
+                    for r in val_rows.values()
+                    if math.isfinite(r["chamfer_cm"])
+                ]
+                finite_cc = [
+                    r["chamfer_child"]
+                    for r in val_rows.values()
+                    if math.isfinite(r["chamfer_child"])
+                ]
+                val_summary = {
+                    "total": float(
+                        np.mean([r["loss"]["total"] for r in val_rows.values()])
+                    ),
+                    "child": float(
+                        np.mean([r["loss"]["child"] for r in val_rows.values()])
+                    ),
+                    "dist": float(
+                        np.mean([r["loss"]["dist"] for r in val_rows.values()])
+                    ),
+                    "chamfer_cm_mean": (
+                        float(np.mean(finite_ch))
+                        if len(finite_ch) == len(val_names)
+                        else math.inf
+                    ),
+                    "chamfer_cm_median": (
+                        float(np.median(finite_ch))
+                        if len(finite_ch) == len(val_names)
+                        else math.inf
+                    ),
+                    "chamfer_child_mean": (
+                        float(np.mean(finite_cc))
+                        if len(finite_cc) == len(val_names)
+                        else math.inf
+                    ),
+                    "finite_scenes": len(finite_ch),
+                }
+                row["val"], row["val_summary"] = val_rows, val_summary
+                for k in ("total", "child", "dist"):
+                    writer.add_scalar(f"val_full/{k}", val_summary[k], step)
+                if math.isfinite(val_summary["chamfer_cm_mean"]):
+                    writer.add_scalar(
+                        "val_full/chamfer_cm_mean", val_summary["chamfer_cm_mean"], step
+                    )
+                    writer.add_scalar(
+                        "val_full/chamfer_child_mean",
+                        val_summary["chamfer_child_mean"],
+                        step,
+                    )
+                if val_summary["total"] < best_val:
+                    best_val = val_summary["total"]
+                    torch.save(model.state_dict(), out / "best_model.pt")
             log.append(row)
-            print(json.dumps(row), flush=True)
+            summary_print = {k: v for k, v in row.items() if k != "val"}
+            print(json.dumps(summary_print), flush=True)
         if step == steps:
             break
         scene_name = rng.choice(names)
@@ -265,6 +363,16 @@ def train(cfg: dict, rung_name: str, overrides: dict | None = None) -> None:
         writer.add_scalar(
             f"train_scene/{scene_name}", float(terms["total"].detach()), step
         )
+        if val_scenes and step % val_every == 0:
+            vn = val_rng.choice(val_names)
+            vs = to_device(val_scenes[val_names.index(vn)], DEVICE)
+            vb = batch_of(vs, random_windows(vs, cfg["budget"], val_gen).to(DEVICE))
+            model.eval()
+            with torch.no_grad():
+                vterms = losses(*model(vs, vb), vs, vb)
+            model.train()
+            for k, v in vterms.items():
+                writer.add_scalar(f"val/{k}", float(v), step)
     writer.close()
     torch.save(model.state_dict(), out / "model.pt")
     (out / "scores.json").write_text(json.dumps(log, indent=1))
@@ -275,12 +383,19 @@ def ablate(cfg: dict, rung_name: str, overrides: dict | None = None) -> None:
     rung = cfg["rungs"][rung_name]
     cfg = (
         cfg
-        | {k: v for k, v in rung.items() if k in cfg or k in {"steps", "windows"}}
+        | {
+            k: v
+            for k, v in rung.items()
+            if k in cfg
+            or k in {"steps", "windows", "val", "val_every", "train_count", "exclude"}
+        }
         | (overrides or {})
     )
     out = Path(cfg["output_dir"]) / rung_name
     root = Path(cfg["root"])
-    names = rung["train"]
+    names = resolve_scenes(
+        cfg, rung["train"], rung.get("train_count"), rung.get("exclude")
+    )
     scenes = [load_scene(root / n / f"{cfg['cache']}.npz") for n in names]
     rate = float(np.mean([len(s.keys) / (CHILDREN * len(s.parents)) for s in scenes]))
     model = build_model(cfg, rate)
@@ -294,6 +409,152 @@ def ablate(cfg: dict, rung_name: str, overrides: dict | None = None) -> None:
         results[n] = {"base": base, "ablated": ablated, "rel_increase_pct": rel}
     (out / "ablation.json").write_text(json.dumps(results, indent=1))
     print(json.dumps(results, indent=1), flush=True)
+
+
+def _mean_se_med(vals: list[float]) -> dict[str, float]:
+    """Mean, standard error of the mean, and median of finite float values."""
+    arr = np.asarray(vals, dtype=np.float64)
+    se = float(arr.std(ddof=1) / math.sqrt(len(arr))) if len(arr) > 1 else 0.0
+    return {
+        "mean": float(arr.mean()),
+        "se": se,
+        "median": float(np.median(arr)),
+    }
+
+
+def baselines(cfg: dict, items: list[str]) -> None:
+    """Compute trivial constant loss and raw Deja View baselines on `items`."""
+    root = Path(cfg["root"])
+    names = scenes_of(cfg, items)
+    if "rate" in cfg:
+        rate = float(cfg["rate"])
+    else:
+        train_names = scenes_of(cfg, ["train"])
+        train_paths = [root / n / f"{cfg['cache']}.npz" for n in train_names]
+        if all(p.exists() for p in train_paths):
+            rate = float(
+                np.mean(
+                    [
+                        len(s.keys) / (CHILDREN * len(s.parents))
+                        for p in train_paths
+                        for s in [load_scene(p)]
+                    ]
+                )
+            )
+        else:
+            rate = 0.23
+    per_scene = {}
+    for n in names:
+        s = load_scene(root / n / f"{cfg['cache']}.npz")
+        scale = scale_of(s)
+        cell_cm = 100.0 * s.cell * scale
+        child_cm = cell_cm / SIDE
+        oracle = oracle_points(s).numpy()
+        triv = trivial_losses(s, rate)
+        dv_win = chamfer_cm(dv_points_of(s, parents_only=False).numpy(), oracle, scale)
+        dv_par = chamfer_cm(dv_points_of(s, parents_only=True).numpy(), oracle, scale)
+        dv_mean = chamfer_cm(dv_child_means_in_parents(s).numpy(), oracle, scale)
+        for d in (dv_win, dv_par, dv_mean):
+            d["chamfer_child"] = d["chamfer_cm"] / child_cm
+        per_scene[n] = {
+            "cell_cm": cell_cm,
+            "parents": len(s.parents),
+            "parents_without_points": float((s.stats[:, 1] > 0).float().mean()),
+            "trivial": triv,
+            "dv_in_windows": dv_win,
+            "dv_in_parents": dv_par,
+            "dv_child_means": dv_mean,
+        }
+    summary = {
+        "rate": rate,
+        "n_scenes": len(names),
+        "trivial_total": _mean_se_med(
+            [r["trivial"]["total"] for r in per_scene.values()]
+        ),
+        "trivial_child": _mean_se_med(
+            [r["trivial"]["child"] for r in per_scene.values()]
+        ),
+        "trivial_dist": _mean_se_med(
+            [r["trivial"]["dist"] for r in per_scene.values()]
+        ),
+        "dv_in_windows_cm": _mean_se_med(
+            [r["dv_in_windows"]["chamfer_cm"] for r in per_scene.values()]
+        ),
+        "dv_in_parents_cm": _mean_se_med(
+            [r["dv_in_parents"]["chamfer_cm"] for r in per_scene.values()]
+        ),
+        "dv_in_parents_child": _mean_se_med(
+            [r["dv_in_parents"]["chamfer_child"] for r in per_scene.values()]
+        ),
+        "dv_child_means_cm": _mean_se_med(
+            [r["dv_child_means"]["chamfer_cm"] for r in per_scene.values()]
+        ),
+        "dv_child_means_child": _mean_se_med(
+            [r["dv_child_means"]["chamfer_child"] for r in per_scene.values()]
+        ),
+    }
+    print(json.dumps({"summary": summary, "scenes": per_scene}, indent=1), flush=True)
+
+
+def eval_cmd(
+    cfg: dict, rung_name: str, items: list[str], overrides: dict | None = None
+) -> None:
+    """Evaluate a trained checkpoint (loss, Chamfer, zero-input ablation) on `items`."""
+    rung = cfg["rungs"][rung_name]
+    cfg = (
+        cfg
+        | {
+            k: v
+            for k, v in rung.items()
+            if k in cfg
+            or k in {"steps", "windows", "val", "val_every", "train_count", "exclude"}
+        }
+        | (overrides or {})
+    )
+    out = Path(cfg["output_dir"]) / rung_name
+    root = Path(cfg["root"])
+    train_names = resolve_scenes(
+        cfg, rung["train"], rung.get("train_count"), rung.get("exclude")
+    )
+    rate = float(
+        np.mean(
+            [
+                len(s.keys) / (CHILDREN * len(s.parents))
+                for n in train_names
+                for s in [load_scene(root / n / f"{cfg['cache']}.npz")]
+            ]
+        )
+    )
+    ckpt = str(cfg.get("ckpt", "model.pt"))
+    model = build_model(cfg, rate)
+    model.load_state_dict(torch.load(out / ckpt, map_location=DEVICE))
+    eval_names = scenes_of(cfg, items)
+    per_scene = {}
+    for n in eval_names:
+        s_dev = to_device(load_scene(root / n / f"{cfg['cache']}.npz"), DEVICE)
+        base_loss = eval_losses(model, s_dev, cfg["budget"])
+        abl_loss = eval_losses(model, zero_inputs(s_dev), cfg["budget"])
+        sc = score(model, s_dev, cfg["budget"])
+        rel = 100.0 * (abl_loss["total"] - base_loss["total"]) / base_loss["total"]
+        per_scene[n] = sc | {
+            "loss": base_loss,
+            "ablated": abl_loss,
+            "rel_increase_pct": rel,
+        }
+    summary = {
+        "rung": rung_name,
+        "ckpt": ckpt,
+        "n_scenes": len(eval_names),
+        "total": _mean_se_med([r["loss"]["total"] for r in per_scene.values()]),
+        "child": _mean_se_med([r["loss"]["child"] for r in per_scene.values()]),
+        "dist": _mean_se_med([r["loss"]["dist"] for r in per_scene.values()]),
+        "chamfer_cm": _mean_se_med([r["chamfer_cm"] for r in per_scene.values()]),
+        "chamfer_child": _mean_se_med([r["chamfer_child"] for r in per_scene.values()]),
+        "rel_increase_pct": _mean_se_med(
+            [r["rel_increase_pct"] for r in per_scene.values()]
+        ),
+    }
+    print(json.dumps({"summary": summary, "scenes": per_scene}, indent=1), flush=True)
 
 
 def main() -> None:
@@ -315,6 +576,10 @@ def main() -> None:
         train(cfg, args[0], overrides=overrides)
     elif command == "ablate":
         ablate(cfg, args[0], overrides=overrides)
+    elif command == "baselines":
+        baselines(cfg, args)
+    elif command == "eval":
+        eval_cmd(cfg, args[0], args[1:], overrides=overrides)
     else:
         raise SystemExit(__doc__)
 
