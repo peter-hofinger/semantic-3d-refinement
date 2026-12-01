@@ -22,6 +22,14 @@ recompute: false   # gradient checkpointing per layer: same gradients, less memo
 budget: 262144     # tokens per training step (random windows of one scene) and per generation chunk
 eval_every: 100    # steps between output scores (Chamfer against the oracle cloud)
 val_every: 10      # steps between random val-batch loss logs
+dropout: 0.0
+weight_decay: 0.0
+lr_schedule: constant
+warmup_steps: 200
+min_lr_ratio: 0.01
+augment: false
+color_jitter: 0.0
+child_stats: false
 
 rungs:
   # rung 0: the bedroom end to end, a few steps
@@ -43,4 +51,8 @@ rungs:
   gen_n5: {train: [train], train_count: 5, val: [val], steps: 3000, eval_every: 500, width: 192, heads: 8, layers: 4}
   gen_n10: {train: [train], train_count: 10, val: [val], steps: 3000, eval_every: 500, width: 192, heads: 8, layers: 4}
   gen_n40: {train: [train], val: [val], steps: 6000, eval_every: 1000, width: 192, heads: 8, layers: 4}
+  # rung 6 (phase 2A): regularization, octahedral symmetry augmentation, and per-child local stats
+  r6_reg: {train: [train], val: [val], steps: 4500, eval_every: 1500, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.1, lr_schedule: cosine}
+  r6_reg_aug: {train: [train], val: [val], steps: 4500, eval_every: 1500, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.1, lr_schedule: cosine, augment: true, color_jitter: 0.05}
+  r6_reg_aug_local: {train: [train], val: [val], steps: 4500, eval_every: 1500, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.1, lr_schedule: cosine, augment: true, color_jitter: 0.05, child_stats: true, wavelengths: [1.0, 2.52, 6.35, 16.0]}
 

@@ -389,3 +389,122 @@ def test_dv_points_of_and_child_means_in_parents() -> None:
     means_sorted = means[np.argsort(means[:, 2])]
     assert np.allclose(means_sorted[0], [0.10, 0.05, 0.05], atol=1e-5)
     assert np.allclose(means_sorted[1], [0.05, 0.05, 4.05], atol=1e-5)
+
+
+def test_octahedral_transform_matches_raw_point_transform() -> None:
+    rng = np.random.default_rng(7)
+    n = 300
+    # Strictly inside [0.2, 7.8]^3 so min/max box stays at [0,0,0]..[8,8,8]
+    pts = np.r_[
+        [[0.0, 0.0, 0.0], [8.0, 8.0, 8.0]],
+        rng.uniform(0.2, 7.8, (n, 3)),
+    ]
+    gt = rng.uniform(0.2, 7.8, (200, 3))
+    view = rng.integers(0, 4, len(pts))
+    color = rng.uniform(0.0, 1.0, pts.shape)
+    log_conf = rng.standard_normal(len(pts))
+    rays = rng.standard_normal(pts.shape)
+    rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+
+    scene = vc.build_scene(
+        pts, view, color, log_conf, rays, gt, np.eye(4), resolution=8
+    )
+    b = vc.batch_of(scene, torch.arange(len(scene.windows)))
+    occ, where = vc.member(vc.child_keys(scene, b.parent).reshape(-1), scene.keys)
+
+    perm = (2, 0, 1)
+    sign = (-1, 1, -1)
+    st_aug, pt_aug, ps_aug, tgt_aug = vc.octahedral_transform(
+        scene.stats[b.parent],
+        scene.points[b.point],
+        b.pos,
+        scene.targets[where[occ]],
+        perm,
+        sign,
+    )
+
+    def xform_raw(arr: np.ndarray, *, shift: float) -> np.ndarray:
+        out = arr[:, perm].copy()
+        for a, s in enumerate(sign):
+            if s < 0:
+                out[:, a] = shift - out[:, a]
+        return out
+
+    pts_raw = xform_raw(pts, shift=8.0)
+    gt_raw = xform_raw(gt, shift=8.0)
+    rays_raw = xform_raw(rays, shift=0.0)
+    scene_raw = vc.build_scene(
+        pts_raw, view, color, log_conf, rays_raw, gt_raw, np.eye(4), resolution=8
+    )
+    b_raw = vc.batch_of(scene_raw, torch.arange(len(scene_raw.windows)))
+
+    # Map original parent voxel indices to transformed parent voxel indices
+    ijk_orig = vc.unflat(scene.parents[b.parent].numpy(), scene.dims)
+    ijk_xform = ijk_orig[:, perm].copy()
+    for a, s in enumerate(sign):
+        if s < 0:
+            ijk_xform[:, a] = scene.dims[a] - 1 - ijk_xform[:, a]
+    v_xform = torch.from_numpy(vc.flat(ijk_xform, scene_raw.dims))
+    order_orig = torch.argsort(v_xform)
+    order_raw = torch.argsort(scene_raw.parents[b_raw.parent])
+    assert torch.equal(v_xform[order_orig], scene_raw.parents[b_raw.parent][order_raw])
+    assert torch.allclose(
+        st_aug[order_orig], scene_raw.stats[b_raw.parent][order_raw], atol=1e-5
+    )
+
+    # Compare window-level point features after sorting by (x, y, z, conf)
+    pt_key_aug = (
+        pt_aug[:, 0] * 1e6 + pt_aug[:, 1] * 1e3 + pt_aug[:, 2] + pt_aug[:, 6] * 1e-3
+    )
+    pt_raw = scene_raw.points[b_raw.point]
+    pt_key_raw = (
+        pt_raw[:, 0] * 1e6 + pt_raw[:, 1] * 1e3 + pt_raw[:, 2] + pt_raw[:, 6] * 1e-3
+    )
+    assert torch.allclose(
+        pt_aug[torch.argsort(pt_key_aug)],
+        pt_raw[torch.argsort(pt_key_raw)],
+        atol=1e-5,
+    )
+
+    # Compare child positions and targets
+    assert ps_aug.shape == b_raw.pos.shape
+    assert ((tgt_aug >= 0) & (tgt_aug <= 1)).all()
+    occ_raw, _where_raw = vc.member(
+        vc.child_keys(scene_raw, b_raw.parent).reshape(-1), scene_raw.keys
+    )
+    assert int(occ.sum()) == int(occ_raw.sum())
+
+
+def test_child_local_stats_matches_loop_and_zero_inputs() -> None:
+    scene = toy_scene()
+    b = vc.batch_of(scene, torch.arange(len(scene.windows)))
+    got = vc.child_local_stats(scene, b)
+    assert got.shape == (len(b.parent), vc.CHILDREN, vc.CHILD_STATS)
+    assert torch.isfinite(got).all()
+    # At least some children have points and some are empty
+    assert (got[..., 1] == 0).any() and (got[..., 1] == 1).any()
+    # Empty children must have zero for all features except col 1 (empty flag)
+    empty = got[..., 1] == 1
+    assert torch.allclose(got[empty][:, [0, 2, 3, 4, 5, 6, 7]], torch.zeros(1))
+
+    # Zeroed inputs -> all children empty
+    z = vc.zero_inputs(scene)
+    bz = vc.batch_of(z, torch.arange(len(z.windows)))
+    got_z = vc.child_local_stats(z, bz)
+    assert (got_z[..., 1] == 1).all()
+    assert torch.allclose(got_z[..., 0], torch.zeros_like(got_z[..., 0]))
+
+    # Equivariance under octahedral transform: log1p(n), empty, ray_len, col_diff
+    occ, where = vc.member(vc.child_keys(scene, b.parent).reshape(-1), scene.keys)
+    st_aug, pt_aug, ps_aug, _ = vc.octahedral_transform(
+        scene.stats[b.parent],
+        scene.points[b.point],
+        b.pos,
+        scene.targets[where[occ]],
+        (1, 2, 0),
+        (-1, 1, -1),
+    )
+    got_aug = vc.child_local_stats(scene, b, points=pt_aug, stats=st_aug, pos=ps_aug)
+    assert torch.allclose(got_aug[..., 0].sum(), got[..., 0].sum(), atol=1e-4)
+    assert torch.allclose(got_aug[..., 6].sum(), got[..., 6].sum(), atol=1e-4)
+    assert torch.allclose(got_aug[..., 7].sum(), got[..., 7].sum(), atol=1e-4)

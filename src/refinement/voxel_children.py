@@ -49,6 +49,7 @@ from torch.utils.checkpoint import checkpoint
 SIDE = 4  # children per voxel side and voxels per window side
 CHILDREN = SIDE**3
 STATS = 20  # statistics per voxel, `voxel_stats`
+CHILD_STATS = 8  # local per-child statistics of Deja View points
 POINT_FEATURES = 10  # position in the window (3), colour (3), log confidence, ray (3)
 WINDOW = SIDE * SIDE  # window side in child units
 MAX_SEQUENCES = 65535  # varlen_attn puts sequences on CUDA's grid y axis, 2^16 - 1
@@ -336,14 +337,18 @@ def packed_attention(q: Tensor, k: Tensor, v: Tensor, cu: Tensor) -> Tensor:
 class Block(nn.Module):
     """Pre-norm transformer layer: RoPE self-attention per window, then an MLP."""
 
-    def __init__(self, width: int, heads: int) -> None:
+    def __init__(self, width: int, heads: int, dropout: float = 0.0) -> None:
         """Width and heads; the head dim must split into 3 axes of RoPE pairs."""
         super().__init__()
         self.heads = heads
         self.norm1, self.norm2 = nn.LayerNorm(width), nn.LayerNorm(width)
         self.qkv, self.out = nn.Linear(width, 3 * width), nn.Linear(width, width)
+        self.drop = nn.Dropout(dropout)
         self.mlp = nn.Sequential(
-            nn.Linear(width, 4 * width), nn.GELU(), nn.Linear(4 * width, width)
+            nn.Linear(width, 4 * width),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(4 * width, width),
         )
 
     def forward(self, x: Tensor, pos: Tensor, freqs: Tensor, cu: Tensor) -> Tensor:
@@ -351,16 +356,16 @@ class Block(nn.Module):
         q, k, v = self.qkv(self.norm1(x)).view(len(x), 3, self.heads, -1).unbind(1)
         q, k = rope(q, pos, freqs), rope(k, pos, freqs)
         a = packed_attention(*(t.bfloat16().contiguous() for t in (q, k, v)), cu)
-        x = x + self.out(a.reshape(len(x), -1).to(x.dtype))
-        return x + self.mlp(self.norm2(x))
+        x = x + self.drop(self.out(a.reshape(len(x), -1).to(x.dtype)))
+        return x + self.drop(self.mlp(self.norm2(x)))
 
 
 class FineStage(nn.Module):
     """Child and point tokens, layers per window, a logit and a point per child."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - model hyperparameters, named
         self, width: int, heads: int, layers: int, wavelengths: list, *,
-        recompute: bool = False,
+        recompute: bool = False, dropout: float = 0.0, use_child_stats: bool = False,
     ) -> None:  # fmt: skip
         """Width, heads, layers; RoPE wavelengths in child units, one per pair.
 
@@ -370,37 +375,50 @@ class FineStage(nn.Module):
         """
         super().__init__()
         self.recompute = recompute
+        self.use_child_stats = use_child_stats
         assert width % heads == 0 and width // heads == 6 * len(wavelengths)
         self.register_buffer(
             "freqs", 2 * math.pi / torch.tensor(wavelengths, dtype=torch.float32)
         )
-        self.child_in = nn.Linear(STATS + 3, width)
+        in_dim = STATS + 3 + (CHILD_STATS if use_child_stats else 0)
+        self.child_in = nn.Linear(in_dim, width)
         self.point_in = nn.Linear(POINT_FEATURES, width)
-        self.blocks = nn.ModuleList(Block(width, heads) for _ in range(layers))
+        self.blocks = nn.ModuleList(Block(width, heads, dropout) for _ in range(layers))
         self.norm = nn.LayerNorm(width)
         self.head = nn.Linear(width, 4)
 
-    def forward(self, scene: ChildScene, b: Batch) -> tuple[Tensor, Tensor]:
+    def forward(
+        self,
+        scene: ChildScene,
+        b: Batch,
+        *,
+        stats: Tensor | None = None,
+        points: Tensor | None = None,
+        pos: Tensor | None = None,
+    ) -> tuple[Tensor, Tensor]:
         """Child logits (B, 64) and points in their children (B, 64, 3), [0, 1]."""
         width = self.head.in_features
-        with torch.autocast(b.pos.device.type, dtype=torch.bfloat16):
-            child = torch.cat(
-                [
-                    scene.stats[b.parent][:, None].expand(-1, CHILDREN, -1),
-                    b.pos[b.child_at] / WINDOW - 0.5,
-                ],
-                -1,
-            )
-            x = torch.empty(len(b.pos), width, device=b.pos.device)
+        st = scene.stats[b.parent] if stats is None else stats
+        pt = scene.points[b.point] if points is None else points
+        ps = b.pos if pos is None else pos
+        with torch.autocast(ps.device.type, dtype=torch.bfloat16):
+            child_parts = [
+                st[:, None].expand(-1, CHILDREN, -1),
+                ps[b.child_at] / WINDOW - 0.5,
+            ]
+            if self.use_child_stats:
+                child_parts.append(
+                    child_local_stats(scene, b, points=pt, stats=st, pos=ps)
+                )
+            child = torch.cat(child_parts, -1)
+            x = torch.empty(len(ps), width, device=ps.device)
             x[b.child_at] = self.child_in(child).float()
-            x[b.point_at] = self.point_in(scene.points[b.point]).float()
+            x[b.point_at] = self.point_in(pt).float()
             for block in self.blocks:
                 if self.recompute and self.training:
-                    x = checkpoint(
-                        block, x, b.pos, self.freqs, b.cu, use_reentrant=False
-                    )
+                    x = checkpoint(block, x, ps, self.freqs, b.cu, use_reentrant=False)
                 else:
-                    x = block(x, b.pos, self.freqs, b.cu)
+                    x = block(x, ps, self.freqs, b.cu)
         out = self.head(self.norm(x[b.child_at].float()))
         return out[..., 0], torch.sigmoid(out[..., 1:])
 
@@ -427,12 +445,18 @@ def member(keys: Tensor, sorted_set: Tensor) -> tuple[Tensor, Tensor]:
 
 
 def losses(
-    logit: Tensor, point: Tensor, scene: ChildScene, b: Batch
+    logit: Tensor,
+    point: Tensor,
+    scene: ChildScene,
+    b: Batch,
+    *,
+    targets: Tensor | None = None,
 ) -> dict[str, Tensor]:
     """BCE over the batch's children, Euclidean distance over its occupied ones."""
     occupied, where = member(child_keys(scene, b.parent).reshape(-1), scene.keys)
     bce = F.binary_cross_entropy_with_logits(logit.reshape(-1), occupied.float())
-    diff = point.reshape(-1, 3)[occupied] - scene.targets[where[occupied]]
+    tgt = scene.targets[where[occupied]] if targets is None else targets
+    diff = point.reshape(-1, 3)[occupied] - tgt
     dist = torch.linalg.vector_norm(diff, dim=1).mean()
     return {"child": bce, "dist": dist, "total": bce + dist}
 
@@ -618,3 +642,176 @@ def dv_child_means_in_parents(scene: ChildScene) -> Tensor:
     sums = torch.zeros((len(counts), 3), dtype=torch.float64, device=g.device)
     sums.index_add_(0, inv, pts)
     return sums / counts[:, None].double()
+
+
+def random_octahedral(
+    gen: torch.Generator,
+) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    """Sample one of the 48 signed axis permutations of a cube."""
+    perms = (
+        (0, 1, 2),
+        (0, 2, 1),
+        (1, 0, 2),
+        (1, 2, 0),
+        (2, 0, 1),
+        (2, 1, 0),
+    )
+    p_idx = int(torch.randint(len(perms), (), generator=gen))
+    s_idx = int(torch.randint(8, (), generator=gen))
+    sign = (
+        1 if (s_idx & 1) == 0 else -1,
+        1 if (s_idx & 2) == 0 else -1,
+        1 if (s_idx & 4) == 0 else -1,
+    )
+    return perms[p_idx], sign
+
+
+def octahedral_transform(  # noqa: PLR0913, PLR0917 - batch tensors and symmetry indices
+    stats: Tensor,
+    points: Tensor,
+    pos: Tensor,
+    targets: Tensor,
+    perm: tuple[int, int, int],
+    sign: tuple[int, int, int],
+) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+    """Apply a signed axis permutation to batch stats, points, positions and targets."""
+    p = torch.tensor(perm, dtype=torch.long, device=pos.device)
+    s_pos = torch.tensor(sign, dtype=pos.dtype, device=pos.device)
+    s_st = torch.tensor(sign, dtype=stats.dtype, device=stats.device)
+
+    st = stats.clone()
+    st[:, 2:5] = stats[:, 2:5][:, p] * s_st
+    cov = torch.stack(
+        [
+            torch.stack([stats[:, 5], stats[:, 8], stats[:, 9]], -1),
+            torch.stack([stats[:, 8], stats[:, 6], stats[:, 10]], -1),
+            torch.stack([stats[:, 9], stats[:, 10], stats[:, 7]], -1),
+        ],
+        -2,
+    )
+    cp = cov[:, p][:, :, p] * (s_st[:, None] * s_st[None, :])
+    st[:, 5] = cp[:, 0, 0]
+    st[:, 6] = cp[:, 1, 1]
+    st[:, 7] = cp[:, 2, 2]
+    st[:, 8] = cp[:, 0, 1]
+    st[:, 9] = cp[:, 0, 2]
+    st[:, 10] = cp[:, 1, 2]
+    st[:, 16:19] = stats[:, 16:19][:, p] * s_st
+
+    pt = points.clone()
+    s_pt = torch.tensor(sign, dtype=points.dtype, device=points.device)
+    pt[:, :3] = points[:, :3][:, p] * s_pt
+    pt[:, 7:10] = points[:, 7:10][:, p] * s_pt
+
+    pos_p = pos[:, p]
+    pos_out = torch.where(s_pos > 0, pos_p, WINDOW - pos_p)
+
+    s_tgt = torch.tensor(sign, dtype=targets.dtype, device=targets.device)
+    tgt_p = targets[:, p]
+    tgt_out = torch.where(s_tgt > 0, tgt_p, 1.0 - tgt_p)
+    return st, pt, pos_out, tgt_out
+
+
+def color_jitter_batch(
+    stats: Tensor, points: Tensor, jitter: float, gen: torch.Generator
+) -> tuple[Tensor, Tensor]:
+    """Shift scene RGB colours uniformly by [-jitter, +jitter] on occupied entries."""
+    if jitter <= 0.0:
+        return stats, points
+    delta = (torch.rand(3, generator=gen, dtype=stats.dtype) * 2.0 - 1.0) * jitter
+    st, pt = stats.clone(), points.clone()
+    occ = st[:, 1] == 0
+    st[occ, 11:14] = st[occ, 11:14] + delta.to(st.device)
+    pt[:, 3:6] = pt[:, 3:6] + delta.to(pt.device, dtype=pt.dtype)
+    return st, pt
+
+
+def child_local_stats(
+    scene: ChildScene,
+    b: Batch,
+    points: Tensor | None = None,
+    stats: Tensor | None = None,
+    pos: Tensor | None = None,
+) -> Tensor:
+    """Per-child (B, 64, 8) local statistics of Deja View points inside each child."""
+    st = scene.stats[b.parent] if stats is None else stats
+    pt = scene.points[b.point] if points is None else points
+    ps = b.pos if pos is None else pos
+    num_parents = len(b.parent)
+    num_slots = num_parents * CHILDREN
+    dev = ps.device
+    if num_parents == 0 or len(pt) == 0:
+        out = torch.zeros(
+            (num_parents, CHILDREN, CHILD_STATS), dtype=torch.float32, device=dev
+        )
+        out[..., 1] = 1.0
+        return out
+
+    bounds = b.cu[1:]
+    w_child = torch.bucketize(b.child_at.reshape(-1), bounds, right=True)
+    w_pt = torch.bucketize(b.point_at, bounds, right=True)
+    grid = torch.full(
+        (len(bounds), WINDOW, WINDOW, WINDOW), -1, dtype=torch.int32, device=dev
+    )
+    c_xyz = torch.floor(ps[b.child_at.reshape(-1)]).long().clamp(0, WINDOW - 1)
+    grid[w_child, c_xyz[:, 0], c_xyz[:, 1], c_xyz[:, 2]] = torch.arange(
+        num_slots, dtype=torch.int32, device=dev
+    )
+
+    p_pos = ps[b.point_at]
+    p_xyz = torch.floor(p_pos).long().clamp(0, WINDOW - 1)
+    slot = grid[w_pt, p_xyz[:, 0], p_xyz[:, 1], p_xyz[:, 2]].long()
+    keep = slot >= 0
+    slot = slot[keep]
+    local = (p_pos[keep] - p_xyz[keep].to(p_pos.dtype)).float()
+    pt_k = pt[keep].float()
+
+    n = torch.zeros(num_slots, dtype=torch.float32, device=dev).index_add_(
+        0, slot, torch.ones(len(slot), dtype=torch.float32, device=dev)
+    )
+    denom = n.clamp(min=1.0)[:, None]
+    occ = n > 0
+    mean_local = (
+        torch.zeros((num_slots, 3), dtype=torch.float32, device=dev).index_add_(
+            0, slot, local
+        )
+        / denom
+    )
+    mean_conf = torch.zeros(num_slots, dtype=torch.float32, device=dev).index_add_(
+        0, slot, pt_k[:, 6]
+    ) / n.clamp(min=1.0)
+    mean_ray = (
+        torch.zeros((num_slots, 3), dtype=torch.float32, device=dev).index_add_(
+            0, slot, pt_k[:, 7:10]
+        )
+        / denom
+    )
+    ray_len = torch.linalg.vector_norm(mean_ray, dim=1)
+    mean_col = (
+        torch.zeros((num_slots, 3), dtype=torch.float32, device=dev).index_add_(
+            0, slot, pt_k[:, 3:6]
+        )
+        / denom
+    )
+    par_col = (
+        st[:, 11:14][:, None].expand(-1, CHILDREN, -1).reshape(num_slots, 3).float()
+    )
+    par_occ = (st[:, 1] == 0)[:, None].expand(-1, CHILDREN).reshape(num_slots)
+    col_diff = torch.where(
+        occ & par_occ,
+        torch.linalg.vector_norm(mean_col - par_col, dim=1),
+        torch.zeros(num_slots, dtype=torch.float32, device=dev),
+    )
+    out = torch.cat(
+        [
+            torch.log1p(n)[:, None],
+            (~occ).float()[:, None],
+            torch.where(occ[:, None], mean_local - 0.5, torch.zeros_like(mean_local)),
+            torch.where(occ, mean_conf, torch.zeros_like(mean_conf))[:, None],
+            torch.where(occ, ray_len, torch.zeros_like(ray_len))[:, None],
+            col_diff[:, None],
+        ],
+        dim=1,
+    )
+    assert torch.isfinite(out).all()
+    return out.view(num_parents, CHILDREN, CHILD_STATS)

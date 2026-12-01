@@ -40,6 +40,8 @@ from src.refinement.voxel_children import (
     batch_of,
     build_scene,
     chamfer_cm,
+    child_keys,
+    color_jitter_batch,
     dv_child_means_in_parents,
     dv_points_of,
     eval_losses,
@@ -47,7 +49,10 @@ from src.refinement.voxel_children import (
     init_bias,
     load_scene,
     losses,
+    member,
+    octahedral_transform,
     oracle_points,
+    random_octahedral,
     random_windows,
     save_scene,
     subset,
@@ -166,6 +171,8 @@ def build_model(cfg: dict, rate: float) -> FineStage:
         cfg["layers"],
         cfg["wavelengths"],
         recompute=cfg["recompute"],
+        dropout=float(cfg.get("dropout", 0.0)),
+        use_child_stats=bool(cfg.get("child_stats", False)),
     )
     init_bias(model, rate)
     return model.to(DEVICE)
@@ -265,12 +272,21 @@ def train(cfg: dict, rung_name: str, overrides: dict | None = None) -> None:
     val_scenes = [load_scene(root / n / f"{cfg['cache']}.npz") for n in val_names]
     rate = float(np.mean([len(s.keys) / (CHILDREN * len(s.parents)) for s in scenes]))
     model = build_model(cfg, rate)
-    opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
+    lr_base = float(cfg["lr"])
+    lr_schedule = str(cfg.get("lr_schedule", "constant"))
+    warmup = int(cfg.get("warmup_steps", 200))
+    min_ratio = float(cfg.get("min_lr_ratio", 0.01))
+    opt = torch.optim.AdamW(
+        model.parameters(), lr=lr_base, weight_decay=float(cfg.get("weight_decay", 0.0))
+    )
     writer = SummaryWriter(out)
     gen = torch.Generator().manual_seed(cfg["seed"])
     rng = random.Random(cfg["seed"])  # noqa: S311 - picks a scene, not a secret
     val_gen = torch.Generator().manual_seed(cfg["seed"] + 1)
     val_rng = random.Random(cfg["seed"] + 1)  # noqa: S311 - picks a val scene
+    aug_gen = torch.Generator().manual_seed(cfg["seed"] + 2)
+    augment = bool(cfg.get("augment", False))
+    jitter = float(cfg.get("color_jitter", 0.0))
     n_params = sum(p.numel() for p in model.parameters())
     print(
         f"{rung_name}: {len(names)} train, {len(val_names)} val, {n_params} params, rate {rate:.4f}"
@@ -351,11 +367,41 @@ def train(cfg: dict, rung_name: str, overrides: dict | None = None) -> None:
             print(json.dumps(summary_print), flush=True)
         if step == steps:
             break
+        if lr_schedule == "cosine":
+            if step < warmup:
+                lr_now = lr_base * (step + 1) / max(warmup, 1)
+            else:
+                prog = min(1.0, (step - warmup) / max(steps - warmup, 1))
+                lr_now = lr_base * (
+                    min_ratio
+                    + 0.5 * (1.0 - min_ratio) * (1.0 + math.cos(math.pi * prog))
+                )
+            for pg in opt.param_groups:
+                pg["lr"] = lr_now
         scene_name = rng.choice(names)
         scene = to_device(scenes[names.index(scene_name)], DEVICE)
         b = batch_of(scene, random_windows(scene, cfg["budget"], gen).to(DEVICE))
         opt.zero_grad(set_to_none=True)
-        terms = losses(*model(scene, b), scene, b)
+        if augment:
+            occ, where = member(child_keys(scene, b.parent).reshape(-1), scene.keys)
+            perm, sign = random_octahedral(aug_gen)
+            st, pt, ps, tgt_aug = octahedral_transform(
+                scene.stats[b.parent],
+                scene.points[b.point],
+                b.pos,
+                scene.targets[where[occ]],
+                perm,
+                sign,
+            )
+            st, pt = color_jitter_batch(st, pt, jitter, aug_gen)
+            terms = losses(
+                *model(scene, b, stats=st, points=pt, pos=ps),
+                scene,
+                b,
+                targets=tgt_aug,
+            )
+        else:
+            terms = losses(*model(scene, b), scene, b)
         terms["total"].backward()
         opt.step()
         for k, v in terms.items():
@@ -532,13 +578,16 @@ def eval_cmd(
     per_scene = {}
     for n in eval_names:
         s_dev = to_device(load_scene(root / n / f"{cfg['cache']}.npz"), DEVICE)
+        zeroed = zero_inputs(s_dev)
         base_loss = eval_losses(model, s_dev, cfg["budget"])
-        abl_loss = eval_losses(model, zero_inputs(s_dev), cfg["budget"])
+        abl_loss = eval_losses(model, zeroed, cfg["budget"])
         sc = score(model, s_dev, cfg["budget"])
+        abl_sc = score(model, zeroed, cfg["budget"])
         rel = 100.0 * (abl_loss["total"] - base_loss["total"]) / base_loss["total"]
         per_scene[n] = sc | {
             "loss": base_loss,
             "ablated": abl_loss,
+            "ablated_chamfer_cm": abl_sc["chamfer_cm"],
             "rel_increase_pct": rel,
         }
     summary = {
