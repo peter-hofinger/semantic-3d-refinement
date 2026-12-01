@@ -1,0 +1,108 @@
+e101a_views-20261201-162236 at e5d1965d2f76a65ed5c2760690adf9c31e4bcea5; point error = distance to the pixel's GT
+point after the Sim(3), mean over the region (cm)
+ai_010_007_cam_00: views 0 and 19 overlap 52.4%
+   N | shared: Chamfer  edge  interior  structure  object | full: Chamfer
+   2 |           6.711  45.9      10.4        9.0    21.2 |         6.711
+   4 |           4.695  46.0       7.7        6.8    17.7 |         3.631
+   7 |           3.582  42.6       6.0        5.3    15.4 |         2.210
+  13 |           4.535  40.2       7.6        6.7    16.6 |         2.108
+  20 |           2.425  39.3       3.7        4.1    10.3 |         1.582
+ai_006_007_cam_00: views 0 and 19 overlap 0.0%
+   N | shared: Chamfer  edge  interior  structure  object | full: Chamfer
+   2 |          15.751  52.4      35.3       25.1    47.5 |        15.751
+   4 |          14.150  41.9      27.6       26.8    31.8 |         8.696
+   7 |           3.719  30.0       6.2        8.2    10.6 |         3.139
+  13 |           3.268  29.0       5.7        8.6     9.3 |         2.092
+  20 |           2.254  28.6       3.7        6.3     7.8 |         1.777
+ai_044_001_cam_00: views 0 and 19 overlap 20.4%
+   N | shared: Chamfer  edge  interior  structure  object | full: Chamfer
+   2 |          72.328 203.2     177.1      177.9   186.6 |        72.328
+   4 |          13.802  99.6      28.9       35.7    42.2 |        11.708
+   7 |          10.794  95.8      22.1       28.3    38.6 |         8.535
+  13 |           9.611  96.3      17.7       24.7    34.0 |         6.475
+  20 |          10.009  96.9      18.1       25.0    34.8 |         6.263
+shared Chamfer, N = 2 minus N = 20: +4.286 +13.498 +62.319
+shared Chamfer, N = 4 minus N = 20: +2.270 +11.896 +3.793
+shared Chamfer, N = 7 minus N = 20: +1.156 +1.465 +0.785
+shared Chamfer, N = 13 minus N = 20: +2.110 +1.014 -0.399
+shared Chamfer, N = 20 minus N = 20: +0.000 +0.000 +0.000
+per_view Chamfer, N = 2 minus N = 20: +4.439 +7.229 +13.614
+per_view Chamfer, N = 4 minus N = 20: +2.166 +7.179 +2.477
+per_view Chamfer, N = 7 minus N = 20: +1.274 +1.191 +0.406
+per_view Chamfer, N = 13 minus N = 20: +2.167 +0.941 -0.700
+per_view Chamfer, N = 20 minus N = 20: +0.000 +0.000 +0.000
+E101b, views 0 + 19: Chamfer shared | per view (each view its own Sim(3))
+  ai_010_007_cam_00: 2: 6.711 | 6.812  4: 4.695 | 4.539  7: 3.582 | 3.648  13: 4.535 | 4.540  20: 2.425 | 2.373
+  ai_006_007_cam_00: 2: 15.751 | 9.136  4: 14.150 | 9.087  7: 3.719 | 3.099  13: 3.268 | 2.849  20: 2.254 | 1.908
+  ai_044_001_cam_00: 2: 72.328 | 22.882  4: 13.802 | 11.745  7: 10.794 | 9.674  13: 9.611 | 8.568  20: 10.009 | 9.268
+per-view rise / shared rise, N = 2 vs 20: +1.04 +0.54 +0.22
+per-view rise / shared rise, N = 4 vs 20: +0.95 +0.60 +0.65
+per-view rise / shared rise, N = 7 vs 20: +1.10 +0.81 +0.52
+per-view rise / shared rise, N = 13 vs 20: +1.03 +0.93 +1.76
+E101c, views 0 + 19, each under its own Sim(3): Chamfer per_view | gt_focal | inv_affine | gt_focal_inv_affine
+  ai_010_007_cam_00:
+     2:   6.812 |   6.604 |   7.633 |   7.159   fx / GT fx 1.020 1.019   clamped px 0
+     4:   4.539 |   4.383 |   4.497 |   4.102   fx / GT fx 1.018 1.015   clamped px 0
+     7:   3.648 |   3.570 |   3.898 |   3.724   fx / GT fx 1.011 1.007   clamped px 0
+    13:   4.540 |   4.470 |   4.652 |   4.589   fx / GT fx 1.005 1.003   clamped px 0
+    20:   2.373 |   2.313 |   2.446 |   2.325   fx / GT fx 1.004 1.002   clamped px 0
+  ai_006_007_cam_00:
+     2:   9.136 |   8.853 |  20.909 |  20.655   fx / GT fx 1.019 0.993   clamped px 0
+     4:   9.087 |   9.048 |   7.528 |   7.485   fx / GT fx 1.012 1.006   clamped px 0
+     7:   3.099 |   3.098 |   3.870 |   3.871   fx / GT fx 1.008 0.996   clamped px 0
+    13:   2.849 |   2.836 |   2.941 |   2.896   fx / GT fx 1.008 0.995   clamped px 0
+    20:   1.908 |   1.894 |   2.372 |   2.339   fx / GT fx 1.005 1.000   clamped px 0
+  ai_044_001_cam_00:
+     2:  22.882 |  24.283 |  22.780 |  21.435   fx / GT fx 1.030 1.018   clamped px 0
+     4:  11.745 |  13.117 |  10.814 |  12.252   fx / GT fx 1.030 1.028   clamped px 0
+     7:   9.674 |  10.519 |   9.835 |  10.552   fx / GT fx 1.018 1.013   clamped px 0
+    13:   8.568 |   9.144 |   8.396 |   8.753   fx / GT fx 1.013 1.007   clamped px 0
+    20:   9.268 |   9.750 |   9.189 |   9.645   fx / GT fx 1.009 1.003   clamped px 0
+gt_focal rise / per-view rise, N = 2 vs 20: +0.97 +0.96 +1.07
+gt_focal rise / per-view rise, N = 4 vs 20: +0.96 +1.00 +1.36
+gt_focal rise / per-view rise, N = 7 vs 20: +0.99 +1.01 +1.89
+gt_focal rise / per-view rise, N = 13 vs 20: +1.00 +1.00 +0.87
+inv_affine rise / per-view rise, N = 2 vs 20: +1.17 +2.56 +1.00
+inv_affine rise / per-view rise, N = 4 vs 20: +0.95 +0.72 +0.66
+inv_affine rise / per-view rise, N = 7 vs 20: +1.14 +1.26 +1.59
+inv_affine rise / per-view rise, N = 13 vs 20: +1.02 +0.60 +1.13
+gt_focal_inv_affine rise / per-view rise, N = 2 vs 20: +1.09 +2.53 +0.87
+gt_focal_inv_affine rise / per-view rise, N = 4 vs 20: +0.82 +0.72 +1.05
+gt_focal_inv_affine rise / per-view rise, N = 7 vs 20: +1.10 +1.29 +2.23
+gt_focal_inv_affine rise / per-view rise, N = 13 vs 20: +1.04 +0.59 +1.27
+E101f, views 0 + 19, each under its own Sim(3): Chamfer per_view | view_affine | grid_affine | segment_affine; groups per view grid | segment; 3D RMS (cm) per round, segment, view 0
+  ai_010_007_cam_00:
+     2:   6.812 |   6.703 |   2.914 |   3.794   groups [24, 15] | [37, 19]   rms 10.96 9.85 9.75 9.70 9.69
+     4:   4.539 |   4.432 |   2.696 |   3.416   groups [24, 15] | [37, 19]   rms 11.07 10.07 9.98 9.95 9.94
+     7:   3.648 |   3.603 |   2.499 |   2.612   groups [24, 15] | [37, 19]   rms 9.38 8.97 8.95 8.94 8.94
+    13:   4.540 |   4.366 |   2.251 |   2.205   groups [24, 15] | [37, 19]   rms 8.19 8.06 8.06 8.06 8.06
+    20:   2.373 |   2.326 |   2.038 |   2.081   groups [24, 15] | [37, 19]   rms 8.02 7.95 7.94 7.94 7.94
+  ai_006_007_cam_00:
+     2:   9.136 |   9.533 |   3.743 |   3.424   groups [20, 20] | [33, 20]   rms 13.09 12.98 12.97 12.96 12.96
+     4:   9.087 |   8.334 |   2.165 |   2.476   groups [20, 20] | [33, 20]   rms 12.25 12.22 12.22 12.22 12.21
+     7:   3.099 |   3.008 |   1.965 |   2.184   groups [20, 20] | [33, 20]   rms 6.14 6.08 6.08 6.07 6.07
+    13:   2.849 |   2.862 |   1.891 |   1.991   groups [20, 20] | [33, 20]   rms 7.13 7.09 7.08 7.08 7.08
+    20:   1.908 |   1.923 |   1.505 |   1.657   groups [20, 20] | [33, 20]   rms 4.68 4.64 4.64 4.64 4.64
+  ai_044_001_cam_00:
+     2:  22.882 |  21.066 |  11.700 |  14.387   groups [35, 18] | [49, 21]   rms 88.97 87.90 87.64 87.53 87.49
+     4:  11.745 |  11.253 |   8.770 |  10.347   groups [35, 18] | [49, 21]   rms 49.03 47.10 46.81 46.70 46.66
+     7:   9.674 |   9.763 |   7.732 |   8.890   groups [35, 18] | [49, 21]   rms 28.52 27.35 27.14 27.06 27.02
+    13:   8.568 |   8.508 |   7.005 |   8.030   groups [35, 18] | [49, 21]   rms 28.69 28.06 27.94 27.89 27.87
+    20:   9.268 |   9.128 |   6.829 |   8.321   groups [35, 18] | [49, 21]   rms 26.00 25.55 25.47 25.44 25.43
+view_affine rise / per-view rise, N = 2 vs 20: +0.99 +1.05 +0.88
+view_affine rise / per-view rise, N = 4 vs 20: +0.97 +0.89 +0.86
+view_affine rise / per-view rise, N = 7 vs 20: +1.00 +0.91 +1.56
+view_affine rise / per-view rise, N = 13 vs 20: +0.94 +1.00 +0.88
+grid_affine rise / per-view rise, N = 2 vs 20: +0.20 +0.31 +0.36
+grid_affine rise / per-view rise, N = 4 vs 20: +0.30 +0.09 +0.78
+grid_affine rise / per-view rise, N = 7 vs 20: +0.36 +0.39 +2.23
+grid_affine rise / per-view rise, N = 13 vs 20: +0.10 +0.41 -0.25
+segment_affine rise / per-view rise, N = 2 vs 20: +0.39 +0.24 +0.45
+segment_affine rise / per-view rise, N = 4 vs 20: +0.62 +0.11 +0.82
+segment_affine rise / per-view rise, N = 7 vs 20: +0.42 +0.44 +1.40
+segment_affine rise / per-view rise, N = 13 vs 20: +0.06 +0.35 +0.42
+segment_affine minus grid_affine Chamfer, N = 2: +0.880 -0.319 +2.686
+segment_affine minus grid_affine Chamfer, N = 4: +0.720 +0.311 +1.577
+segment_affine minus grid_affine Chamfer, N = 7: +0.112 +0.220 +1.158
+segment_affine minus grid_affine Chamfer, N = 13: -0.046 +0.100 +1.025
+segment_affine minus grid_affine Chamfer, N = 20: +0.043 +0.152 +1.493

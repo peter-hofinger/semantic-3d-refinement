@@ -8674,3 +8674,301 @@ Interim entry: the check that the plan puts before any table.
   gain), and the semantic flag is refuted: SAM 3 ties no classes in both seeds (val difference <= 0.001 cm). The
   limit is the matches: RAFT at these baselines constrains depth less precisely than Deja View already is, so
   fitting them can at best leave the geometry nearly unchanged. Test not touched.
+
+## Plan: E101a = Déjà View against the number of views (issue #101, 30.11.2026)
+- **Why:** every result so far uses 20 views. The semantic results were negative where geometry is well
+  determined (#50, #81, #86); with few views it is not, so that is the most likely place for a failure mode, and
+  for semantics to help at all.
+- **Setting:** `experiments/scripts/e101a_views.py`, `configs/e101a_views.yaml`. Nested subsets of the 20 cached
+  views: N = 2 (views 0, 19), 4 (0, 6, 13, 19), 7 (+ 3, 10, 16), 13 (+ the next midpoints), 20. Views, GT, SAM 3
+  masks and DSINE normals sliced from the N = 20 caches (mask ids re-encoded per view), Déjà View K16 rerun per
+  subset; N = 20 is the existing cache. Two scores per scene and N: full (`scene_eval`'s Déjà View variant on the
+  subset, unchanged) and shared (only views 0 and 19, one Umeyama Sim(3) on their pixels, `score_output` against
+  their GT), plus the shared per-pixel error at GT depth edges vs the rest and on wall / floor / ceiling vs the
+  rest. Dev first (3080), val after.
+- **Prediction / refuted if:** shared-view Chamfer grows clearly below 7 views. Refuted if, from N = 20 to N = 4,
+  it rises by less than 0.1 cm on 2 of the 3 dev scenes (paired per scene: the dev scenes differ by about 5 cm;
+  bf16 rerun noise is at most 0.014 cm). Step 2 (joint refiner with vs without segments at that N) only if step
+  1 finds a failure mode.
+
+## E101a: Déjà View against the number of views -> not refuted: below 7 views the error grows on 3 / 3 dev and 10 / 11 val scenes, all over the image, not at edges; from 13 views on it is flat (issue #101, 30.11.2026)
+- **Commit:** fada32f (runs), table mode added after. 3080, both runs at a clean tree: `runs/e101a_views-20261130-122911`
+  (dev), `-123149` (val); `experiments/results/e101a_{dev,val}.txt`, `experiments/figures/e101a_views.jpg`. Déjà View
+  0.12-1.70 s per forward (2 to 13 views), scoring 53 s for dev. The full score at N = 20 reproduces the 3080's
+  `scene_eval` dev numbers exactly (1.601 / 1.846 / 7.053 cm), so the direct scoring matches `scene_eval`'s.
+- **Change from the plan:** `scene_eval` is not called. Its disagreement diagnostic asserts when no two views overlap,
+  and views 0 and 19 overlap 0 % in the bedroom (13-100 % elsewhere, recorded per scene). Both scores use the same
+  functions as its Déjà View variant instead; the disagreement diagnostic is dropped.
+- **Results** (shared-view Chamfer in cm, views 0 and 19 under their own Sim(3); N minus N = 20, per scene):
+
+  | | N = 2 | N = 4 | N = 7 | N = 13 |
+  |---|---|---|---|---|
+  | dev (010_007, 006_007, 044_001) | +4.45 +13.42 +61.58 | +2.26 +11.64 +3.44 | +1.35 +1.45 +0.58 | +2.29 +1.02 -0.42 |
+  | val, scenes above +0.1 | 9 / 11 | 10 / 11 | 7 / 11 | 3 / 11 |
+  | val, median | +2.27 | +1.48 | +0.66 | -0.09 |
+
+- **Prediction:** not refuted. N = 20 to 4 raises shared-view Chamfer by more than 0.1 cm on 3 / 3 dev scenes (by
+  2.3-11.6 cm), and on 10 / 11 val scenes (median +1.48 cm; 003_010 -0.07). From 13 views on the error is flat on
+  val (median -0.09 cm), so the 20-view setting sits on the plateau.
+- **Where it goes:** at few views the error rises inside surfaces as much as anywhere. Bedroom, N = 20 -> 4: interior
+  pixels 3.8 -> 26.7 cm mean point error, GT depth edges 28.5 -> 40.8 cm (edge pixels are already the worst at 20
+  views and change least). In the figure view 0's error at 2 and 4 views is a smooth gradient over the whole image:
+  the view is misplaced or mis-scaled relative to the other core view, not misshaped at boundaries. Structure and
+  object pixels rise alike.
+- **Conclusion:** few views is a real failure mode of Déjà View on Hypersim, but it looks like relative pose and
+  scale between views, not boundary bleeding or thin parts, so masks used as boundaries are not the obvious fix.
+  Not yet measured: how much of it a separate Sim(3) per view removes (placement vs shape). Step 2 (joint refiner
+  with vs without segments at N = 4) not run yet. Test not touched.
+
+## Plan: E101b = placement vs shape of Déjà View's few-view error (issue #101, 30.11.2026)
+- **Why:** E101a found the shared-view error rising below 7 views as a smooth gradient over whole images, which
+  looks like the core views placed or scaled wrongly relative to each other, not misshaped. If so, the candidate
+  for semantics is cross-view identity (instance correspondences that constrain relative pose and scale), not
+  boundaries. This measures that split before building anything.
+- **Setting:** `experiments/scripts/e101a_views.py` (same script, config, subsets and Déjà View caches as E101a; no
+  new forward passes). A third score per scene and N, `per_view`: each core view (0, 19) is first moved onto its
+  own GT pixels by its own Umeyama Sim(3), then the pair is scored exactly as `shared` (the joint Sim(3) that
+  `score_output` fits on top is then close to the identity). `shared` minus `per_view` is the part of the error
+  that relative placement and scale between the two views explains; what is left is per-view shape.
+- **Prediction / refuted if:** the few-view rise is mostly placement. Refuted if, from N = 20 to N = 4, `per_view`
+  Chamfer rises by more than half of the `shared` rise on 2 of the 3 dev scenes (paired per scene; bf16 rerun
+  noise at most 0.014 cm). Dev first (3080), val after. If not refuted, step 2 targets relative pose / scale
+  (joint refiner with vs without segment correspondences at N = 4); if refuted, per-view shape is the target.
+
+## E101b: placement vs shape of the few-view error -> refuted: at 4 views most of the rise is per-view shape, not relative placement (issue #101, 30.11.2026)
+- **Commit:** fe08585, 3080, clean tree: `runs/e101a_views-20261130-130121` (dev), `-130236` (val);
+  `experiments/results/e101b_{dev,val}.txt`, `experiments/figures/e101b_per_view.jpg`. Scoring only, about 1 min per
+  split. The joint (`shared`) scores reproduce E101a's to the last digit (same caches, deterministic scoring).
+- **Results** (Chamfer on views 0 + 19 in cm, N = 4 minus N = 20; per-view = each view aligned by its own Sim(3);
+  ratio = per-view rise / joint rise, 1 = none of the rise is placement):
+
+  | | joint rise | per-view rise | ratio |
+  |---|---|---|---|
+  | dev 010_007 | +2.26 | +2.10 | 0.93 |
+  | dev 006_007 (bedroom) | +11.64 | +7.17 | 0.62 |
+  | dev 044_001 | +3.44 | +2.42 | 0.70 |
+  | val, 10 scenes with a joint rise > 0.1 | median +1.75 | median +1.45 | 0.56-1.54, median 0.94 |
+
+  (val 003_010: joint rise -0.07, per-view +0.19, ratio not meaningful.)
+- **Prediction:** refuted. The per-view rise is more than half of the joint rise on 3 / 3 dev scenes (0.62-0.93), and
+  on 10 / 10 val scenes with a rise. Relative placement and scale between the two views explain 7-38 % of the
+  4-view rise on dev, a median 6 % on val.
+- **Where placement does matter:** with 2 views, on the scenes whose core views barely overlap: 044_001 joint 72.0 vs
+  per-view 22.9 cm, bedroom 15.8 vs 9.3 cm (010_007: 6.9 vs 6.9). From 4 views on the two scores differ by less than
+  the rise itself.
+- **Figure:** bedroom view 0. At N = 4 the per-view map still shows a smooth left-right gradient over the whole
+  image, so E101a's gradient is a distortion inside the view that no similarity removes. The per-view fit lowers
+  view 0's RMS point error (61.0 -> 47.8 cm) but not its mean (31.9 -> 33.4 cm): the joint fit had left a few far
+  pixels at up to 447 cm, which least squares then weights down.
+- **Conclusion:** at 4 views Déjà View misshapes each view (a smooth warp, e.g. a wrong field of view or a
+  depth-dependent scale), more than it misplaces the views relative to each other. So constraining relative pose
+  with cross-view instance correspondences is not the main lever either; a per-view (or per-segment) correction of
+  shape is. Not yet measured: whether the warp is the predicted intrinsics (score with the GT focal length) or the
+  depth (a per-view affine fit in inverse depth). Step 2 not run. Test not touched.
+
+## Plan: E101c = what the per-view warp at few views is: focal length or depth (issue #101, 30.11.2026)
+- **Why:** E101b found that at 4 views most of the error left on views 0 + 19 is per-view shape, a smooth warp
+  over the whole image that no similarity removes. Under a per-view Sim(3) the pose drops out, so a view's shape is
+  set by two things only: its depth map and the pinhole fitted to its rays. A wrong focal length stretches a view
+  sideways against its depth, which the bright left and right image borders of the bedroom map would fit.
+- **Setting:** `experiments/scripts/e101a_views.py`, same subsets and caches, no new forward passes. Three more
+  per-view scores (each view under its own Sim(3), then scored as `per_view`), one change each:
+  - `gt_focal`: Déjà View's depth lifted through the GT intrinsics instead of its fitted pinhole.
+  - `inv_affine`: Déjà View's pinhole, depth replaced by the per-view least-squares fit a / d + b of the GT inverse
+    depth (an oracle; the proposal's per-segment form, here one segment per view).
+  - `gt_focal_inv_affine`: both.
+  Also recorded: Déjà View's fitted fx / GT fx per core view and N.
+- **Prediction / refuted if:** the 4-view warp is mostly a wrong focal length. Refuted if, from N = 20 to N = 4,
+  the `gt_focal` Chamfer rises by more than half of the `per_view` rise on 2 of the 3 dev scenes. `inv_affine` is
+  read the same way (more than half left: the warp is not an affine error in inverse depth either). Dev first
+  (3080), val after.
+
+## E101c: what the per-view warp is -> refuted: not the focal length; a per-view affine refit of inverse depth does not remove it either, and the error sits on single surfaces (issue #101, 30.11.2026)
+- **Commit:** 88c4aab, 3080, clean tree: `runs/e101a_views-20261130-131806` (dev), `-132016` (val);
+  `experiments/results/e101c_{dev,val}.txt`, `experiments/figures/e101c_warp.jpg`. Scoring only, about 1 min per
+  split. `shared` and `per_view` reproduce E101b's to the last digit. No pixel was clamped by the depth fit.
+- **Focal length:** Déjà View's fitted fx is close to the GT's and only slightly worse with fewer views: fx / GT fx
+  1.006-1.030 at N = 4 vs 1.000-1.009 at N = 20 on dev, 1.004-1.025 vs 0.986-1.012 on val.
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own Sim(3); ratio = arm's rise / `per_view` rise,
+  N = 20 -> 4; 1 = the change removes none of the rise):
+
+  | | per_view rise | gt_focal ratio | inv_affine ratio | both ratio |
+  |---|---|---|---|---|
+  | dev 010_007 | +2.10 | 0.99 | 0.97 | 0.86 |
+  | dev 006_007 (bedroom) | +7.17 | 1.00 | 0.70 | 0.70 |
+  | dev 044_001 | +2.42 | 1.40 | 0.68 | 1.12 |
+  | val, 11 scenes, median | +1.43 | 0.99 | 1.06 | 1.28 |
+
+- **Prediction:** refuted. With the GT intrinsics the 4-view rise stays (ratio 0.99-1.40 on 3 / 3 dev scenes, median
+  0.99 on val); the figure's GT-pinhole row matches the Déjà View-pinhole row. The `inv_affine` ratio is above one
+  half on 3 / 3 dev scenes too.
+- **Caveat on `inv_affine`:** it is not the best affine depth correction for this metric. Least squares on inverse
+  depth weights near pixels, so the fit already raises the 20-view error on several scenes (004_004 3.99 -> 10.03 cm,
+  044_003 6.92 -> 9.34 cm, bedroom 2.04 -> 2.55 cm) and makes the bedroom's 2-view error worse (9.28 -> 21.70 cm). It
+  rules out "an affine error in inverse depth, fitted in inverse depth", not every image-wide depth correction.
+- **Figure:** bedroom view 0 at N = 4. In every row the error is concentrated on one surface (the right-hand wall, at
+  the top of the colour scale, about 60 cm) while the desk, bed and chair stay around 10-15 cm. So the warp is
+  mostly one surface placed at the wrong depth relative to the rest of the view, which no image-wide correction can fix.
+- **Conclusion:** at few views Déjà View places whole surfaces at the wrong depth inside a view. The cause is not the
+  camera (focal length), and an image-wide refit of inverse depth does not remove it. A per-surface depth correction could fix it, and that is where
+  segments could matter. Next, if wanted: an oracle per GT instance (each segment's own depth scale and shift,
+  fitted on the 3D point error) against the same per view, at N = 4. Test not touched.
+
+## Plan: E101d = is the few-view warp per surface? Oracle depth refit per GT instance vs per view vs per tile (issue #101, 01.12.2026)
+- **Why:** E101c found that at 4 views the error left on views 0 + 19 after a per-view Sim(3) sits on single
+  surfaces (bedroom view 0: right wall ~60 cm, desk / bed / chair ~10-15 cm). If that is one depth scale and shift
+  per surface, a correction per segment removes it where one per view cannot, and that is the most segments could
+  do for few views. This is an oracle with GT instances, an upper bound, not a method.
+- **Setting:** `experiments/scripts/e101a_views.py`, same subsets and caches, no new forward passes. Each core view
+  is lifted through Déjà View's fitted pinhole, x = d r, and its depth refit as a d + b per group, fitted on the 3D
+  point error against the GT under the view's own Sim(3) (`affine_depth`: closed form per group, alternating with
+  the Umeyama Sim(3) for 5 rounds, starting from the GT camera pose; not in inverse depth, which E101c found
+  overweights near pixels). Groups smaller than 100 scored pixels keep the view's fit. Then scored as `per_view`.
+  Three arms:
+  - `view_affine`: one group per view.
+  - `segment_affine`: one group per GT instance (walls, floors, ceilings one each); unlabeled pixels one more.
+  - `grid_affine`: the control, as many near-square image tiles as `segment_affine` has groups with their own fit
+    (at least as many parameters), so "segments" is separated from "more parameters".
+- **Prediction / refuted if:** the 4-view warp is mostly per surface, and per segment is what removes it. Refuted
+  if, from N = 20 to N = 4, the `segment_affine` Chamfer rises by more than half of the `per_view` rise on 2 of the
+  3 dev scenes, OR `segment_affine` is not lower than `grid_affine` at N = 4 on 2 of the 3 dev scenes. Dev first
+  (3080), val after. Tests: a known per-segment (a, b) corruption is recovered exactly by `segment_affine` and not
+  by `view_affine`; the fit of exact depth is the identity.
+
+## E101d: oracle depth refit per GT instance vs per view vs per tile -> refuted: per tile beats per GT instance at 4 views on 3 / 3 dev scenes; the least-squares fit makes per-instance worse even at 20 views (issue #101, 01.12.2026)
+- **Commit:** 74ffe62, 3080, clean tree: `runs/e101a_views-20261201-152704` (dev), `-153017` (val);
+  `experiments/results/e101d_{dev,val}.txt`, `experiments/figures/e101d_affine.jpg`. Scoring only, about 3 min per
+  split. The E101a-c scores reproduce E101c's to the last digit (the figures redraw byte-identical). The alternation
+  has converged by round 3 of 5 everywhere (RMS per round in the table).
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own Sim(3), N = 4 / N = 20; ratio = arm's rise /
+  `per_view` rise, N = 20 -> 4):
+
+  | | DV depth | per view | per tile | per GT instance | tile ratio | instance ratio |
+  |---|---|---|---|---|---|---|
+  | dev 010_007 | 4.49 / 2.39 | 4.34 / 2.28 | 3.00 / 2.33 | 4.44 / 3.41 | 0.32 | 0.49 |
+  | dev 006_007 (bedroom) | 9.21 / 2.04 | 8.54 / 2.13 | 2.59 / 2.08 | 4.28 / 3.62 | 0.07 | 0.09 |
+  | dev 044_001 | 12.01 / 9.59 | 11.41 / 9.28 | 9.92 / 8.34 | 11.00 / 8.98 | 0.66 | 0.83 |
+  | val, 11 scenes, median | 6.71 / 5.28 | 6.24 / 5.50 | 5.05 / 4.90 | 4.70 / 3.73 | 0.59 | 0.62 |
+
+  Groups per view: 10-59 GT instances (with own fit), tiles at least as many.
+- **Prediction:** refuted by its second half. Per GT instance is not lower than per tile at N = 4 on 3 / 3 dev
+  scenes (+1.44, +1.69, +1.08 cm); on val it is lower on 3 / 11 (004_003 -4.08, 004_010 -0.35, 031_004 -0.36 cm).
+  The first half alone would not refute: the per-instance rise is below half the `per_view` rise on 2 / 3 dev scenes
+  (0.49, 0.09, 0.83). But that ratio is flattered: the per-instance refit already raises the 20-view Chamfer above
+  Déjà View's own (dev 2.39 -> 3.41, 2.04 -> 3.62 cm), so it starts the ladder higher.
+- **Why the per-instance fit loses (not a bug):** it lowers what it minimises, the RMS 3D error, more than any other
+  arm in every case (bedroom N = 4 view 0: 45.3 cm per view, 16.8 per tile, 16.7 per instance). That sum is
+  dominated by pixels at depth edges (30-100 cm error vs about 3 cm inside surfaces), where Déjà View bleeds the
+  neighbouring surface's depth into the instance. Each instance's scale and shift chase its own bled edge, so the
+  edge error falls (bedroom N = 20: 28.4 -> 21.6 cm) and the interior rises (3.3 -> 6.3 cm); Chamfer reads the
+  interior. Tiles cut across edges, so a tile's bled pixels are a smaller and two-sided share.
+- **Figure:** bedroom view 0. At N = 4 both per-tile and per-instance remove the right wall's ~60 cm error; per tile
+  leaves seams between tiles, per instance a low haze over whole surfaces and bright small objects. Per view changes
+  nothing visible.
+- **Conclusion:** a correction that varies across the image removes most of the few-view rise (per tile: 0.07-0.66
+  of it on dev, median 0.59 val); one per view removes almost none (0.88-0.98 dev). So the few-view error is local
+  depth error, as E101c's maps showed. That following GT segments is what matters is not shown: under a
+  least-squares fit, per tile wins on dev. Not yet tested: the same arms with a fit that edge pixels cannot drive
+  (robust loss, or interior pixels only), which is the fair version of the segment-vs-tile comparison. Test not
+  touched.
+
+## Plan: E101e = does per GT instance beat per tile once depth edges cannot drive the fit? (issue #101, 01.12.2026)
+- **Why:** E101d's least-squares refit was set by the pixels at GT depth edges (30-100 cm error vs about 3 cm
+  inside surfaces, where Déjà View bleeds the neighbouring surface's depth): each instance's scale and shift chased
+  its own bled edge and raised its interior, so per GT instance lost to per tile, even at 20 views. A fit those
+  pixels cannot drive is the fair version of the segment-vs-tile comparison.
+- **Setting:** as E101d (same script, subsets, caches, three arms, 5 rounds, 100 px), one change: the depth refit
+  and the Sim(3) it alternates with are both fitted on interior pixels only (`affine.fit: interior`): the scored
+  pixels minus the GT depth edges dilated by `edge_radius` = 2 px, the edge region E101a-d already report. The fitted
+  (a, b) is applied to every pixel of its group, edges included, and all pixels are scored as before. A group needs
+  100 interior pixels for its own fit, and `grid_affine` gets as many tiles as `segment_affine` has such groups.
+  Chosen over a robust loss (IRLS Huber / Cauchy), which needs a scale that would have to be picked; the radius is
+  the one already reported, not tuned. If DV's bleeding is wider than 2 px this fit is still partly driven by it;
+  the region errors in the table show that.
+- **Prediction / refuted if:** with the edge pixels out of the fit, following GT instances is what removes the
+  few-view local error. Refuted if `segment_affine` is not lower than `grid_affine` at N = 4 on 2 of the 3 dev
+  scenes. Sanity (the estimator, not the hypothesis): the interior-only per-instance refit should not raise the
+  N = 20 Chamfer above `per_view` (Déjà View's depth) on any dev scene; if it does, the fit is still not right, and
+  that is said. Dev first (3080), val after. Tests: a corruption confined to edge pixels moves the all-pixel fit but
+  not the interior-only one; with `fit` all True the result is E101d's.
+
+## E101e: oracle depth refit fitted on interior pixels only -> refuted: per tile still beats per GT instance at 4 views on 3 / 3 dev scenes, though the fit no longer harms 20 views on dev (issue #101, 01.12.2026)
+- **Commit:** 7f22a6d, 3080, clean tree: `runs/e101a_views-20261201-155022` (dev), `-155333` (val);
+  `experiments/results/e101e_{dev,val}.txt`, `experiments/figures/e101e_affine_interior.jpg`. Scoring only, about
+  3 min per split. `per_view` and the E101a-c scores equal E101d's exactly (their figures redraw byte-identical).
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own Sim(3), N = 4 / N = 20; E101d's all-pixel fit
+  in brackets):
+
+  | | DV depth | per view | per tile | per GT instance | instance minus tile, N = 4 |
+  |---|---|---|---|---|---|
+  | dev 010_007 | 4.49 / 2.39 | 4.41 / 2.33 | 2.72 / 2.10 (3.00 / 2.33) | 3.40 / 2.15 (4.44 / 3.41) | +0.68 |
+  | dev 006_007 (bedroom) | 9.21 / 2.04 | 8.46 / 2.05 | 2.28 / 1.63 (2.59 / 2.08) | 2.67 / 1.81 (4.28 / 3.62) | +0.39 |
+  | dev 044_001 | 12.01 / 9.59 | 11.46 / 9.34 | 8.86 / 7.26 (9.92 / 8.34) | 10.71 / 8.84 (11.00 / 8.98) | +1.84 |
+  | val, 11 scenes, median | 6.71 / 5.28 | 6.23 / 5.27 | 5.05 / 4.20 | 5.57 / 5.42 | +0.57 (median of the differences) |
+
+  Rise N = 20 -> 4 over the `per_view` rise, dev: per tile 0.30 / 0.09 / 0.66, per instance 0.60 / 0.12 / 0.77.
+- **Prediction:** refuted. Per GT instance is not lower than per tile at N = 4 on 3 / 3 dev scenes; on val it is
+  lower on 3 / 11 (004_010 -0.64, 031_004 -0.25, 050_002 -0.13 cm), the same count as E101d, other scenes.
+  Sanity holds on dev: the per-instance refit is now below Déjà View's own depth at N = 20 on 3 / 3 (2.15 vs 2.39,
+  1.81 vs 2.04, 8.84 vs 9.59 cm; E101d raised it on 2 / 3). On val it is above on 3 / 11 (003_010 8.98 vs 8.50,
+  009_007 5.54 vs 5.28, 044_003 7.00 vs 6.92 cm), so on those scenes the fit is still not right.
+- **Leaving edges out helped both arms on dev, per instance more on 2 / 3** (N = 4: -1.04 / -1.61 / -0.29 cm vs per tile
+  -0.28 / -0.31 / -1.06), but not enough to pass per tile. The figure (bedroom view 0) shows E101d's haze over
+  whole surfaces gone at N = 4; what per instance leaves is thin bright edges and small objects (lamp, chair, plant);
+  per tile is about as dark, its seams faint.
+- **Val caveat, the score's alignment:** on 004_003 the interior fit fits both views to 2-4 cm RMS, yet the scored
+  interior error is 15-16 cm (Chamfer 12.98 per instance vs 3.66 in E101d). The scoring Sim(3) per view is still a
+  least-squares fit over all pixels, and the edge pixels the refit now leaves alone (about 130 cm error) set it.
+  This hits both arms the same way, so it does not favour tiles, but val Chamfers of scenes with large edge error
+  read the alignment more than the refit. 003_010 is different: its view 0 is off by 73-83 cm RMS on interior
+  pixels too.
+- **Conclusion:** with neither edges nor the fit's loss to blame on dev, a local correction that follows GT
+  instances is not better than one on an image grid with as many parameters; at 4 views per tile is lower on 3 / 3
+  dev and 8 / 11 val scenes. For few-view depth correction of Déjà View the oracle bound gives segments no edge over
+  tiles. Not tested: scoring with an interior-only Sim(3) (`--align interior`, E45b), which would remove the val
+  caveat. Test not touched.
+
+## Plan: E101f = E101e scored under an interior-only Sim(3) (issue #101, 01.12.2026)
+- **Why:** in E101e the per-view and joint scoring Sim(3) are least squares over all pixels, and the edge pixels the
+  interior refit leaves alone (about 130 cm off on val 004_003) set them: both views of 004_003 fit their interiors
+  to 2-4 cm RMS yet score 15 cm. E45b met the same on Tanks and Temples and fixed it with `--align interior`.
+- **Setting:** E101e unchanged (same refits, `affine.fit: interior`), one change: `score_align: interior`, every
+  scoring Sim(3) of the run (each view's own, then the joint one) is fitted on the scored pixels off the GT depth
+  edges dilated by `edge_radius` = 2 px, the pixels the refit already uses, and applied to all pixels; all pixels
+  are scored as before. Every arm, Déjà View's depth included, is scored this way, so they stay comparable. Unlike
+  E45b the GT border is not excluded: Hypersim's views have GT almost everywhere. `all` reproduces E101a-e.
+- **Prediction / refuted if:** this is a check of E101e's val caveat, not a new hypothesis. E101e's conclusion
+  stands unless, under the interior alignment, `segment_affine` is lower than `grid_affine` at N = 4 on 2 of the 3
+  dev scenes, or on at least 6 of the 11 val scenes; either would reopen the segment-vs-tile question. Expected:
+  004_003 drops back towards E101d's values for both arms. Test: with the edge pixels moved far off, the interior
+  alignment still recovers the known per-view similarity; with every pixel fitted it equals `align_output`.
+
+## E101f: E101e scored under an interior-only Sim(3) -> E101e stands: per tile still beats per GT instance at 4 views on 3 / 3 dev and 8 / 11 val scenes; the val caveat is removed (issue #101, 01.12.2026)
+- **Commit:** e5d1965, 3080, clean tree: `runs/e101a_views-20261201-162236` (dev), `-162523` (val);
+  `experiments/results/e101f_{dev,val}.txt`, `experiments/figures/e101f_affine_scored_interior.jpg`. Scoring only,
+  about 3 min per split. Every arm is scored under the interior alignment, Déjà View's depth included, so the
+  numbers below are not comparable to E101a-e's protocol scores.
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own interior Sim(3), N = 4 / N = 20):
+
+  | | DV depth | per view | per tile | per GT instance | instance minus tile, N = 4 (E101e) |
+  |---|---|---|---|---|---|
+  | dev 010_007 | 4.54 / 2.37 | 4.43 / 2.33 | 2.70 / 2.04 | 3.42 / 2.08 | +0.72 (+0.68) |
+  | dev 006_007 (bedroom) | 9.09 / 1.91 | 8.33 / 1.92 | 2.16 / 1.51 | 2.48 / 1.66 | +0.31 (+0.39) |
+  | dev 044_001 | 11.74 / 9.27 | 11.25 / 9.13 | 8.77 / 6.83 | 10.35 / 8.32 | +1.58 (+1.84) |
+  | val, 11 scenes, median | 6.60 / 4.81 | 6.04 / 4.67 | 4.87 / 4.02 | 5.04 / 4.53 | +0.41 (+0.57), medians of the differences |
+
+  Rise N = 20 -> 4 over the `per_view` rise: dev per tile 0.30 / 0.09 / 0.78, per instance 0.62 / 0.11 / 0.82; val
+  median per tile 0.44, per instance 0.65.
+- **Prediction:** E101e stands. Per GT instance is not lower than per tile at N = 4 on any dev scene (rule: 2 / 3
+  would reopen it) and is lower on 3 / 11 val scenes (004_010 -0.59, 031_004 -0.18, 050_002 -0.06 cm; rule: 6 / 11),
+  the same three as in E101e. Sanity: the per-instance refit at N = 20 is below Déjà View's depth on 3 / 3 dev and
+  9 / 11 val (above: 003_010 6.41 vs 6.19, 009_007 5.29 vs 5.08 cm).
+- **The caveat is gone:** 004_003 drops as expected, Déjà View's own 13.03 -> 5.59 cm at N = 4, per tile
+  12.39 -> 4.87, per instance 12.98 -> 5.04. So its E101a-e protocol scores mostly read the alignment, set by about
+  130 cm edge pixels; E101d's large per-instance gain there (3.66 vs 13.03) came from refitting exactly those pixels.
+  Elsewhere the interior alignment moves scores by up to 2.6 cm (003_010) and by 0.15 cm at the median; the
+  bedroom figure looks as E101e's.
+- **Conclusion:** the #101 semantics question ends here for few views. With a fit and a score that edge pixels
+  cannot set, a local depth correction that follows GT instances is not better than one on an image grid with about
+  as many parameters (dev 3 / 3, val 8 / 11 for tiles at N = 4); both remove much of the few-view rise. Test not
+  touched.
