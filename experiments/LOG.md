@@ -8891,3 +8891,39 @@ Interim entry: the check that the plan puts before any table.
   N = 20 Chamfer above `per_view` (Déjà View's depth) on any dev scene; if it does, the fit is still not right, and
   that is said. Dev first (3080), val after. Tests: a corruption confined to edge pixels moves the all-pixel fit but
   not the interior-only one; with `fit` all True the result is E101d's.
+
+## E101e: oracle depth refit fitted on interior pixels only -> refuted: per tile still beats per GT instance at 4 views on 3 / 3 dev scenes, though the fit no longer harms 20 views on dev (issue #101, 01.12.2026)
+- **Commit:** 7f22a6d, 3080, clean tree: `runs/e101a_views-20261201-155022` (dev), `-155333` (val);
+  `experiments/results/e101e_{dev,val}.txt`, `experiments/figures/e101e_affine_interior.jpg`. Scoring only, about
+  3 min per split. `per_view` and the E101a-c scores equal E101d's exactly (their figures redraw byte-identical).
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own Sim(3), N = 4 / N = 20; E101d's all-pixel fit
+  in brackets):
+
+  | | DV depth | per view | per tile | per GT instance | instance minus tile, N = 4 |
+  |---|---|---|---|---|---|
+  | dev 010_007 | 4.49 / 2.39 | 4.41 / 2.33 | 2.72 / 2.10 (3.00 / 2.33) | 3.40 / 2.15 (4.44 / 3.41) | +0.68 |
+  | dev 006_007 (bedroom) | 9.21 / 2.04 | 8.46 / 2.05 | 2.28 / 1.63 (2.59 / 2.08) | 2.67 / 1.81 (4.28 / 3.62) | +0.39 |
+  | dev 044_001 | 12.01 / 9.59 | 11.46 / 9.34 | 8.86 / 7.26 (9.92 / 8.34) | 10.71 / 8.84 (11.00 / 8.98) | +1.84 |
+  | val, 11 scenes, median | 6.71 / 5.28 | 6.23 / 5.27 | 5.05 / 4.20 | 5.57 / 5.42 | +0.57 (median of the differences) |
+
+  Rise N = 20 -> 4 over the `per_view` rise, dev: per tile 0.30 / 0.09 / 0.66, per instance 0.60 / 0.12 / 0.77.
+- **Prediction:** refuted. Per GT instance is not lower than per tile at N = 4 on 3 / 3 dev scenes; on val it is
+  lower on 3 / 11 (004_010 -0.64, 031_004 -0.25, 050_002 -0.13 cm), the same count as E101d, other scenes.
+  Sanity holds on dev: the per-instance refit is now below Déjà View's own depth at N = 20 on 3 / 3 (2.15 vs 2.39,
+  1.81 vs 2.04, 8.84 vs 9.59 cm; E101d raised it on 2 / 3). On val it is above on 3 / 11 (003_010 8.98 vs 8.50,
+  009_007 5.54 vs 5.28, 044_003 7.00 vs 6.92 cm), so on those scenes the fit is still not right.
+- **Leaving edges out helped both arms on dev, per instance more on 2 / 3** (N = 4: -1.04 / -1.61 / -0.29 cm vs per tile
+  -0.28 / -0.31 / -1.06), but not enough to pass per tile. The figure (bedroom view 0) shows E101d's haze over
+  whole surfaces gone at N = 4; what per instance leaves is thin bright edges and small objects (lamp, chair, plant);
+  per tile is about as dark, its seams faint.
+- **Val caveat, the score's alignment:** on 004_003 the interior fit fits both views to 2-4 cm RMS, yet the scored
+  interior error is 15-16 cm (Chamfer 12.98 per instance vs 3.66 in E101d). The scoring Sim(3) per view is still a
+  least-squares fit over all pixels, and the edge pixels the refit now leaves alone (about 130 cm error) set it.
+  This hits both arms the same way, so it does not favour tiles, but val Chamfers of scenes with large edge error
+  read the alignment more than the refit. 003_010 is different: its view 0 is off by 73-83 cm RMS on interior
+  pixels too.
+- **Conclusion:** with neither edges nor the fit's loss to blame on dev, a local correction that follows GT
+  instances is not better than one on an image grid with as many parameters; at 4 views per tile is lower on 3 / 3
+  dev and 8 / 11 val scenes. For few-view depth correction of Déjà View the oracle bound gives segments no edge over
+  tiles. Not tested: scoring with an interior-only Sim(3) (`--align interior`, E45b), which would remove the val
+  caveat. Test not touched.
