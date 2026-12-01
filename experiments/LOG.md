@@ -7677,3 +7677,23 @@ Interim entry: the check that the plan puts before any table.
   1. `val_full/total` decreases from step 0 and finishes below the trivial constant baseline (`trivial_losses` at the `train` base rate) on `val`.
   2. Output Chamfer on `val` (mean over all 11 `val` scenes) beats both `dv_in_windows` and `dv_in_parents` / `dv_child_means`, and improves from `5 -> 10 -> 40` training scenes.
 - **Refuting conditions:** (a) `val_full/total` fails to beat the trivial baseline (no generalization), OR (b) `val` Chamfer fails to beat `dv_in_parents` / `dv_child_means` (fine stage rides on oracle parents without refining Déjà View's geometry), OR (c) scaling `5 -> 10 -> 40` does not improve `val` (capacity or architecture bottleneck rather than data).
+
+## E69e, rung 5 result (`gen_n5`, `gen_n10`, `gen_n40`, issue #69, 01.12.2026)
+- **Prep (54/54 scenes, 0 errors):** all `dev` (3), `val` (11), and `train` (40) scenes ran `dejaview-predict` and `e69e.py prep` cleanly on Colab A100; caches saved to `gdrive:semantic-3d-refinement/e69e_cache/`. Known anomalies: `ai_003_001_cam_00` (`0.50 cm`, `95.4%` empty parents), `ai_024_017_cam_00` (`31.48 cm`, `82.5%` empty), `ai_046_004_cam_00` (`89.1%` empty), `ai_004_008_cam_00` (`80.0%` empty); in `val`, `ai_004_003_cam_00` has `72.6%` empty parents and `ai_009_009_cam_00` has `19.72 cm` voxels (`44.1%` empty).
+- **`val` baselines (11 unseen scenes, `train` base rate `0.2252`):**
+  - Trivial constant predictor: total `0.8930 ± 0.0047` (`child 0.5312 ± 0.0040`, `dist 0.3618 ± 0.0045`).
+  - Raw Déjà View in windows (`dv_in_windows`): Chamfer `5.923 ± 1.530 cm` (median `4.604 cm`).
+  - Raw Déjà View in oracle parents (`dv_in_parents`): Chamfer `6.946 ± 2.121 cm` (median `4.187 cm`, `3.556 ± 0.761` child units).
+  - Raw Déjà View per-child means (`dv_child_means`): Chamfer `7.064 ± 2.154 cm` (median `4.366 cm`, `3.601 ± 0.754` child units).
+- **Scaling results (`e69e_curves_gen_n5_gen_n10_gen_n40.jpg`):**
+
+  | run | train scenes | steps | time (s) | val total (best / end) | val child | val dist | val Chamfer cm (mean / median) | val Chamfer child |
+  |---|---|---|---|---|---|---|---|---|
+  | `gen_n5` | 5 | 3000 | 1321.1 | 0.9021 (500) / 0.9654 | 0.5914 | 0.3739 | 3.952 / 2.858 | 1.865 |
+  | `gen_n10` | 10 | 3000 | 1294.3 | 0.8740 (500) / 0.9109 | 0.5469 | 0.3640 | 3.184 / 2.693 | 1.625 |
+  | `gen_n40` (`best_model.pt`) | 40 | 5000 | 1882.6 | **0.8137 ± 0.0211** | **0.4644** | **0.3493** | **3.159 ± 0.728** / 2.175 | **1.597 ± 0.223** |
+  | `gen_n40` (`model.pt`) | 40 | 6000 | 2260.0 | 0.8236 ± 0.0212 | 0.4745 | 0.3491 | 3.452 ± 1.002 / **1.966** | 1.665 ± 0.275 |
+
+  *(Note: `gen_n40` at 6000 steps ran `37.7 min` due to 7 full-`val` evals; Rung 6 runs use `4500` steps with `eval_every: 1500` to stay `< 30 min`.)*
+- **Input-conditioning ablation on `val` (`eval_gen_n40_val_best_model.json` / `model.json`):** `zero_inputs` raises `val` loss by only **`+5.69% ± 2.42%`** (median `+4.06%`) on `best_model.pt` (`+3.34% ± 2.10%`, median `+0.86%` on `model.pt`), and is negative (`-0.44%`, `-2.59%`, `-0.79%`) on `ai_005_005`, `ai_007_001`, and `ai_031_004`.
+- **Verdict:** **PASSES rung 5's literal bar** (`gen_n40` beats trivial `0.8930` with `0.8137`, beats `dv_in_windows` `5.923 -> 3.159 cm` and `dv_in_parents` `6.946 -> 3.159 cm`, and improves monotonically from `5 -> 10 -> 40`). **However**, `e69e_curves_gen_n5_gen_n10_gen_n40.jpg` and the `val` `zero_inputs` ablation (`+5.69%`) expose two clear bottlenecks: (1) severe overfitting (`gen_n5` and `gen_n10` climb back up after step 500; `gen_n40` plateaus at `0.814` while `train/total` falls to `~0.64`), and (2) weak Déjà View conditioning on unseen `val` scenes (`dist` barely moves from trivial `0.3618 -> 0.3493`, so the model mostly smooths the oracle-parent voxel sheet). Proceeding to **Rung 6 (Push)** to fix overfitting and Déjà View conditioning from first principles.
