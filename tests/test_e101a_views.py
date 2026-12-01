@@ -8,6 +8,7 @@ from experiments.scripts.e101a_views import (
     affine_depth,
     affine_groups,
     align_each_view,
+    align_joint,
     inverse_affine,
     nested_ladder,
     slice_masks,
@@ -47,8 +48,8 @@ def test_a_wrong_focal_length_is_a_warp_the_true_pinhole_removes() -> None:
     wide = k.copy()
     wide[0, 0] *= 1.3
     wide[1, 1] *= 1.3
-    warped = align_each_view(truth, lift(depth[0], wide, np.eye(4))[None])
-    exact = align_each_view(truth, lift(depth[0], k, np.eye(4))[None])
+    warped = align_each_view(truth, lift(depth[0], wide, np.eye(4))[None], truth.pixels)
+    exact = align_each_view(truth, lift(depth[0], k, np.eye(4))[None], truth.pixels)
     assert np.linalg.norm(warped[truth.pixels] - truth.points, axis=1).mean() > 0.01
     np.testing.assert_allclose(exact[truth.pixels], truth.points, atol=1e-9)
 
@@ -70,11 +71,41 @@ def test_each_view_undoes_its_own_similarity_where_one_joint_cannot() -> None:
     ):
         rotation = Rotation.from_rotvec(0.4 * np.array(axis) / np.linalg.norm(axis))
         points[v] = s * rotation.apply(points[v].reshape(-1, 3)).reshape(6, 8, 3) + t
-    aligned = align_each_view(truth, points)
+    aligned = align_each_view(truth, points, truth.pixels)
     assert np.isnan(aligned[0, 0, 0]).all()
     np.testing.assert_allclose(aligned[truth.pixels], truth.points, atol=1e-9)
     joint, _, _ = align_output(truth, points)
     assert np.linalg.norm(joint - truth.points, axis=1).mean() > 0.1
+
+
+def test_interior_alignment_ignores_far_off_edge_pixels() -> None:
+    rng = np.random.default_rng(4)
+    depth = rng.uniform(1.0, 3.0, (2, 6, 8))
+    k = np.array([[5.0, 0.0, 4.0], [0.0, 5.0, 3.0], [0.0, 0.0, 1.0]])
+    c2w = np.stack([np.eye(4)] * 2)
+    c2w[1, :3, 3] = [0.5, 0.0, 0.2]
+    truth = ground_truth_cloud(
+        depth, np.zeros((2, 6, 8), np.int64), {}, np.stack([k, k]), c2w
+    )
+    rotation = Rotation.from_rotvec([0.3, -0.2, 0.1])
+    points = np.full((2, 6, 8, 3), np.nan)
+    points[truth.pixels] = truth.points
+    points = 1.4 * rotation.apply(points.reshape(-1, 3)).reshape(points.shape) + 0.5
+    edge = np.zeros((2, 6, 8), bool)
+    edge[:, :, 3] = True
+    points[edge] += 5.0
+    interior = truth.pixels & ~edge
+    for aligned in [
+        align_each_view(truth, points, interior)[truth.pixels],
+        align_joint(truth, points, interior),
+    ]:
+        inside = interior[truth.pixels]
+        np.testing.assert_allclose(aligned[inside], truth.points[inside], atol=1e-9)
+    every = align_each_view(truth, points, truth.pixels)[truth.pixels]
+    assert np.abs(every[inside] - truth.points[inside]).max() > 0.1
+    np.testing.assert_allclose(
+        align_joint(truth, points, truth.pixels), align_output(truth, points)[0]
+    )
 
 
 def per_segment_corruption() -> tuple:

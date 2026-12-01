@@ -8927,3 +8927,18 @@ Interim entry: the check that the plan puts before any table.
   dev and 8 / 11 val scenes. For few-view depth correction of Déjà View the oracle bound gives segments no edge over
   tiles. Not tested: scoring with an interior-only Sim(3) (`--align interior`, E45b), which would remove the val
   caveat. Test not touched.
+
+## Plan: E101f = E101e scored under an interior-only Sim(3) (issue #101, 01.12.2026)
+- **Why:** in E101e the per-view and joint scoring Sim(3) are least squares over all pixels, and the edge pixels the
+  interior refit leaves alone (about 130 cm off on val 004_003) set them: both views of 004_003 fit their interiors
+  to 2-4 cm RMS yet score 15 cm. E45b met the same on Tanks and Temples and fixed it with `--align interior`.
+- **Setting:** E101e unchanged (same refits, `affine.fit: interior`), one change: `score_align: interior`, every
+  scoring Sim(3) of the run (each view's own, then the joint one) is fitted on the scored pixels off the GT depth
+  edges dilated by `edge_radius` = 2 px, the pixels the refit already uses, and applied to all pixels; all pixels
+  are scored as before. Every arm, Déjà View's depth included, is scored this way, so they stay comparable. Unlike
+  E45b the GT border is not excluded: Hypersim's views have GT almost everywhere. `all` reproduces E101a-e.
+- **Prediction / refuted if:** this is a check of E101e's val caveat, not a new hypothesis. E101e's conclusion
+  stands unless, under the interior alignment, `segment_affine` is lower than `grid_affine` at N = 4 on 2 of the 3
+  dev scenes, or on at least 6 of the 11 val scenes; either would reopen the segment-vs-tile question. Expected:
+  004_003 drops back towards E101d's values for both arms. Test: with the edge pixels moved far off, the interior
+  alignment still recovers the known per-view similarity; with every pixel fitted it equals `align_output`.

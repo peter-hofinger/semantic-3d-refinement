@@ -9,3 +9,4 @@ structure: [wall, floor, ceiling]  # GT classes of the structure region
 figure: {scene: ai_006_007_cam_00, view: 0}  # bedroom, a presentation view in the core
 affine: {rounds: 5, min_pixels: 100, fit: interior}  # E101d/e: Sim(3) / depth-affine alternations,
   # px for a group's own fit, pixels fitted on (all = E101d, interior = off the dilated GT depth edges, E101e)
+score_align: interior  # every scoring Sim(3) fitted on: all = E101a-e (protocol), interior = off the dilated GT depth edges (E101f)

@@ -14,7 +14,7 @@ the view's new index. Everything is cached next to the originals as
 
 Two scores per scene and N, both computed as `scene_eval`'s Déjà View variant is
 (pixels lifted through the pinhole fits, one Umeyama Sim(3) on the scored pixels,
-`score_output`); the labels passed are the GT's, as only surface scores are read:
+`score_output`'s surface scores, `surface_metrics`; labels are not scored):
 - full: all views of the subset. Fewer views cover less of the room, so this score
   also moves for that reason alone.
 - shared: only the core views (0 and 19, the N = 2 set) under their own Sim(3), against
@@ -34,6 +34,10 @@ Two scores per scene and N, both computed as `scene_eval`'s Déjà View variant 
 - E101e, as E101d with `affine.fit: interior`: the refit and its Sim(3) are fitted on
   the scored pixels off the dilated GT depth edges only, so the depth bled across an
   edge cannot set a group's (a, b); the fit is applied to all pixels (`all` = E101d).
+- E101f, as E101e with `score_align: interior`: every scoring Sim(3) (each view's,
+  then the joint one) is fitted on the same interior pixels and applied to all, so
+  the edge pixels the refit leaves alone cannot set the score's alignment
+  (`all` = E101a-e, the protocol's least squares on every pixel).
 Both also split the aligned per-pixel point error (cm) into GT depth edges
 (`depth_edges`, dilated by `edge_radius` px) vs the rest, and structure classes vs
 the rest. `scene_eval` itself is not called: its disagreement diagnostic needs
@@ -61,10 +65,9 @@ from src.analysis.edges import depth_edges
 from src.analysis.scene_eval import VOCABULARIES, git_hash, input_paths, split_scenes
 from src.evaluation.labeled import (
     LabeledCloud,
-    align_output,
     ground_truth_cloud,
     lift,
-    score_output,
+    surface_metrics,
     umeyama,
 )
 from src.geometry import Geometry
@@ -197,19 +200,42 @@ def overlap_pct(gt: GroundTruth, views: Views, a: int, b: int) -> float:
     return float(100.0 * inside.mean())
 
 
-def align_each_view(truth: LabeledCloud, points: np.ndarray) -> np.ndarray:
-    """Per-pixel points (V, H, W, 3), each view moved by its own Sim(3) onto its GT."""
+def align_each_view(
+    truth: LabeledCloud, points: np.ndarray, fit: np.ndarray
+) -> np.ndarray:
+    """Per-pixel points (V, H, W, 3), each view moved onto its GT by its own Sim(3).
+
+    The Sim(3) is Umeyama on the finite points of the GT pixels `fit` (a subset of
+    `truth.pixels`); it moves every pixel.
+    """
     assert truth.pixels is not None
     assert points.shape == (*truth.pixels.shape, 3), (points.shape, truth.pixels.shape)
+    assert fit.shape == truth.pixels.shape, fit.shape
+    assert not (fit & ~truth.pixels).any(), "fit pixels must have GT"
     bounds = np.concatenate([[0], np.cumsum(truth.pixels.sum((1, 2)))])
     out = np.full(points.shape, np.nan)
     for v, (lo, hi) in enumerate(itertools.pairwise(bounds)):
         pred = points[v][truth.pixels[v]].astype(np.float64)
-        found = np.isfinite(pred).all(1)
+        found = np.isfinite(pred).all(1) & fit[v][truth.pixels[v]]
         s, rotation, t = umeyama(pred[found], truth.points[lo:hi][found])
         out[v] = s * points[v].astype(np.float64) @ rotation.T + t
     assert np.array_equal(np.isfinite(out), np.isfinite(points)), "NaN pattern moved"
     return out
+
+
+def align_joint(truth: LabeledCloud, points: np.ndarray, fit: np.ndarray) -> np.ndarray:
+    """Each GT pixel's point (N, 3) under one Sim(3), Umeyama on the finite `fit` pixels.
+
+    With `fit` = `truth.pixels` this is `align_output`'s alignment.
+    """
+    assert truth.pixels is not None
+    assert points.shape == (*truth.pixels.shape, 3), (points.shape, truth.pixels.shape)
+    assert fit.shape == truth.pixels.shape, fit.shape
+    assert not (fit & ~truth.pixels).any(), "fit pixels must have GT"
+    pred = points[truth.pixels].astype(np.float64)
+    found = np.isfinite(pred).all(1) & fit[truth.pixels]
+    s, rotation, t = umeyama(pred[found], truth.points[found])
+    return s * pred @ rotation.T + t
 
 
 def inverse_affine(depth: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, int]:
@@ -359,9 +385,9 @@ def view_scores(
             for d, v in zip(gt.depth[scored], valid, strict=True)
         ]
     )
-    fitted = (
-        truth.pixels & ~edges if cfg["affine"]["fit"] == "interior" else truth.pixels
-    )
+    interior = truth.pixels & ~edges
+    fitted = interior if cfg["affine"]["fit"] == "interior" else truth.pixels
+    aligned_on = interior if cfg["score_align"] == "interior" else truth.pixels
     fit: dict = {}
     if camera == "gt" or depth_fit or affine is not None:
         depth = scene_t.depth.double().numpy()[at]
@@ -388,10 +414,9 @@ def view_scores(
                 fit.setdefault("groups", []).append(len(np.unique(groups)))
             points[v] = lift(depth[v], k[v], np.eye(4))
     if per_view:
-        points = align_each_view(truth, points)
-    labels = Segmentation(gt.instance_ids[scored].astype(np.int32), dict(gt.classes))
-    scores = score_output(truth, points, labels, evaluated)
-    pred, _, _ = align_output(truth, points)
+        points = align_each_view(truth, points, aligned_on)
+    pred = align_joint(truth, points, aligned_on)
+    scores = surface_metrics(pred, truth, evaluated)
     error = 100.0 * np.linalg.norm(pred - truth.points, axis=1)
     assert np.isfinite(error).all(), scene
     structure_ids = [i for i, c in gt.classes.items() if c in cfg["structure"]]
@@ -838,7 +863,9 @@ def table(run_dir: Path) -> None:
 
 
 def experiment(summary: dict) -> str:
-    """E101d or E101e, by the pixels a finished run's depth refit was fitted on."""
+    """E101d, e or f: the pixels a finished run's refit and its scoring Sim(3) used."""
+    if summary["config"].get("score_align") == "interior":
+        return "E101f"
     return "E101e" if summary["config"]["affine"].get("fit") == "interior" else "E101d"
 
 
@@ -912,7 +939,9 @@ def figure_affine(run_dir: Path, path: Path) -> None:
     )
     fig.suptitle(
         f"{experiment(summary)}: oracle depth refits (fitted on GT"
-        + (", interior pixels" if experiment(summary) == "E101e" else "")
+        + {"E101d": "", "E101e": ", interior pixels"}.get(
+            experiment(summary), ", interior pixels, scored under an interior Sim(3)"
+        )
         + f"). Top: {scene} view {view}, same "
         "pixels and colour scale; right: the groups. Bottom: Chamfer per scene."
     )
@@ -932,6 +961,11 @@ def main() -> None:
     if args.table is not None:
         table(args.table)
     elif args.figure is not None:
+        summary = yaml.safe_load((args.figure / "run.yaml").read_text("utf-8"))
+        if experiment(summary) == "E101f":
+            path = Path("experiments/figures/e101f_affine_scored_interior.jpg")
+            figure_affine(args.figure, path)
+            return
         figure(args.figure, Path("experiments/figures/e101a_views.jpg"))
         kept = np.load(args.figure / "results.npz")
         if "per_view_error_n2" in kept:
@@ -939,7 +973,6 @@ def main() -> None:
         if "gt_focal_error_n2" in kept:
             figure_warps(args.figure, Path("experiments/figures/e101c_warp.jpg"))
         if "segment_affine_error_n2" in kept:
-            summary = yaml.safe_load((args.figure / "run.yaml").read_text("utf-8"))
             name = {"E101d": "e101d_affine", "E101e": "e101e_affine_interior"}
             path = Path(f"experiments/figures/{name[experiment(summary)]}.jpg")
             figure_affine(args.figure, path)
