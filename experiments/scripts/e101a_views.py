@@ -27,6 +27,10 @@ Two scores per scene and N, both computed as `scene_eval`'s Déjà View variant 
   `gt_focal` lifts Déjà View's depth through the GT intrinsics, `inv_affine` refits
   the depth per view as a / d + b to the GT inverse depth (an oracle), and
   `gt_focal_inv_affine` does both. `focal_ratio` is the fitted fx over the GT fx.
+- E101d, per view, Déjà View's pinhole: the depth refit as a d + b on the 3D point
+  error (`affine_depth`, an oracle) per view (`view_affine`), per GT instance
+  (`segment_affine`) and, as the control with about as many parameters and no
+  semantics, per image tile (`grid_affine`).
 Both also split the aligned per-pixel point error (cm) into GT depth edges
 (`depth_edges`, dilated by `edge_radius` px) vs the rest, and structure classes vs
 the rest. `scene_eval` itself is not called: its disagreement diagnostic needs
@@ -73,6 +77,11 @@ WARPS = {  # E101c's per-view scores: (camera, depth_fit), one change each and b
     "gt_focal": ("gt", False),
     "inv_affine": ("dejaview", True),
     "gt_focal_inv_affine": ("gt", True),
+}
+AFFINE = {  # E101d's per-view scores: depth refit per group of `affine_groups`
+    "view_affine": "view",
+    "grid_affine": "grid",
+    "segment_affine": "segment",
 }
 
 
@@ -218,20 +227,104 @@ def inverse_affine(depth: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, i
     return out, int(clamped.sum())
 
 
+def affine_depth(
+    depth: np.ndarray, rays: np.ndarray, pixels: np.ndarray, target: np.ndarray,
+    groups: np.ndarray, start: np.ndarray, rounds: int, min_pixels: int,
+) -> tuple[np.ndarray, list[float]]:  # fmt: skip
+    """Depth a_g d + b_g per group g, fitted on the 3D error under the view's Sim(3).
+
+    Points are x = d r with r = K^-1 p (unit z). With the view's similarity (s, R, t)
+    fixed, y = R^T (x_gt - t) / s is the target in the camera frame, and each group's
+    (a, b) minimises sum ||(a d + b) r - y||^2: two unknowns, closed form from the
+    2x2 normal equations (pseudo-inverse, so a group of one depth gets the shortest
+    exact (a, b)). Alternates with the Umeyama Sim(3) for `rounds` rounds, each step
+    lowering the same sum. The first round uses the GT camera-to-world `start`
+    (s = 1) instead: a Sim(3) fitted to depth that is wrong per surface is far off,
+    and from there the alternation needs tens of rounds (toy test: 30). Every pixel
+    first takes the whole view's fit; a group (id >= 0) with at least `min_pixels`
+    scored pixels then takes its own. Returns the depth and the RMS of the 3D error
+    (cm) after each round.
+    """
+    assert depth.shape == pixels.shape == groups.shape == rays.shape[:2], depth.shape
+    assert target.shape == (pixels.sum(), 3), (target.shape, pixels.sum())
+    assert start.shape == (4, 4), start.shape
+    assert np.isfinite(depth).all(), "depth"
+    assert np.isfinite(target).all(), "target"
+    assert rounds >= 1, rounds
+    assert min_pixels >= 2, min_pixels
+    ids, counts = np.unique(groups[pixels], return_counts=True)
+    own = ids[(ids >= 0) & (counts >= min_pixels)]
+    label = np.where(np.isin(groups, own), np.searchsorted(own, groups) + 1, 0)
+    out = depth.astype(np.float64)
+    s, rotation, t = 1.0, start[:3, :3].astype(np.float64), start[:3, 3]
+    rms = []
+    for i in range(rounds):
+        if i > 0:
+            s, rotation, t = umeyama(out[pixels, None] * rays[pixels], target)
+        y = (target - t) @ rotation / s
+        d, r, at = out[pixels], rays[pixels], label[pixels]
+        rr, ry = (r * r).sum(1), (r * y).sum(1)
+        terms = np.stack([d * d * rr, d * rr, rr, d * ry, ry], axis=1)
+        sums = np.stack(
+            [np.bincount(at, w, minlength=len(own) + 1) for w in terms.T], axis=1
+        )
+        sums[0] = terms.sum(0)
+        normal = sums[:, [0, 1, 1, 2]].reshape(-1, 2, 2)
+        a, b = (np.linalg.pinv(normal, rcond=1e-10) @ sums[:, 3:, None])[..., 0].T
+        out = a[label] * out + b[label]
+        error = s * np.linalg.norm(out[pixels, None] * rays[pixels] - y, axis=1)
+        rms.append(float(100.0 * np.sqrt((error**2).mean())))
+    assert np.isfinite(out).all()
+    return out, rms
+
+
+def tiles(shape: tuple[int, int], count: int) -> np.ndarray:
+    """Ids of a rows x cols grid of near-square tiles, at least `count` of them."""
+    h, w = shape
+    assert count >= 1, count
+    rows = max(1, round(np.sqrt(count * h / w)))
+    cols = -(-count // rows)
+    v, u = np.mgrid[0:h, 0:w]
+    out = (v * rows // h) * cols + u * cols // w
+    assert out.max() + 1 == rows * cols >= count, (rows, cols, count)
+    return out
+
+
+def affine_groups(
+    ids: np.ndarray, pixels: np.ndarray, kind: str, min_pixels: int
+) -> np.ndarray:
+    """Group map of one view for `affine_depth`: whole view, GT instances or tiles.
+
+    `segment`: one group per GT instance; the scored pixels without an instance
+    are one group more. `grid`: as many near-square tiles as `segment` has groups
+    that get their own fit, so both arms have about as many parameters.
+    """
+    assert kind in {"view", "segment", "grid"}, kind
+    if kind == "view":
+        return np.full(ids.shape, -1)
+    segment = np.where(ids >= 0, ids, ids[pixels].max() + 1)
+    if kind == "segment":
+        return segment
+    _, counts = np.unique(segment[pixels], return_counts=True)
+    return tiles(ids.shape, max(1, int((counts >= min_pixels).sum())))
+
+
 def view_scores(
     raw: dict, cfg: dict, scene: str, idx: np.ndarray, scored: np.ndarray,
     evaluated: list[str], *, per_view: bool = False, camera: str = "dejaview",
-    depth_fit: bool = False,
+    depth_fit: bool = False, affine: str | None = None,
 ) -> tuple[dict, np.ndarray]:  # fmt: skip
     """Scores of the views `scored` of subset `idx`'s output, and their error maps (cm).
 
     `per_view` first aligns each scored view on its own (`align_each_view`). Under
     it the pose drops out, so E101c rebuilds each view from depth and pinhole only:
     `camera="gt"` lifts through the GT intrinsics, `depth_fit` refits the depth by
-    `inverse_affine` to the GT depth.
+    `inverse_affine` to the GT depth. E101d's `affine` refits it by `affine_depth`
+    per group of `affine_groups` (Déjà View's pinhole).
     """
     assert camera in {"dejaview", "gt"}, camera
     assert per_view or (camera == "dejaview" and not depth_fit), "E101c is per view"
+    assert affine is None or (per_view and camera == "dejaview" and not depth_fit)
     assert np.isin(scored, idx).all(), (scored, idx)
     full = input_paths(raw, scene)
     views, gt = Views.load(full["views"]), GroundTruth.load(full["gt"])
@@ -242,16 +335,6 @@ def view_scores(
     at = np.searchsorted(idx, scored)
     points = points[at]
     clamped = 0
-    if camera == "gt" or depth_fit:
-        depth = scene_t.depth.double().numpy()[at]
-        k = scene_t.k.double().numpy()[at]
-        k[:, :2, 2] += 0.5
-        k = views.intrinsics[scored].astype(np.float64) if camera == "gt" else k
-        for v in range(len(scored)):
-            if depth_fit:
-                depth[v], c = inverse_affine(depth[v], gt.depth[scored[v]])
-                clamped += c
-            points[v] = lift(depth[v], k[v], np.eye(4))
     truth = ground_truth_cloud(
         gt.depth[scored],
         gt.instance_ids[scored],
@@ -259,6 +342,32 @@ def view_scores(
         views.intrinsics[scored],
         views.cam_to_world[scored],
     )
+    assert truth.pixels is not None
+    fit: dict = {}
+    if camera == "gt" or depth_fit or affine is not None:
+        depth = scene_t.depth.double().numpy()[at]
+        k = scene_t.k.double().numpy()[at]
+        k[:, :2, 2] += 0.5
+        k = views.intrinsics[scored].astype(np.float64) if camera == "gt" else k
+        bounds = np.concatenate([[0], np.cumsum(truth.pixels.sum((1, 2)))])
+        for v in range(len(scored)):
+            if depth_fit:
+                depth[v], c = inverse_affine(depth[v], gt.depth[scored[v]])
+                clamped += c
+            if affine is not None:
+                groups = affine_groups(
+                    gt.instance_ids[scored[v]], truth.pixels[v], affine,
+                    cfg["affine"]["min_pixels"],
+                )  # fmt: skip
+                depth[v], rms = affine_depth(
+                    depth[v], lift(np.ones_like(depth[v]), k[v], np.eye(4)),
+                    truth.pixels[v], truth.points[bounds[v] : bounds[v + 1]],
+                    groups, views.cam_to_world[scored[v]], cfg["affine"]["rounds"],
+                    cfg["affine"]["min_pixels"],
+                )  # fmt: skip
+                fit.setdefault("fit_rms_cm", []).append(rms)
+                fit.setdefault("groups", []).append(len(np.unique(groups)))
+            points[v] = lift(depth[v], k[v], np.eye(4))
     if per_view:
         points = align_each_view(truth, points)
     labels = Segmentation(gt.instance_ids[scored].astype(np.int32), dict(gt.classes))
@@ -282,7 +391,7 @@ def view_scores(
         "structure": structure[truth.pixels],
         "object": ~structure[truth.pixels],
     }
-    out = {k: float(scores[k]) for k in SURFACE} | {"clamped_pixels": clamped}
+    out = {k: float(scores[k]) for k in SURFACE} | {"clamped_pixels": clamped} | fit
     out |= {f"{r}_error_cm": float(error[m].mean()) for r, m in regions.items()}
     out |= {f"{r}_pixels": int(m.sum()) for r, m in regions.items()}
     maps = np.full(valid.shape, np.nan, np.float32)
@@ -353,18 +462,29 @@ def run(cfg_path: Path, splits: list[str], root: Path | None) -> Path:
                     raw, cfg, scene, idx, core, evaluated,
                     per_view=True, camera=camera, depth_fit=depth_fit,
                 )  # fmt: skip
+            for key, kind in AFFINE.items():
+                records[scene][n][key], warp_maps[key] = view_scores(
+                    raw, cfg, scene, idx, core, evaluated, per_view=True, affine=kind
+                )
             if scene == cfg["figure"]["scene"]:
                 at = cfg["core"].index(cfg["figure"]["view"])
                 arrays[f"error_n{n}"] = maps[at]
                 arrays[f"per_view_error_n{n}"] = each_maps[at]
                 for key, m in warp_maps.items():
                     arrays[f"{key}_error_n{n}"] = m[at]
+                view = cfg["figure"]["view"]
+                for key, kind in AFFINE.items():
+                    arrays[f"{key}_groups"] = affine_groups(
+                        gt.instance_ids[view], gt.depth[view] > 0, kind,
+                        cfg["affine"]["min_pixels"],
+                    )  # fmt: skip
             print(
                 f"{scene} N={n}: full {whole['chamfer_cm']:.3f} "
                 f"shared {shared['chamfer_cm']:.3f} "
                 f"per view {each['chamfer_cm']:.3f} "
                 + " ".join(
-                    f"{k} {records[scene][n][k]['chamfer_cm']:.3f}" for k in WARPS
+                    f"{k} {records[scene][n][k]['chamfer_cm']:.3f}"
+                    for k in [*WARPS, *AFFINE]
                 )
                 + " cm Chamfer, fx / GT fx "
                 + " ".join(f"{r:.3f}" for r in records[scene][n]["focal_ratio"])
@@ -657,6 +777,123 @@ def table(run_dir: Path) -> None:
             f"{arm} rise / per-view rise, N = {n} vs {ladder[-1]}: "
             + " ".join(f"{r:+.2f}" for r in share)
         )
+    if "segment_affine" not in next(iter(summary["scenes"].values()))[ladder[-1]]:
+        return
+    arms = ["per_view", *AFFINE]
+    print(
+        "E101d, views 0 + 19, each under its own Sim(3): Chamfer "
+        + " | ".join(arms)
+        + "; groups per view grid | segment; 3D RMS (cm) per round, segment, view 0"
+    )
+    for scene, rec in summary["scenes"].items():
+        print(f"  {scene}:")
+        for n in ladder:
+            print(
+                f"    {n:2d}: "
+                + " | ".join(f"{rec[n][a]['chamfer_cm']:7.3f}" for a in arms)
+                + f"   groups {rec[n]['grid_affine']['groups']} | "
+                f"{rec[n]['segment_affine']['groups']}   rms "
+                + " ".join(
+                    f"{r:.2f}" for r in rec[n]["segment_affine"]["fit_rms_cm"][0]
+                )
+            )
+    for arm, n in itertools.product(AFFINE, ladder[:-1]):
+        share = [
+            (rec[n][arm]["chamfer_cm"] - rec[ladder[-1]][arm]["chamfer_cm"])
+            / (
+                rec[n]["per_view"]["chamfer_cm"]
+                - rec[ladder[-1]]["per_view"]["chamfer_cm"]
+            )
+            for rec in summary["scenes"].values()
+        ]
+        print(
+            f"{arm} rise / per-view rise, N = {n} vs {ladder[-1]}: "
+            + " ".join(f"{r:+.2f}" for r in share)
+        )
+    for n in ladder:
+        print(
+            f"segment_affine minus grid_affine Chamfer, N = {n}: "
+            + " ".join(
+                f"{rec[n]['segment_affine']['chamfer_cm'] - rec[n]['grid_affine']['chamfer_cm']:+.3f}"
+                for rec in summary["scenes"].values()
+            )
+        )
+
+
+def figure_affine(run_dir: Path, path: Path) -> None:
+    """E101d: the figure view's error maps per depth refit and its groups, Chamfer per N."""
+    import matplotlib as mpl  # noqa: PLC0415
+
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    summary = yaml.safe_load((run_dir / "run.yaml").read_text(encoding="utf-8"))
+    arrays = np.load(run_dir / "results.npz")
+    ladder = summary["config"]["ladder"]
+    titles = {
+        "per_view": "DV depth",
+        "view_affine": "a d + b per view",
+        "grid_affine": "a d + b per tile",
+        "segment_affine": "a d + b per GT instance",
+    }
+    maps = {a: [arrays[f"{a}_error_n{n}"] for n in ladder] for a in titles}
+    top = float(
+        np.nanpercentile(np.concatenate([m.ravel() for m in maps["per_view"]]), 95)
+    )
+    cols = len(ladder) + 1
+    fig = plt.figure(figsize=(3.2 * cols, 13.5), layout="constrained")
+    grid = fig.add_gridspec(len(titles) + 1, cols, height_ratios=[1] * 4 + [1.3])
+    shown = []
+    for r, (arm, title) in enumerate(titles.items()):
+        for i, (n, m) in enumerate(zip(ladder, maps[arm], strict=True)):
+            ax = fig.add_subplot(grid[r, i])
+            im = ax.imshow(m, cmap="magma", vmin=0, vmax=top)
+            ax.set_title(f"N = {n}, {title}", fontsize=8)
+            ax.axis("off")
+            shown.append(ax)
+        if f"{arm}_groups" in arrays:
+            groups = arrays[f"{arm}_groups"]
+            _, inverse = np.unique(groups, return_inverse=True)
+            colours = np.random.default_rng(0).uniform(0.2, 1.0, (inverse.max() + 1, 3))
+            ax = fig.add_subplot(grid[r, -1])
+            ax.imshow(colours[inverse.reshape(groups.shape)])
+            ax.set_title(
+                f"its groups ({inverse.max() + 1}), colour per group", fontsize=8
+            )
+            ax.axis("off")
+    fig.colorbar(
+        im, ax=shown, shrink=0.6, label="point error after the view's own Sim(3) (cm)"
+    )
+    bottom = grid[len(titles), :].subgridspec(1, len(titles), wspace=0.3)
+    for col, (arm, title) in enumerate(titles.items()):
+        ax = fig.add_subplot(bottom[0, col])
+        for scene, rec in summary["scenes"].items():
+            ax.plot(
+                ladder,
+                [rec[n][arm]["chamfer_cm"] for n in ladder],
+                marker="o",
+                label=scene.removesuffix("_cam_00"),
+            )
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.minorticks_off()
+        ax.set_xticks(ladder, [str(n) for n in ladder])
+        ax.set_ylim(0.5, 50)
+        ax.set_xlabel("views given to Déjà View")
+        ax.set_ylabel("Chamfer, views 0 + 19 (cm)")
+        ax.set_yticks(ticks := [0.5, 1, 2, 5, 10, 20, 50], [str(t) for t in ticks])
+        ax.set_title(title, fontsize=9)
+        ax.legend(fontsize=6)
+    scene, view = (
+        summary["config"]["figure"]["scene"],
+        summary["config"]["figure"]["view"],
+    )
+    fig.suptitle(
+        f"E101d: oracle depth refits (fitted on GT). Top: {scene} view {view}, same "
+        "pixels and colour scale; right: the groups. Bottom: Chamfer per scene."
+    )
+    fig.savefig(path, dpi=100, pil_kwargs={"quality": 90})
+    print(f"wrote {path}")
 
 
 def main() -> None:
@@ -677,6 +914,8 @@ def main() -> None:
             figure_split(args.figure, Path("experiments/figures/e101b_per_view.jpg"))
         if "gt_focal_error_n2" in kept:
             figure_warps(args.figure, Path("experiments/figures/e101c_warp.jpg"))
+        if "segment_affine_error_n2" in kept:
+            figure_affine(args.figure, Path("experiments/figures/e101d_affine.jpg"))
     else:
         run(args.cfg, args.splits, args.root)
 

@@ -8813,3 +8813,24 @@ Interim entry: the check that the plan puts before any table.
   camera (focal length), and an image-wide refit of inverse depth does not remove it. A per-surface depth correction could fix it, and that is where
   segments could matter. Next, if wanted: an oracle per GT instance (each segment's own depth scale and shift,
   fitted on the 3D point error) against the same per view, at N = 4. Test not touched.
+
+## Plan: E101d = is the few-view warp per surface? Oracle depth refit per GT instance vs per view vs per tile (issue #101, 01.12.2026)
+- **Why:** E101c found that at 4 views the error left on views 0 + 19 after a per-view Sim(3) sits on single
+  surfaces (bedroom view 0: right wall ~60 cm, desk / bed / chair ~10-15 cm). If that is one depth scale and shift
+  per surface, a correction per segment removes it where one per view cannot, and that is the most segments could
+  do for few views. This is an oracle with GT instances, an upper bound, not a method.
+- **Setting:** `experiments/scripts/e101a_views.py`, same subsets and caches, no new forward passes. Each core view
+  is lifted through Déjà View's fitted pinhole, x = d r, and its depth refit as a d + b per group, fitted on the 3D
+  point error against the GT under the view's own Sim(3) (`affine_depth`: closed form per group, alternating with
+  the Umeyama Sim(3) for 5 rounds, starting from the GT camera pose; not in inverse depth, which E101c found
+  overweights near pixels). Groups smaller than 100 scored pixels keep the view's fit. Then scored as `per_view`.
+  Three arms:
+  - `view_affine`: one group per view.
+  - `segment_affine`: one group per GT instance (walls, floors, ceilings one each); unlabeled pixels one more.
+  - `grid_affine`: the control, as many near-square image tiles as `segment_affine` has groups with their own fit
+    (at least as many parameters), so "segments" is separated from "more parameters".
+- **Prediction / refuted if:** the 4-view warp is mostly per surface, and per segment is what removes it. Refuted
+  if, from N = 20 to N = 4, the `segment_affine` Chamfer rises by more than half of the `per_view` rise on 2 of the
+  3 dev scenes, OR `segment_affine` is not lower than `grid_affine` at N = 4 on 2 of the 3 dev scenes. Dev first
+  (3080), val after. Tests: a known per-segment (a, b) corruption is recovered exactly by `segment_affine` and not
+  by `view_affine`; the fit of exact depth is the identity.

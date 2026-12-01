@@ -5,11 +5,14 @@ from scipy.spatial.transform import Rotation
 
 from experiments.scripts.e101a_views import (
     FAR_M,
+    affine_depth,
+    affine_groups,
     align_each_view,
     inverse_affine,
     nested_ladder,
     slice_masks,
     subset_name,
+    tiles,
 )
 from src.evaluation.labeled import align_output, ground_truth_cloud, lift
 from src.segmentation.base import ID_STRIDE, NO_INSTANCE, Segmentation
@@ -72,6 +75,60 @@ def test_each_view_undoes_its_own_similarity_where_one_joint_cannot() -> None:
     np.testing.assert_allclose(aligned[truth.pixels], truth.points, atol=1e-9)
     joint, _, _ = align_output(truth, points)
     assert np.linalg.norm(joint - truth.points, axis=1).mean() > 0.1
+
+
+def per_segment_corruption() -> tuple:
+    """GT depth, a prediction off by a known (a, b) per instance, rays, pose, target."""
+    rng = np.random.default_rng(3)
+    k = np.array([[5.0, 0.0, 4.0], [0.0, 5.0, 3.0], [0.0, 0.0, 1.0]])
+    truth = rng.uniform(1.0, 3.0, (6, 8))
+    ids = np.zeros((6, 8), np.int64)
+    ids[:, 4:] = 1
+    ids[0, :2] = NO_INSTANCE
+    pred = np.where(ids == 1, (truth - 0.4) / 1.5, (truth + 0.2) / 0.8)
+    pred[ids < 0] = truth[ids < 0]
+    pose = np.eye(4)
+    pose[:3, :3] = Rotation.from_rotvec([0.2, -0.3, 0.1]).as_matrix()
+    pose[:3, 3] = [1.0, 2.0, 3.0]
+    target = lift(truth, k, np.eye(4)) @ pose[:3, :3].T + pose[:3, 3]
+    return truth, ids, pred, lift(np.ones((6, 8)), k, np.eye(4)), pose, target
+
+
+def test_segment_affine_recovers_a_known_per_segment_corruption() -> None:
+    truth, ids, pred, rays, pose, target = per_segment_corruption()
+    pixels = np.ones(truth.shape, bool)
+    groups = affine_groups(ids, pixels, "segment", 2)
+    depth, rms = affine_depth(
+        pred, rays, pixels, target.reshape(-1, 3), groups, pose, 3, 2
+    )
+    np.testing.assert_allclose(depth, truth, rtol=1e-9)
+    assert rms[-1] < 1e-8
+    view = affine_groups(ids, pixels, "view", 2)
+    depth, rms = affine_depth(
+        pred, rays, pixels, target.reshape(-1, 3), view, pose, 3, 2
+    )
+    assert rms[-1] > 10.0
+    assert all(b <= a + 1e-9 for a, b in itertools.pairwise(rms))
+
+
+def test_affine_fit_of_exact_depth_is_the_identity() -> None:
+    truth, ids, _, rays, pose, target = per_segment_corruption()
+    pixels = np.ones(truth.shape, bool)
+    pixels[2, 3] = False
+    for kind in ["view", "segment", "grid"]:
+        groups = affine_groups(ids, pixels, kind, 2)
+        depth, rms = affine_depth(
+            truth, rays, pixels, target[pixels], groups, pose, 2, 2
+        )
+        np.testing.assert_allclose(depth, truth, rtol=1e-9)
+        assert max(rms) < 1e-8
+
+
+def test_grid_has_at_least_as_many_tiles_as_asked_and_not_many_more() -> None:
+    for shape, count in [((6, 8), 5), ((378, 504), 37), ((378, 504), 1)]:
+        grid = tiles(shape, count)
+        assert count <= grid.max() + 1 <= count + np.sqrt(count) + 1
+        assert np.array_equal(np.unique(grid), np.arange(grid.max() + 1))
 
 
 def test_ladder_is_nested_and_matches_the_issue() -> None:
