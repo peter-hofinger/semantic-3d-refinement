@@ -109,7 +109,7 @@ def data(cfg: dict) -> None:
     ax.set_aspect("equal")
     ax.set_title("zoom of the left slab: voxels (grey) and children (light grey)")
     ax.legend(loc="upper right")
-    low = sub[1].subplots(3, 8)
+    low = sub[1].subplots(5, 5)
     stats = scene.stats.numpy()
     for i, axh in enumerate(low.flat[:20]):
         axh.hist(stats[:, i], bins=60, color="tab:green")
@@ -128,18 +128,15 @@ def data(cfg: dict) -> None:
         "ray y",
         "ray z",
     ]
-    for j, axh in enumerate(low.flat[20:]):
+    for j, axh in enumerate(low.flat[20:24]):
         cols = {0: [0, 1, 2], 1: [3, 4, 5], 2: [6], 3: [7, 8, 9]}[j]
         for c in cols:
             axh.hist(feats[::50, c], bins=60, histtype="step", label=names[c])
         axh.set_title("point features (every 50th)", fontsize=9)
         axh.legend(fontsize=7)
     d = np.linalg.norm(scene.targets.numpy() - 0.5, axis=1)
-    low.flat[-1].cla()
-    low.flat[-1].hist(d, bins=60, color="tab:red")
-    low.flat[-1].set_title(
-        "target distance to its child centre (child units)", fontsize=9
-    )
+    low.flat[24].hist(d, bins=60, color="tab:red")
+    low.flat[24].set_title("target dist to child centre", fontsize=9)
     sub[1].suptitle(
         f"inputs and targets of the bedroom: {len(scene.parents)} parents, {len(scene.keys)} occupied children "
         f"({len(scene.keys) / (64 * len(scene.parents)):.1%}), {len(scene.points)} Déjà View points in windows"
@@ -198,7 +195,7 @@ def curves(cfg: dict, rungs: list[str]) -> None:
                 row[3].plot(x, y, marker=".", label=tag.split("/")[1])
         row[3].axhline(0.1, c="k", ls="--", lw=1, label="rung-3 bar 0.1 cm")
         row[3].set_yscale("log")
-        row[3].set_title(f"{rung}: output Chamfer vs the oracle cloud (cm)")
+        row[3].set_title(f"{rung}: output Chamfer vs oracle (cm)")
         row[3].set_xlabel("step")
         row[3].legend(fontsize=8)
     fig.savefig(FIG / f"e69e_curves_{'_'.join(rungs)}.jpg", dpi=75)

@@ -1,5 +1,8 @@
 """E69e's fine stage: grid, statistics, targets, packing, RoPE, oracle loss."""
 
+import dataclasses
+import math
+
 import numpy as np
 import pytest
 import torch
@@ -41,23 +44,35 @@ def test_grid_is_min_max_and_rounded_to_windows() -> None:
 
 
 def test_target_is_the_gt_point_nearest_the_child_centre() -> None:
-    dims = (4, 4, 4)
-    g = np.array([[1.05, 1.05, 1.05], [1.12, 1.12, 1.13], [3.9, 0.1, 0.1]])
+    dims = (4, 8, 12)
+    g = np.array(
+        [
+            [-0.1, 0.5, 0.5],
+            [4.1, 0.5, 0.5],
+            [1.26, 2.51, 3.76],
+            [1.37, 2.62, 3.88],
+            [4.0, 8.0, 12.0],
+        ]
+    )
     parents, keys, targets = vc.child_targets(g, dims)
-    assert (parents == vc.flat(np.array([[1, 1, 1], [3, 0, 0]]), dims)).all()
-    assert len(keys) == 2
-    first = np.argmin(keys)
-    assert np.allclose(targets[first], [0.48, 0.48, 0.52], atol=1e-6)
+    v0 = int(vc.flat(np.array([[1, 2, 3]]), dims)[0])
+    v1 = int(vc.flat(np.array([[3, 7, 11]]), dims)[0])
+    assert parents.tolist() == [v0, v1]
+    k0 = v0 * vc.CHILDREN + (1 * vc.SIDE + 2) * vc.SIDE + 3
+    k1 = v1 * vc.CHILDREN + vc.CHILDREN - 1
+    assert keys.tolist() == [k0, k1]
+    assert np.allclose(targets[0], [0.48, 0.48, 0.52], atol=1e-6)
+    assert np.allclose(targets[1], [1.0, 1.0, 1.0], atol=1e-6)
 
 
 def test_voxel_stats_match_a_loop() -> None:
     rng = np.random.default_rng(2)
-    dims = (4, 4, 4)
-    g = rng.uniform(0, 4, (300, 3))
+    dims = (4, 8, 12)
+    g = rng.uniform(0, dims, (300, 3))
     view = rng.integers(0, 5, 300)
     color, rays = rng.uniform(0, 1, (300, 3)), rng.standard_normal((300, 3))
     conf = rng.standard_normal(300)
-    parents = np.array([0, 5, 21, 63])
+    parents = np.array([0, 19, 123, int(vc.flat(np.array([[3, 7, 11]]), dims)[0])])
     out = vc.voxel_stats(g, view, color, conf, rays, parents, dims, 5)
     ijk = vc.voxel_of(g, dims)
     for row, p in zip(out, parents, strict=True):
@@ -78,18 +93,27 @@ def test_voxel_stats_match_a_loop() -> None:
 
 def test_batch_places_every_token_once_and_children_by_parent() -> None:
     scene = toy_scene()
-    sel = torch.arange(len(scene.windows))
+    n_win = len(scene.windows)
+    sel = torch.tensor([0, 2]) if n_win > 2 else torch.arange(n_win)
     b = vc.batch_of(scene, sel)
     taken = torch.cat([b.child_at.reshape(-1), b.point_at]).sort().values
     assert (taken == torch.arange(int(b.cu[-1]))).all()
-    assert len(b.parent) == len(scene.parents) and len(b.point) == len(scene.points)
+    n_par_exp = int((scene.par_cu[sel + 1] - scene.par_cu[sel]).sum())
+    n_pt_exp = int((scene.pt_cu[sel + 1] - scene.pt_cu[sel]).sum())
+    assert len(b.parent) == n_par_exp and len(b.point) == n_pt_exp
     assert (b.pos >= 0).all() and (b.pos <= vc.WINDOW).all()
-    for w in range(len(sel)):
-        lo, hi = int(b.cu[w]), int(b.cu[w + 1])
+    assert torch.allclose(b.pos[b.child_at], vc.child_centres(scene, b.parent))
+    exp_pt_pos = (scene.points[b.point, :3] + 0.5) * vc.WINDOW
+    assert torch.allclose(b.pos[b.point_at], exp_pt_pos)
+    for idx, w in enumerate(sel.tolist()):
+        lo, hi = int(b.cu[idx]), int(b.cu[idx + 1])
         n_par = int(scene.par_cu[w + 1] - scene.par_cu[w])
-        rows = b.child_at[scene.par_cu[w] : scene.par_cu[w + 1]].reshape(-1)
+        n_pt = int(scene.pt_cu[w + 1] - scene.pt_cu[w])
+        assert hi - lo == vc.CHILDREN * n_par + n_pt
+        p_lo, p_hi = int(scene.par_cu[w]), int(scene.par_cu[w + 1])
+        win_par = [i for i, p in enumerate(b.parent.tolist()) if p_lo <= p < p_hi]
+        rows = b.child_at[b.parent.new_tensor(win_par)].reshape(-1)
         assert (rows == torch.arange(lo, lo + vc.CHILDREN * n_par)).all()
-        assert int(scene.pt_cu[w + 1] - scene.pt_cu[w]) == hi - lo - vc.CHILDREN * n_par
 
 
 def test_rope_scores_depend_only_on_relative_position() -> None:
@@ -99,8 +123,14 @@ def test_rope_scores_depend_only_on_relative_position() -> None:
     a, b, shift = torch.rand(1, 3) * 16, torch.rand(1, 3) * 16, torch.rand(1, 3) * 50
     s1 = (vc.rope(q, a, freqs) * vc.rope(k, b, freqs)).sum()
     s2 = (vc.rope(q, a + shift, freqs) * vc.rope(k, b + shift, freqs)).sum()
+    s3 = (vc.rope(q, a, freqs) * vc.rope(k, b + shift, freqs)).sum()
     assert torch.allclose(s1, s2, atol=1e-4)
+    assert not torch.allclose(s1, s3, atol=1e-2)
     assert torch.allclose(vc.rope(q, a, freqs).norm(), q.norm(), atol=1e-5)
+    q_unit = torch.zeros(1, 1, 6)
+    q_unit[0, 0, 0] = 1.0
+    rot = vc.rope(q_unit, torch.tensor([[0.25, 0.0, 0.0]]), torch.tensor([2 * math.pi]))
+    assert torch.allclose(rot[0, 0, :2], torch.tensor([0.0, 1.0]), atol=1e-6)
 
 
 class OracleModel(vc.FineStage):
@@ -137,8 +167,9 @@ def test_save_load_round_trip(tmp_path) -> None:  # noqa: ANN001 - pytest's fixt
     back = vc.load_scene(tmp_path / "s.npz")
     assert back.dims == scene.dims and back.cell == scene.cell
     assert all(
-        torch.equal(getattr(back, f), getattr(scene, f))
-        for f in ("parents", "stats", "points", "keys", "targets", "lo")
+        torch.equal(getattr(back, f.name), getattr(scene, f.name))
+        for f in dataclasses.fields(vc.ChildScene)
+        if isinstance(getattr(scene, f.name), Tensor)
     )
 
 
@@ -195,3 +226,102 @@ def test_recompute_gives_the_same_gradients() -> None:
         vc.losses(*model(scene, b), scene, b)["total"].backward()
         grads.append(torch.cat([p.grad.flatten() for p in model.parameters()]))
     assert torch.allclose(grads[0], grads[1], atol=1e-5)
+
+
+def test_losses_match_analytic_values_on_nonzero_batch() -> None:
+    scene = vc.ChildScene(
+        lo=torch.zeros(3, dtype=torch.float64),
+        cell=1.0,
+        dims=(4, 4, 4),
+        align=torch.eye(4, dtype=torch.float64),
+        windows=torch.tensor([0]),
+        par_cu=torch.tensor([0, 1]),
+        parents=torch.tensor([0]),
+        stats=torch.zeros(1, vc.STATS),
+        pt_cu=torch.tensor([0, 0]),
+        points=torch.zeros(0, vc.POINT_FEATURES),
+        keys=torch.tensor([0]),
+        targets=torch.tensor([[0.1, 0.2, 0.3]]),
+    )
+    b = vc.batch_of(scene, torch.tensor([0]))
+    logit = torch.zeros(1, vc.CHILDREN)
+    point = torch.full((1, vc.CHILDREN, 3), 0.5)
+    loss = vc.losses(logit, point, scene, b)
+    assert math.isclose(float(loss["child"]), math.log(2.0), rel_tol=1e-6)
+    exp_dist = math.sqrt(0.4**2 + 0.3**2 + 0.2**2)
+    assert math.isclose(float(loss["dist"]), exp_dist, rel_tol=1e-6)
+
+
+def test_flat_unflat_and_points_of_round_trip_non_cubic() -> None:
+    dims = (4, 8, 12)
+    ijk = np.array([[0, 0, 0], [1, 5, 9], [3, 7, 11]])
+    assert np.array_equal(vc.unflat(vc.flat(ijk, dims), dims), ijk)
+    v = int(vc.flat(np.array([[1, 2, 3]]), dims)[0])
+    scene = vc.ChildScene(
+        lo=torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64),
+        cell=0.5,
+        dims=dims,
+        align=torch.eye(4, dtype=torch.float64),
+        windows=torch.tensor([0]),
+        par_cu=torch.tensor([0, 1]),
+        parents=torch.tensor([v]),
+        stats=torch.zeros(1, vc.STATS),
+        pt_cu=torch.tensor([0, 0]),
+        points=torch.zeros(0, vc.POINT_FEATURES),
+        keys=torch.tensor([v * vc.CHILDREN + 19]),
+        targets=torch.tensor([[0.5, 0.5, 0.5]]),
+    )
+    pts = vc.points_of(scene, scene.keys, scene.targets)
+    want = torch.tensor(
+        [
+            [
+                1.0 + 0.5 * (1 + (1 + 0.5) / 4),
+                2.0 + 0.5 * (2 + (0 + 0.5) / 4),
+                3.0 + 0.5 * (3 + (3 + 0.5) / 4),
+            ]
+        ],
+        dtype=torch.float64,
+    )
+    assert torch.allclose(pts, want)
+
+
+def test_chamfer_cm_symmetric_and_empty() -> None:
+    a = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    b = np.array([[0.0, 0.0, 0.0]])
+    res = vc.chamfer_cm(a, b, 2.0)
+    assert math.isclose(res["acc_cm"], 100.0)
+    assert math.isclose(res["comp_cm"], 0.0)
+    assert math.isclose(res["chamfer_cm"], 50.0)
+    assert math.isinf(vc.chamfer_cm(np.zeros((0, 3)), b, 1.0)["chamfer_cm"])
+
+
+def test_init_bias_sets_base_rate_and_zero_offset() -> None:
+    model = vc.FineStage(24, 1, 1, [2.0, 4.0, 8.0, 16.0])
+    vc.init_bias(model, 0.2)
+    assert math.isclose(float(model.head.bias[0]), math.log(0.2 / 0.8), rel_tol=1e-6)
+    assert torch.allclose(model.head.bias[1:], torch.zeros(3))
+
+
+def test_random_windows_samples_uniformly() -> None:
+    lengths = [10, 10, 100]
+    scene = vc.ChildScene(
+        lo=torch.zeros(3, dtype=torch.float64),
+        cell=1.0,
+        dims=(4, 4, 12),
+        align=torch.eye(4, dtype=torch.float64),
+        windows=torch.tensor([0, 1, 2]),
+        par_cu=torch.tensor([0, 0, 0, 0]),
+        parents=torch.zeros(0, dtype=torch.long),
+        stats=torch.zeros(0, vc.STATS),
+        pt_cu=torch.tensor([0, 10, 20, 120]),
+        points=torch.zeros(120, vc.POINT_FEATURES),
+        keys=torch.zeros(0, dtype=torch.long),
+        targets=torch.zeros(0, 3),
+    )
+    assert [len(b) for b in vc.window_batches(scene, 50)] == [2, 1]
+    counts = torch.zeros(len(lengths))
+    gen = torch.Generator().manual_seed(0)
+    for _ in range(3000):
+        counts[vc.random_windows(scene, 50, gen)] += 1
+    rates = counts / 3000
+    assert (rates > 0.40).all() and (rates < 0.49).all(), rates

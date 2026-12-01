@@ -201,10 +201,14 @@ def profile(cfg: dict, name: str, steps: int = 12) -> None:
     )
 
 
-def train(cfg: dict, rung_name: str) -> None:
+def train(cfg: dict, rung_name: str, overrides: dict | None = None) -> None:
     """Train one rung on random windows of one scene per step; log every step."""
     rung = cfg["rungs"][rung_name]
-    cfg = cfg | {k: v for k, v in rung.items() if k in cfg}
+    cfg = (
+        cfg
+        | {k: v for k, v in rung.items() if k in cfg or k in {"steps", "windows"}}
+        | (overrides or {})
+    )
     out = Path(cfg["output_dir"]) / rung_name
     out.mkdir(parents=True, exist_ok=True)
     (out / "config.yaml").write_text(
@@ -213,12 +217,12 @@ def train(cfg: dict, rung_name: str) -> None:
     root = Path(cfg["root"])
     names = rung["train"]
     scenes = [load_scene(root / n / f"{cfg['cache']}.npz") for n in names]
-    if "windows" in rung:  # a fixed random subset of each scene's windows (diagnostic)
+    if "windows" in cfg:  # a fixed random subset of each scene's windows (diagnostic)
         pick = torch.Generator().manual_seed(cfg["seed"])
         scenes = [
             subset(
                 s,
-                torch.randperm(len(s.windows), generator=pick)[: rung["windows"]]
+                torch.randperm(len(s.windows), generator=pick)[: int(cfg["windows"])]
                 .sort()
                 .values,
             )
@@ -233,15 +237,16 @@ def train(cfg: dict, rung_name: str) -> None:
     n_params = sum(p.numel() for p in model.parameters())
     print(f"{rung_name}: {len(names)} scenes, {n_params} parameters, rate {rate:.4f}")
     log, t_start = [], time.perf_counter()
-    for step in range(rung["steps"] + 1):
-        if step % cfg["eval_every"] == 0 or step == rung["steps"]:
+    steps = int(cfg["steps"])
+    for step in range(steps + 1):
+        if step % cfg["eval_every"] == 0 or step == steps:
             row = {"step": step, "seconds": time.perf_counter() - t_start}
             for n, s in zip(names[:3], scenes[:3], strict=False):
                 row[n] = score(model, to_device(s, DEVICE), cfg["budget"])
                 writer.add_scalar(f"chamfer_cm/{n}", row[n]["chamfer_cm"], step)
             log.append(row)
             print(json.dumps(row), flush=True)
-        if step == rung["steps"]:
+        if step == steps:
             break
         scene = to_device(rng.choice(scenes), DEVICE)
         b = batch_of(scene, random_windows(scene, cfg["budget"], gen).to(DEVICE))
@@ -261,16 +266,18 @@ def main() -> None:
     command, cfg_path, *rest = sys.argv[1:]
     cfg = yaml.safe_load(Path(cfg_path).read_text())
     args = [a for a in rest if "=" not in a]
+    overrides = {}
     for item in (a for a in rest if "=" in a):  # key=value overrides a setting
         key, value = item.split("=", 1)
-        cfg[key] = yaml.safe_load(value)
+        overrides[key] = yaml.safe_load(value)
+    cfg = cfg | overrides
     if command == "prep":
         for name in scenes_of(cfg, args):
             print(json.dumps(prep_scene(cfg, name)), flush=True)
     elif command == "profile":
         profile(cfg, args[0])
     elif command == "train":
-        train(cfg, args[0])
+        train(cfg, args[0], overrides=overrides)
     else:
         raise SystemExit(__doc__)
 

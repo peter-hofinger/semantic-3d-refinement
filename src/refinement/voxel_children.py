@@ -401,7 +401,7 @@ class FineStage(nn.Module):
                     )
                 else:
                     x = block(x, b.pos, self.freqs, b.cu)
-            out = self.head(self.norm(x[b.child_at])).float()
+        out = self.head(self.norm(x[b.child_at].float()))
         return out[..., 0], torch.sigmoid(out[..., 1:])
 
 
@@ -470,26 +470,32 @@ def oracle_points(scene: ChildScene) -> Tensor:
     return points_of(scene, scene.keys, scene.targets)
 
 
-def window_batches(scene: ChildScene, budget: int) -> list[Tensor]:
-    """Split all windows, in order, into runs of at most `budget` tokens."""
-    lengths = tokens_per_window(scene).cpu()
-    out, start, total = [], 0, 0
-    for i, n in enumerate(lengths.tolist()):
+def _pack_order(lengths: list[int], order: list[int], budget: int) -> list[Tensor]:
+    """Group `order` into contiguous chunks of at most `budget` tokens."""
+    chunks, start, total = [], 0, 0
+    for i, idx in enumerate(order):
+        n = lengths[idx]
         if total + n > budget and i > start:
-            out.append(torch.arange(start, i))
+            chunks.append(torch.tensor(order[start:i], dtype=torch.long))
             start, total = i, 0
         total += n
-    out.append(torch.arange(start, len(lengths)))
-    return out
+    chunks.append(torch.tensor(order[start:], dtype=torch.long))
+    return chunks
+
+
+def window_batches(scene: ChildScene, budget: int) -> list[Tensor]:
+    """Split all windows, in order, into runs of at most `budget` tokens."""
+    lengths = tokens_per_window(scene).cpu().tolist()
+    return _pack_order(lengths, list(range(len(lengths))), budget)
 
 
 def random_windows(scene: ChildScene, budget: int, gen: torch.Generator) -> Tensor:
-    """Random windows of a scene, at most `budget` tokens (at least one window)."""
-    lengths = tokens_per_window(scene).cpu()
-    order = torch.randperm(len(lengths), generator=gen)
-    fits = torch.cumsum(lengths[order], 0) <= budget
-    fits[0] = True
-    return order[fits].sort().values
+    """Uniformly pick one chunk of a random window partition up to `budget` tokens."""
+    lengths = tokens_per_window(scene).cpu().tolist()
+    order = torch.randperm(len(lengths), generator=gen).tolist()
+    chunks = _pack_order(lengths, order, budget)
+    pick = int(torch.randint(len(chunks), (), generator=gen))
+    return chunks[pick].sort().values
 
 
 @torch.no_grad()
