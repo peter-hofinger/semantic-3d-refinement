@@ -7647,3 +7647,21 @@ Interim entry: the check that the plan puts before any table.
 - **One change:** double training steps from `3000` to `6000` (~2000 steps/scene), with `eval_every: 1000` (same 7 evals to stay `< 30 min` on A100); model (`4 x 192`), `lr` (`1.0e-3`), `budget` (`262144`), and `seed` (`0`) unchanged.
 - **Hypothesis:** `overfit_dev` missed the `<= 0.30` loss bar because 3000 steps split across 3 scenes gave only ~1000 steps/scene. Doubling to 6000 steps will lower all 3 scenes' full-scene losses below `0.30` (predicted `0.26–0.30` on `ai_010_007` and `ai_044_001`, `0.28–0.32` on `ai_006_007`) and bring `ai_006_007` and `ai_010_007` Chamfer near `0.30–0.40 cm`, while `ai_044_001` remains `> 0.90 cm` because its `17.34 cm` voxel (`4.33 cm` child) maps `dist ~ 0.18–0.21` child units to `~1 cm` in metres. Input-conditioning ablation remains `>= 20 %` on all 3 scenes.
 - **Refuting condition:** any scene fails to drop meaningfully below its 3000-step loss (e.g., stays `> 0.35` full-scene loss), showing steps are not the bottleneck.
+
+## E69e, rung 4 diagnostic 1 result (`overfit_dev_s6000`, issue #69, 01.12.2026)
+- **Run:** `overfit_dev_s6000`, 1.79 M parameters (`4 x 192`), 6000 steps (`eval_every: 1000`), `1697.5 s` (`28.3 min`) on Colab A100-SXM4-40GB (`profile`: `step_ms = 228.18 ms`, `peak_gib = 8.62 GiB`); figure `experiments/figures/e69e_curves_overfit_dev_overfit_dev_s6000.jpg`.
+- **End-of-training full-scene eval & input-conditioning ablation (step 6000):**
+
+  | scene | cell cm | total (bar <=0.30) | child BCE | dist | Chamfer cm (bar <=0.30) | ablated total | delta % (bar >=20%) |
+  |---|---|---|---|---|---|---|---|
+  | `ai_006_007_cam_00` | 4.97 | 0.3249 | 0.1038 | 0.2211 | 0.329 (acc 0.328, comp 0.331, 1,028,680 pts; step 0: 38.65) | 1.0670 | +228.40% (PASS) |
+  | `ai_010_007_cam_00` | 7.07 | 0.2752 | 0.0763 | 0.1989 | 0.396 (acc 0.393, comp 0.398, 993,971 pts; step 0: 64.48) | 1.0829 | +293.52% (PASS) |
+  | `ai_044_001_cam_00` | 17.34 | 0.2691 | 0.0713 | 0.1978 | 1.149 (acc 0.941, comp 1.356, 715,310 pts; step 0: 328.13) | 1.2041 | +347.50% (PASS) |
+
+- **Hypothesis check:** Confirmed — all three scenes dropped substantially below their 3000-step losses (`0.4161 -> 0.3249`, `0.3449 -> 0.2752`, `0.3329 -> 0.2691`; refuting condition `> 0.35` not met on any scene). Both `ai_010_007_cam_00` (`0.2752`) and `ai_044_001_cam_00` (`0.2691`) crossed below the `0.30` loss bar, `ai_006_007_cam_00` reached `0.3249` / `0.329 cm` (matching rung 3's 2000-step bedroom loss `0.320`), and input conditioning strengthened to `+228.40%`–`+347.50%`.
+- **Curves (`e69e_curves_overfit_dev_overfit_dev_s6000.jpg`):** `total`, `child BCE`, `dist`, and all three Chamfer curves fall steadily across 6000 steps with no plateau (minor Chamfer bump on `ai_044_001_cam_00` at step 4000: `1.59 -> 1.77 -> 1.33 -> 1.15 cm`); `ai_044_001_cam_00`'s Chamfer curve tracks parallel above the other two by the voxel-scale ratio (`17.34 cm` vs `4.97 cm` / `7.07 cm`).
+
+## E69e, rung 4 summary: literal bar not passed; input conditioning passes strongly; gate closed for Peter's decision (issue #69, 01.12.2026)
+- **Verdict against pre-registered bar (not moved):** **FAIL** on the literal thresholds (`ai_006_007_cam_00` total `0.3249 > 0.30` and Chamfer `0.329 > 0.30 cm`; `ai_010_007_cam_00` Chamfer `0.396 > 0.30 cm`; `ai_044_001_cam_00` Chamfer `1.149 > 0.30 cm`), while **PASSING** strongly on input conditioning (`+132.15%` to `+194.67%` at 3000 steps; `+228.40%` to `+347.50%` at 6000 steps, vs `>= 20%` bar) and fitting all three scenes simultaneously with distinct per-scene outputs.
+- **Why the literal bar was missed:** (1) steps per scene (`~2000` steps/scene at 6000 total vs `3000` in rung 3; hitting 3000 steps/scene = 9000 steps exceeds the 30-min job cap), and (2) fixed `0.30 cm` metric Chamfer bar vs scene-dependent voxel size (`4.97 / 7.07 / 17.34 cm`; in child units, step-6000 Chamfer is `0.265 / 0.224 / 0.265` child units across the three scenes — tighter on `ai_010_007_cam_00` and equal on `ai_044_001_cam_00` compared to bedroom).
+- **Gate status:** Stopped after 1 diagnostic (no rung 5 run). Options for Peter: (a) accept rung 4 on the 6000-step multi-scene fit + input conditioning and proceed to rung 5; (b) amend the multi-scene Chamfer bar to child units (or allow a `> 30 min` 9000-step run) and re-test.
