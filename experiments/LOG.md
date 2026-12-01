@@ -7618,3 +7618,14 @@ Interim entry: the check that the plan puts before any table.
   parents). Median over scenes: 7.3 M tokens, 6.8 cm voxels, 26.8 % of parents without a point.
 - **Decision (Peter, 30.11.2026):** option (a). Rung 3 is accepted on the 8-window bug check and the size trend; rung 4 (`dev`)
   follows with the 4-layer x 192 model. It is run by a second agent (Gemini 4 Neon), which first audits commits d448f85..dd3c574.
+
+## E69e, rung 4 plan (`overfit_dev`, issue #69, 01.12.2026)
+- **Hypothesis:** the 4-layer x 192 model (1.79 M parameters) trained on all three `dev` scenes (`ai_006_007_cam_00`, `ai_010_007_cam_00`,
+  `ai_044_001_cam_00`) for 3000 steps uses its Déjà View inputs (point tokens and parent statistics) to fit all three scenes simultaneously.
+- **Settings:** `overfit_dev` in `configs/e69e.yaml` (`width: 192`, `heads: 8`, `layers: 4`, `lr: 1.0e-3`, `budget: 262144`, `steps: 3000`,
+  `eval_every: 500`, uniform window-chunk sampling + fp32 `head` from the audit fixes).
+- **Pre-registered pass bar** (set from rung 3's 0.288 / 0.296 cm on the bedroom, not moved afterwards):
+  1. Each `dev` scene's end-of-training full-scene loss is `<= 0.30` and its output Chamfer is `<= 0.30 cm` from its oracle cloud.
+  2. **Input conditioning:** evaluating the trained model with Déjà View point tokens removed (`pt_cu = 0`, `points` empty) and parent
+     statistics zeroed (`stats = 0`) raises each `dev` scene's full-scene loss by at least `20 %`.
+- **Refuting condition:** any `dev` scene ends above `0.30` loss or `0.30 cm` Chamfer, or its ablated loss rises by `< 20 %` (indicating the model ignores its inputs).
