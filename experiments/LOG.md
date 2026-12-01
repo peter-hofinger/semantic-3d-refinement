@@ -7629,3 +7629,16 @@ Interim entry: the check that the plan puts before any table.
   2. **Input conditioning:** evaluating the trained model with Déjà View point tokens removed (`pt_cu = 0`, `points` empty) and parent
      statistics zeroed (`stats = 0`) raises each `dev` scene's full-scene loss by at least `20 %`.
 - **Refuting condition:** any `dev` scene ends above `0.30` loss or `0.30 cm` Chamfer, or its ablated loss rises by `< 20 %` (indicating the model ignores its inputs).
+
+## E69e, rung 4 result (`overfit_dev`, issue #69, 01.12.2026)
+- **Run:** `overfit_dev`, 1.79 M parameters (`4 x 192`), 3000 steps, 881.8 s (14.7 min) on Colab A100-SXM4-40GB (`profile`: `step_ms = 229.05 ms`, `peak_gib = 8.62 GiB`); figure `experiments/figures/e69e_curves_overfit_dev.jpg`.
+- **End-of-training full-scene eval & input-conditioning ablation:**
+
+  | scene | cell cm | total (bar <=0.30) | child BCE | dist | Chamfer cm (bar <=0.30) | ablated total | delta % (bar >=20%) |
+  |---|---|---|---|---|---|---|---|
+  | `ai_006_007_cam_00` | 4.97 | 0.4161 | 0.1682 | 0.2479 | 0.439 (acc 0.390, comp 0.489, 962,551 pts; step 0: 38.65) | 0.9660 | +132.15% (PASS) |
+  | `ai_010_007_cam_00` | 7.07 | 0.3449 | 0.1241 | 0.2209 | 0.487 (acc 0.477, comp 0.497, 992,612 pts; step 0: 64.48) | 0.9371 | +171.68% (PASS) |
+  | `ai_044_001_cam_00` | 17.34 | 0.3329 | 0.1166 | 0.2162 | 1.648 (acc 1.089, comp 2.206, 694,077 pts; step 0: 328.13) | 0.9809 | +194.67% (PASS) |
+
+- **Verdict:** **FAIL** overall — input conditioning passes strongly on all three scenes (`+132.2%` to `+194.7%` vs `>= 20%`), proving the model relies heavily on Déjà View points and parent stats, but every scene misses the `<= 0.30` loss and `<= 0.30 cm` Chamfer bar at 3000 steps.
+- **Reading:** `e69e_curves_overfit_dev.jpg` shows `total`, `child`, `dist`, and all three scenes' `chamfer_cm` falling steadily with no plateau at step 3000. 3000 steps across 3 scenes is only ~1000 steps/scene (vs 3000 in rung 3, where the bedroom was ~0.393 at step 1000). Additionally, `ai_044_001_cam_00` has 17.34 cm voxels (4.33 cm children, 3.5x larger than bedroom's 4.97 cm voxels), so its lower child-unit distance (`0.216` vs bedroom `0.248`) still maps to `> 1 cm`.
