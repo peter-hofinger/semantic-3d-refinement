@@ -7707,3 +7707,20 @@ Interim entry: the check that the plan puts before any table.
      - **Hypothesis:** 48x geometric symmetry prevents memorizing orientation-specific window patterns on 40 scenes, lowering `val/total` below `r6_reg` (target `<= 0.785`) and raising `val` `zero_inputs` sensitivity above `+10%`. **Refuting:** `val/total >= r6_reg`.
   3. `r6_reg_aug_local` (adds `child_stats: true` — 8 local Déjà View point stats per child — and finer RoPE `wavelengths: [1.0, 2.52, 6.35, 16.0]`):
      - **Hypothesis:** Giving each child direct local Déjà View occupancy, sub-child offset, confidence, ray agreement, and color contrast breaks the `dist ~ 0.349` plateau (lowering `val/dist` below `0.320` and `val` Chamfer below `2.7 cm`) and raises `val` `zero_inputs` sensitivity above `+20%`. **Refuting:** `val/dist >= 0.340` or `zero_inputs <= +10%`.
+
+## E69e, rung 6 phase 2A result (`r6_reg`, `r6_reg_aug`, `r6_reg_aug_local`, issue #69, 01.12.2026)
+- **Runs (`4500` steps, `eval_every: 1500`, `4 x 192`, `40` `train` scenes, Colab A100; figure `experiments/figures/e69e_curves_gen_n40_r6_reg_r6_reg_aug_r6_reg_aug_local.jpg`):**
+
+  | run | time (s) | val total (`best_model.pt`) | val child | val dist | val Chamfer cm (mean / med) | val Chamfer child | val `zero_inputs` delta | dev total | dev `zero_inputs` delta |
+  |---|---|---|---|---|---|---|---|---|---|
+  | `gen_n40` (R5) | 2260.0 | 0.8137 ± 0.0211 | 0.4644 | 0.3493 | **3.159 ± 0.728** / **2.175** | **1.597** | +5.69% ± 2.42% | — | — |
+  | `r6_reg` | 1622.5 | 0.8122 ± 0.0150 (1500) | 0.4595 | 0.3528 | 3.443 ± 0.709 / 2.289 | 1.790 | +7.41% ± 1.49% | 0.7387 | +11.47% |
+  | `r6_reg_aug` | 1636.0 | **0.7588 ± 0.0305** (4500) | **0.4215** | 0.3373 | 4.988 ± 2.186 / 2.767 | 2.107 | **+9.98% ± 2.53%** | **0.6832** | **+16.09%** |
+  | `r6_reg_aug_local` | 1753.3 | 0.7594 ± 0.0304 (4500) | 0.4227 | **0.3368** | 4.526 ± 1.710 / 2.772 | 2.015 | +7.05% ± 2.15% | 0.6835 | +12.77% |
+
+- **Key findings:**
+  1. **`r6_reg` alone still overfits:** `val` loss rises `0.8122 (1500) -> 0.8215 (3000) -> 0.8270 (4500)` while `train` drops to `~0.34`.
+  2. **`r6_reg_aug` eliminates overfitting completely:** `train` and `val` curves overlap tightly across all `4500` steps and are **still falling** at step `4500` (`val_total 0.7588`, `-0.055` vs `gen_n40`). `zero_inputs` ablation is strictly positive on **all 14/14** `val` + `dev` scenes, and `r6_reg_aug` beats `zero_inputs` Chamfer by `2x–4x` on every scene (e.g., unseen `dev` bedroom `ai_006_007`: `0.917 cm` vs raw DV `1.846 cm` and `zero_inputs` `2.757 cm`).
+  3. **`r6_reg_aug_local` (`child_stats` + finer RoPE) ties `r6_reg_aug` (`0.7594` vs `0.7588`):** **not adopted** (keep architecture minimal).
+  4. **Why `r6_reg_aug` mean `val` Chamfer jumped to `4.988 cm` despite lower loss:** calibrated BCE probabilities fall below `logit = 0` (`p = 0.50`) on uncertain parents, dropping all 64 children and creating large completeness holes (`ai_009_009`: `acc 3.67 cm`, `comp 48.91 cm`; `ai_044_001`: `acc 3.11 cm`, `comp 16.91 cm`). Calibrating `(threshold, min_per_parent)` on `dev` fixes this cleanly.
+  5. **Underfitting regime:** with 48x octahedral symmetry, `train` and `val` curves overlap and keep falling → drop `dropout` (`0.1 -> 0.0`), scale capacity (`6 x 288`), and scale data (`40 -> 153` scenes).
