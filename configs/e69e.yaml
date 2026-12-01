@@ -34,4 +34,6 @@ rungs:
   overfit1_w192: {train: [ai_006_007_cam_00], steps: 3000, eval_every: 250, width: 192, heads: 8}
   overfit1_w192_l4: {train: [ai_006_007_cam_00], steps: 3000, eval_every: 500, width: 192, heads: 8, layers: 4}
   overfit1_w192_l8: {train: [ai_006_007_cam_00], steps: 2500, eval_every: 500, width: 192, heads: 8, layers: 8, recompute: true}   # 8 layers exceed 10 GB without recompute
+  # rung 4: overfit all three dev scenes jointly
+  overfit_dev: {train: [ai_006_007_cam_00, ai_010_007_cam_00, ai_044_001_cam_00], steps: 3000, eval_every: 500, width: 192, heads: 8, layers: 4}
 

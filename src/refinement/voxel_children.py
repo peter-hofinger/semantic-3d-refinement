@@ -498,6 +498,44 @@ def random_windows(scene: ChildScene, budget: int, gen: torch.Generator) -> Tens
     return chunks[pick].sort().values
 
 
+def zero_inputs(scene: ChildScene) -> ChildScene:
+    """Return a copy of `scene` with Déjà View point tokens removed and stats zeroed."""
+    return dataclasses.replace(
+        scene,
+        stats=torch.zeros_like(scene.stats),
+        pt_cu=torch.zeros_like(scene.pt_cu),
+        points=scene.points[:0],
+    )
+
+
+@torch.no_grad()
+def eval_losses(model: FineStage, scene: ChildScene, budget: int) -> dict[str, float]:
+    """Deterministic full-scene BCE and Euclidean distance across `window_batches`."""
+    was_training = model.training
+    model.eval()
+    bce_sum, n_child, dist_sum, n_occ = 0.0, 0, 0.0, 0
+    try:
+        for sel in window_batches(scene, budget):
+            b = batch_of(scene, sel.to(scene.parents.device))
+            logit, point = model(scene, b)
+            occ, where = member(child_keys(scene, b.parent).reshape(-1), scene.keys)
+            bce_sum += float(
+                F.binary_cross_entropy_with_logits(
+                    logit.reshape(-1), occ.float(), reduction="sum"
+                )
+            )
+            n_child += occ.numel()
+            if occ.any():
+                diff = point.reshape(-1, 3)[occ] - scene.targets[where[occ]]
+                dist_sum += float(torch.linalg.vector_norm(diff, dim=1).sum())
+                n_occ += int(occ.sum())
+    finally:
+        model.train(was_training)
+    bce = bce_sum / max(n_child, 1)
+    dist = dist_sum / max(n_occ, 1)
+    return {"child": bce, "dist": dist, "total": bce + dist}
+
+
 @torch.no_grad()
 def generate(model: FineStage, scene: ChildScene, budget: int) -> Tensor:
     """Return the model's cloud (N, 3), Deja View's frame: children with logit > 0."""

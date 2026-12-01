@@ -38,6 +38,7 @@ from src.refinement.voxel_children import (
     batch_of,
     build_scene,
     chamfer_cm,
+    eval_losses,
     generate,
     init_bias,
     load_scene,
@@ -47,6 +48,7 @@ from src.refinement.voxel_children import (
     save_scene,
     subset,
     to_device,
+    zero_inputs,
 )
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -242,13 +244,17 @@ def train(cfg: dict, rung_name: str, overrides: dict | None = None) -> None:
         if step % cfg["eval_every"] == 0 or step == steps:
             row = {"step": step, "seconds": time.perf_counter() - t_start}
             for n, s in zip(names[:3], scenes[:3], strict=False):
-                row[n] = score(model, to_device(s, DEVICE), cfg["budget"])
+                s_dev = to_device(s, DEVICE)
+                row[n] = score(model, s_dev, cfg["budget"])
+                if step == steps:
+                    row[n]["loss"] = eval_losses(model, s_dev, cfg["budget"])
                 writer.add_scalar(f"chamfer_cm/{n}", row[n]["chamfer_cm"], step)
             log.append(row)
             print(json.dumps(row), flush=True)
         if step == steps:
             break
-        scene = to_device(rng.choice(scenes), DEVICE)
+        scene_name = rng.choice(names)
+        scene = to_device(scenes[names.index(scene_name)], DEVICE)
         b = batch_of(scene, random_windows(scene, cfg["budget"], gen).to(DEVICE))
         opt.zero_grad(set_to_none=True)
         terms = losses(*model(scene, b), scene, b)
@@ -256,9 +262,38 @@ def train(cfg: dict, rung_name: str, overrides: dict | None = None) -> None:
         opt.step()
         for k, v in terms.items():
             writer.add_scalar(f"train/{k}", float(v.detach()), step)
+        writer.add_scalar(
+            f"train_scene/{scene_name}", float(terms["total"].detach()), step
+        )
     writer.close()
     torch.save(model.state_dict(), out / "model.pt")
     (out / "scores.json").write_text(json.dumps(log, indent=1))
+
+
+def ablate(cfg: dict, rung_name: str, overrides: dict | None = None) -> None:
+    """Measure full-scene loss before and after removing point tokens and parent stats."""
+    rung = cfg["rungs"][rung_name]
+    cfg = (
+        cfg
+        | {k: v for k, v in rung.items() if k in cfg or k in {"steps", "windows"}}
+        | (overrides or {})
+    )
+    out = Path(cfg["output_dir"]) / rung_name
+    root = Path(cfg["root"])
+    names = rung["train"]
+    scenes = [load_scene(root / n / f"{cfg['cache']}.npz") for n in names]
+    rate = float(np.mean([len(s.keys) / (CHILDREN * len(s.parents)) for s in scenes]))
+    model = build_model(cfg, rate)
+    model.load_state_dict(torch.load(out / "model.pt", map_location=DEVICE))
+    results = {}
+    for n, s in zip(names, scenes, strict=True):
+        s_dev = to_device(s, DEVICE)
+        base = eval_losses(model, s_dev, cfg["budget"])
+        ablated = eval_losses(model, zero_inputs(s_dev), cfg["budget"])
+        rel = 100.0 * (ablated["total"] - base["total"]) / base["total"]
+        results[n] = {"base": base, "ablated": ablated, "rel_increase_pct": rel}
+    (out / "ablation.json").write_text(json.dumps(results, indent=1))
+    print(json.dumps(results, indent=1), flush=True)
 
 
 def main() -> None:
@@ -278,6 +313,8 @@ def main() -> None:
         profile(cfg, args[0])
     elif command == "train":
         train(cfg, args[0], overrides=overrides)
+    elif command == "ablate":
+        ablate(cfg, args[0], overrides=overrides)
     else:
         raise SystemExit(__doc__)
 

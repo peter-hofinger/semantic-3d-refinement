@@ -325,3 +325,20 @@ def test_random_windows_samples_uniformly() -> None:
         counts[vc.random_windows(scene, 50, gen)] += 1
     rates = counts / 3000
     assert (rates > 0.40).all() and (rates < 0.49).all(), rates
+
+
+def test_zero_inputs_and_eval_losses() -> None:
+    scene = toy_scene()
+    zeroed = vc.zero_inputs(scene)
+    assert torch.equal(zeroed.stats, torch.zeros_like(scene.stats))
+    assert torch.equal(zeroed.pt_cu, torch.zeros_like(scene.pt_cu))
+    assert len(zeroed.points) == 0
+    assert torch.equal(zeroed.parents, scene.parents)
+    assert torch.equal(zeroed.keys, scene.keys)
+    assert torch.equal(zeroed.targets, scene.targets)
+    b = vc.batch_of(zeroed, torch.arange(len(zeroed.windows)))
+    assert len(b.point) == 0
+    oracle = OracleModel(24, 1, 1, [2.0, 4.0, 8.0, 16.0])
+    out = vc.eval_losses(oracle, zeroed, budget=5000)
+    assert out["total"] < 1e-10
+    assert oracle.training
