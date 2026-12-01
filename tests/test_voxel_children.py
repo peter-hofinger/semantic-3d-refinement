@@ -508,3 +508,31 @@ def test_child_local_stats_matches_loop_and_zero_inputs() -> None:
     assert torch.allclose(got_aug[..., 0].sum(), got[..., 0].sum(), atol=1e-4)
     assert torch.allclose(got_aug[..., 6].sum(), got[..., 6].sum(), atol=1e-4)
     assert torch.allclose(got_aug[..., 7].sum(), got[..., 7].sum(), atol=1e-4)
+
+
+def test_generate_threshold_and_min_per_parent() -> None:
+    scene = toy_scene()
+
+    class StubModel(vc.FineStage):
+        def __init__(self) -> None:
+            super().__init__(24, 1, 1, [2.0, 4.0, 8.0, 16.0])
+
+        def forward(self, _scene: vc.ChildScene, b: vc.Batch) -> tuple[Tensor, Tensor]:
+            n = len(b.parent)
+            logits = torch.full((n, vc.CHILDREN), -2.0)
+            logits[0, 5] = (
+                0.5  # only parent 0 crosses 0.0; parent 1+ max is -0.5 at idx 7
+            )
+            logits[1:, 7] = -0.5
+            pts = torch.full((n, vc.CHILDREN, 3), 0.5)
+            return logits, pts
+
+    stub = StubModel()
+    out_default = vc.generate(
+        stub, scene, budget=500_000, threshold=0.0, min_per_parent=0
+    )
+    assert len(out_default) == 1
+    out_mpp1 = vc.generate(stub, scene, budget=500_000, threshold=0.0, min_per_parent=1)
+    assert len(out_mpp1) == len(scene.parents)
+    out_low = vc.generate(stub, scene, budget=500_000, threshold=-1.0, min_per_parent=0)
+    assert len(out_low) == len(scene.parents)

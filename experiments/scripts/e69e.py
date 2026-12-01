@@ -52,12 +52,14 @@ from src.refinement.voxel_children import (
     member,
     octahedral_transform,
     oracle_points,
+    points_of,
     random_octahedral,
     random_windows,
     save_scene,
     subset,
     to_device,
     trivial_losses,
+    window_batches,
     zero_inputs,
 )
 
@@ -178,10 +180,23 @@ def build_model(cfg: dict, rate: float) -> FineStage:
     return model.to(DEVICE)
 
 
-def score(model: FineStage, scene: ChildScene, budget: int) -> dict[str, float]:
+def score(
+    model: FineStage,
+    scene: ChildScene,
+    budget: int,
+    *,
+    threshold: float = 0.0,
+    min_per_parent: int = 0,
+) -> dict[str, float]:
     """Chamfer (cm & child units) of the generated cloud vs oracle, and its size."""
     model.eval()
-    points = generate(model, scene, budget).cpu().numpy()
+    points = (
+        generate(
+            model, scene, budget, threshold=threshold, min_per_parent=min_per_parent
+        )
+        .cpu()
+        .numpy()
+    )
     model.train()
     oracle = oracle_points(scene).cpu().numpy()
     scale = scale_of(scene)
@@ -572,6 +587,8 @@ def eval_cmd(
         )
     )
     ckpt = str(cfg.get("ckpt", "model.pt"))
+    threshold = float(cfg.get("threshold", 0.0))
+    min_per_parent = int(cfg.get("min_per_parent", 0))
     model = build_model(cfg, rate)
     model.load_state_dict(torch.load(out / ckpt, map_location=DEVICE))
     eval_names = scenes_of(cfg, items)
@@ -581,8 +598,20 @@ def eval_cmd(
         zeroed = zero_inputs(s_dev)
         base_loss = eval_losses(model, s_dev, cfg["budget"])
         abl_loss = eval_losses(model, zeroed, cfg["budget"])
-        sc = score(model, s_dev, cfg["budget"])
-        abl_sc = score(model, zeroed, cfg["budget"])
+        sc = score(
+            model,
+            s_dev,
+            cfg["budget"],
+            threshold=threshold,
+            min_per_parent=min_per_parent,
+        )
+        abl_sc = score(
+            model,
+            zeroed,
+            cfg["budget"],
+            threshold=threshold,
+            min_per_parent=min_per_parent,
+        )
         rel = 100.0 * (abl_loss["total"] - base_loss["total"]) / base_loss["total"]
         per_scene[n] = sc | {
             "loss": base_loss,
@@ -593,6 +622,8 @@ def eval_cmd(
     summary = {
         "rung": rung_name,
         "ckpt": ckpt,
+        "threshold": threshold,
+        "min_per_parent": min_per_parent,
         "n_scenes": len(eval_names),
         "total": _mean_se_med([r["loss"]["total"] for r in per_scene.values()]),
         "child": _mean_se_med([r["loss"]["child"] for r in per_scene.values()]),
@@ -604,6 +635,108 @@ def eval_cmd(
         ),
     }
     print(json.dumps({"summary": summary, "scenes": per_scene}, indent=1), flush=True)
+
+
+@torch.no_grad()
+def calibrate(
+    cfg: dict, rung_name: str, items: list[str], overrides: dict | None = None
+) -> None:
+    """Sweep generation (threshold, min_per_parent) on `items` (e.g. `dev`)."""
+    rung = cfg["rungs"][rung_name]
+    cfg = (
+        cfg
+        | {
+            k: v
+            for k, v in rung.items()
+            if k in cfg
+            or k in {"steps", "windows", "val", "val_every", "train_count", "exclude"}
+        }
+        | (overrides or {})
+    )
+    out = Path(cfg["output_dir"]) / rung_name
+    root = Path(cfg["root"])
+    train_names = resolve_scenes(
+        cfg, rung["train"], rung.get("train_count"), rung.get("exclude")
+    )
+    rate = float(
+        np.mean(
+            [
+                len(s.keys) / (CHILDREN * len(s.parents))
+                for n in train_names
+                for s in [load_scene(root / n / f"{cfg['cache']}.npz")]
+            ]
+        )
+    )
+    ckpt = str(cfg.get("ckpt", "best_model.pt"))
+    if not (out / ckpt).exists():
+        ckpt = "model.pt"
+    model = build_model(cfg, rate)
+    model.load_state_dict(torch.load(out / ckpt, map_location=DEVICE))
+    model.eval()
+    cal_names = scenes_of(cfg, items)
+    cached = []
+    for n in cal_names:
+        s_dev = to_device(load_scene(root / n / f"{cfg['cache']}.npz"), DEVICE)
+        logits, pts, keys = [], [], []
+        for sel in window_batches(s_dev, cfg["budget"]):
+            b = batch_of(s_dev, sel.to(s_dev.parents.device))
+            lg, pt = model(s_dev, b)
+            logits.append(lg.cpu())
+            pts.append(pt.cpu())
+            keys.append(child_keys(s_dev, b.parent).cpu())
+        cached.append(
+            (
+                n,
+                load_scene(root / n / f"{cfg['cache']}.npz"),
+                torch.cat(logits),
+                torch.cat(pts),
+                torch.cat(keys),
+                oracle_points(s_dev).cpu().numpy(),
+                scale_of(s_dev),
+            )
+        )
+    sweep = []
+    for mpp in (0, 1):
+        for thr in (-1.5, -1.2, -1.0, -0.8, -0.6, -0.4, -0.2, 0.0):
+            ch_cm, ch_child = [], []
+            for _n, sc_cpu, lg, pt, ky, oracle, scale in cached:
+                keep = lg > thr
+                if mpp > 0 and len(lg) > 0:
+                    need = keep.sum(1) < mpp
+                    if need.any():
+                        idx = lg.topk(mpp, dim=1).indices
+                        top = torch.zeros_like(keep).scatter_(
+                            1, idx, torch.ones_like(idx, dtype=torch.bool)
+                        )
+                        keep = keep | (top & need[:, None])
+                cloud = points_of(sc_cpu, ky[keep], pt[keep]).numpy()
+                res = chamfer_cm(cloud, oracle, scale)
+                child_cm = 100.0 * sc_cpu.cell * scale / SIDE
+                ch_cm.append(res["chamfer_cm"])
+                ch_child.append(res["chamfer_cm"] / child_cm)
+            sweep.append(
+                {
+                    "threshold": thr,
+                    "min_per_parent": mpp,
+                    "chamfer_cm_mean": float(np.mean(ch_cm)),
+                    "chamfer_cm_median": float(np.median(ch_cm)),
+                    "chamfer_child_mean": float(np.mean(ch_child)),
+                }
+            )
+    best = min(sweep, key=lambda r: r["chamfer_cm_mean"])
+    print(
+        json.dumps(
+            {
+                "rung": rung_name,
+                "ckpt": ckpt,
+                "items": items,
+                "best": best,
+                "sweep": sweep,
+            },
+            indent=1,
+        ),
+        flush=True,
+    )
 
 
 def main() -> None:
@@ -629,6 +762,8 @@ def main() -> None:
         baselines(cfg, args)
     elif command == "eval":
         eval_cmd(cfg, args[0], args[1:], overrides=overrides)
+    elif command == "calibrate":
+        calibrate(cfg, args[0], args[1:], overrides=overrides)
     else:
         raise SystemExit(__doc__)
 

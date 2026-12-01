@@ -561,13 +561,28 @@ def eval_losses(model: FineStage, scene: ChildScene, budget: int) -> dict[str, f
 
 
 @torch.no_grad()
-def generate(model: FineStage, scene: ChildScene, budget: int) -> Tensor:
-    """Return the model's cloud (N, 3), Deja View's frame: children with logit > 0."""
+def generate(
+    model: FineStage,
+    scene: ChildScene,
+    budget: int,
+    *,
+    threshold: float = 0.0,
+    min_per_parent: int = 0,
+) -> Tensor:
+    """Return the model's cloud (N, 3), Deja View's frame: children > threshold."""
     out = []
     for sel in window_batches(scene, budget):
         b = batch_of(scene, sel.to(scene.parents.device))
         logit, point = model(scene, b)
-        keep = logit > 0
+        keep = logit > threshold
+        if min_per_parent > 0 and len(logit) > 0:
+            need = keep.sum(1) < min_per_parent
+            if need.any():
+                idx = logit.topk(min_per_parent, dim=1).indices
+                top = torch.zeros_like(keep).scatter_(
+                    1, idx, torch.ones_like(idx, dtype=torch.bool)
+                )
+                keep = keep | (top & need[:, None])
         out.append(points_of(scene, child_keys(scene, b.parent)[keep], point[keep]))
     return torch.cat(out)
 

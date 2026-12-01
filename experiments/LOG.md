@@ -7724,3 +7724,10 @@ Interim entry: the check that the plan puts before any table.
   3. **`r6_reg_aug_local` (`child_stats` + finer RoPE) ties `r6_reg_aug` (`0.7594` vs `0.7588`):** **not adopted** (keep architecture minimal).
   4. **Why `r6_reg_aug` mean `val` Chamfer jumped to `4.988 cm` despite lower loss:** calibrated BCE probabilities fall below `logit = 0` (`p = 0.50`) on uncertain parents, dropping all 64 children and creating large completeness holes (`ai_009_009`: `acc 3.67 cm`, `comp 48.91 cm`; `ai_044_001`: `acc 3.11 cm`, `comp 16.91 cm`). Calibrating `(threshold, min_per_parent)` on `dev` fixes this cleanly.
   5. **Underfitting regime:** with 48x octahedral symmetry, `train` and `val` curves overlap and keep falling → drop `dropout` (`0.1 -> 0.0`), scale capacity (`6 x 288`), and scale data (`40 -> 153` scenes).
+
+## E69e, rung 6 phase 2B plan: `dev` threshold calibration, underfitting push, and scaling to 153 scenes (issue #69, 01.12.2026)
+- **Hypotheses & refuting conditions:**
+  1. **`dev` threshold calibration (`r6_reg_aug`):** sweeping `(threshold, min_per_parent)` on `dev` (`3` scenes) eliminates `logit > 0` completeness holes and lowers `r6_reg_aug` `val` Chamfer from `4.988 cm` below `2.2 cm`. **Refuting:** `val` Chamfer stays `>= 2.6 cm`.
+  2. **`r6_aug_nodrop` (`4 x 192`, `dropout: 0.0`, `6000` steps):** removing dropout in the underfitting regime lowers `val/total` below `0.735`. **Refuting:** `val/total >= 0.759`.
+  3. **`r6_scale_w288_l6` (`6 x 288`, `dropout: 0.0`, `4500` steps):** higher capacity (`~5.9 M` params) lowers `val/total` below `0.715` and `val/dist` below `0.325`. **Refuting:** `val/total >= r6_aug_nodrop` or `val/dist >= 0.335`.
+  4. **`r6_data153_*` (all `153` `train + train_extra` scenes):** scaling `40 -> 153` scenes further lowers `val/total` and increases `val` `zero_inputs` sensitivity. **Refuting:** `val/total` does not improve over the 40-scene run of the same architecture.

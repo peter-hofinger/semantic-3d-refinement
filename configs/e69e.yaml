@@ -55,4 +55,9 @@ rungs:
   r6_reg: {train: [train], val: [val], steps: 4500, eval_every: 1500, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.1, lr_schedule: cosine}
   r6_reg_aug: {train: [train], val: [val], steps: 4500, eval_every: 1500, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.1, lr_schedule: cosine, augment: true, color_jitter: 0.05}
   r6_reg_aug_local: {train: [train], val: [val], steps: 4500, eval_every: 1500, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.1, lr_schedule: cosine, augment: true, color_jitter: 0.05, child_stats: true, wavelengths: [1.0, 2.52, 6.35, 16.0]}
+  # rung 6 (phase 2B): underfitting push (drop dropout, scale capacity & data to 153 train+train_extra scenes)
+  r6_aug_nodrop: {train: [train], val: [val], steps: 6000, eval_every: 2000, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.0, lr_schedule: cosine, augment: true, color_jitter: 0.05}
+  r6_scale_w288_l6: {train: [train], val: [val], steps: 4500, eval_every: 1500, width: 288, heads: 12, layers: 6, weight_decay: 0.01, dropout: 0.0, lr_schedule: cosine, augment: true, color_jitter: 0.05}
+  r6_data153_w192: {train: [train, train_extra], val: [val], steps: 6000, eval_every: 2000, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.0, lr_schedule: cosine, augment: true, color_jitter: 0.05}
+  r6_data153_w288: {train: [train, train_extra], val: [val], steps: 4500, eval_every: 1500, width: 288, heads: 12, layers: 6, weight_decay: 0.01, dropout: 0.0, lr_schedule: cosine, augment: true, color_jitter: 0.05}
 
