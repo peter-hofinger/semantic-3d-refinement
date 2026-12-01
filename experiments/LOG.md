@@ -8942,3 +8942,33 @@ Interim entry: the check that the plan puts before any table.
   dev scenes, or on at least 6 of the 11 val scenes; either would reopen the segment-vs-tile question. Expected:
   004_003 drops back towards E101d's values for both arms. Test: with the edge pixels moved far off, the interior
   alignment still recovers the known per-view similarity; with every pixel fitted it equals `align_output`.
+
+## E101f: E101e scored under an interior-only Sim(3) -> E101e stands: per tile still beats per GT instance at 4 views on 3 / 3 dev and 8 / 11 val scenes; the val caveat is removed (issue #101, 01.12.2026)
+- **Commit:** e5d1965, 3080, clean tree: `runs/e101a_views-20261201-162236` (dev), `-162523` (val);
+  `experiments/results/e101f_{dev,val}.txt`, `experiments/figures/e101f_affine_scored_interior.jpg`. Scoring only,
+  about 3 min per split. Every arm is scored under the interior alignment, Déjà View's depth included, so the
+  numbers below are not comparable to E101a-e's protocol scores.
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own interior Sim(3), N = 4 / N = 20):
+
+  | | DV depth | per view | per tile | per GT instance | instance minus tile, N = 4 (E101e) |
+  |---|---|---|---|---|---|
+  | dev 010_007 | 4.54 / 2.37 | 4.43 / 2.33 | 2.70 / 2.04 | 3.42 / 2.08 | +0.72 (+0.68) |
+  | dev 006_007 (bedroom) | 9.09 / 1.91 | 8.33 / 1.92 | 2.16 / 1.51 | 2.48 / 1.66 | +0.31 (+0.39) |
+  | dev 044_001 | 11.74 / 9.27 | 11.25 / 9.13 | 8.77 / 6.83 | 10.35 / 8.32 | +1.58 (+1.84) |
+  | val, 11 scenes, median | 6.60 / 4.81 | 6.04 / 4.67 | 4.87 / 4.02 | 5.04 / 4.53 | +0.41 (+0.57), medians of the differences |
+
+  Rise N = 20 -> 4 over the `per_view` rise: dev per tile 0.30 / 0.09 / 0.78, per instance 0.62 / 0.11 / 0.82; val
+  median per tile 0.44, per instance 0.65.
+- **Prediction:** E101e stands. Per GT instance is not lower than per tile at N = 4 on any dev scene (rule: 2 / 3
+  would reopen it) and is lower on 3 / 11 val scenes (004_010 -0.59, 031_004 -0.18, 050_002 -0.06 cm; rule: 6 / 11),
+  the same three as in E101e. Sanity: the per-instance refit at N = 20 is below Déjà View's depth on 3 / 3 dev and
+  9 / 11 val (above: 003_010 6.41 vs 6.19, 009_007 5.29 vs 5.08 cm).
+- **The caveat is gone:** 004_003 drops as expected, Déjà View's own 13.03 -> 5.59 cm at N = 4, per tile
+  12.39 -> 4.87, per instance 12.98 -> 5.04. So its E101a-e protocol scores mostly read the alignment, set by about
+  130 cm edge pixels; E101d's large per-instance gain there (3.66 vs 13.03) came from refitting exactly those pixels.
+  Elsewhere the interior alignment moves scores by up to 2.6 cm (003_010) and by 0.15 cm at the median; the
+  bedroom figure looks as E101e's.
+- **Conclusion:** the #101 semantics question ends here for few views. With a fit and a score that edge pixels
+  cannot set, a local depth correction that follows GT instances is not better than one on an image grid with about
+  as many parameters (dev 3 / 3, val 8 / 11 for tiles at N = 4); both remove much of the few-view rise. Test not
+  touched.
