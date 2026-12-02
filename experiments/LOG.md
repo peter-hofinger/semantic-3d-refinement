@@ -9198,3 +9198,14 @@ Interim entry: the check that the plan puts before any table.
   prompting with the carried mask itself (`input_masks`), and a rough user prompt (#106's next step). The GT prompt
   rows also score the sources where SAM 3 has no mask of the object (5 / 12 / 22 of them at N = 20; a predicts
   nothing there only if no linked mask matches the GT mask); they do not change the order but on 044_001. Val and test not touched.
+## Plan: E108a = SAGE-10k at scale: about 100 usable rooms, cached inputs and Hypersim's baselines on them (issue #108, 02.12.2026)
+- **Why:** SAGE (#99, #100) has exact depth and one instance per object; a second dataset with cached inputs lets
+  every refiner be scored next to Hypersim, and #110 needs SAGE rooms to train on.
+- **Setting:** `configs/sage.yaml` with `rooms: 170`, `held_out: 10`; `sage-download`, `sage-prepare`,
+  `dejaview-predict`, `sage-splits`, SAM 3 (`configs/prompts/nyu40.txt`, threshold 0.3) and DSINE on the usable
+  rooms; `scene_eval` with `configs/eval_sage.yaml`: Deja View, the joint refiner with SAM 3, no and GT segments,
+  and the instance voxel density filter at keep 0.5 with none, SAM 3 and GT ids, on train and val.
+- **Prediction:** about 60% of rooms pass the pinhole check (pre-flight: 6 of 10). No refutation rule: this is a
+  benchmark, not a method; the numbers go next to Hypersim's (Deja View val 5.102 cm).
+- **Compute:** 3080 (the cluster had all 4 GPUs taken and about 30 jobs queued on 02.12): pre-flight 10 rooms took
+  about 1 min per room; about 5 h in all.
