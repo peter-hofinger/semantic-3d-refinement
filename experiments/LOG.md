@@ -9244,3 +9244,24 @@ Interim entry: the check that the plan puts before any table.
 - **Smoke** (bedroom): boundary F 0.756 -> 0.768 at r 1, m 2, PQ flat (0.389 -> 0.388), mIoU 0.409 -> 0.390; 2.2% of
   pixels change.
 - **Refuted if:** on val, PQ and boundary F do not both rise by more than the scene spread of the difference.
+## E109a: tighten SAM 3's mask borders by a vote of the other views -> refuted: val boundary F +0.010, PQ -0.001, AP -0.009 (issue #109, 02.12.2026)
+- **Commits:** fdeaaca (vote, script, tests); 3080 CPU, about 30 s per scene. `experiments/results/e109a_*`,
+  figure `experiments/figures/e109a_borders.jpg` (bedroom: borders before, after, GT; blue: changed pixels).
+- **Dev** (3 scenes, E83b's labels PQ 0.399, boundary F 0.819): every r, m raises boundary F (0.826-0.842) and
+  changes 1-4% of pixels; PQ 0.396-0.405, AP 0.276-0.290 (0.293), mIoU 0.457-0.465 (0.466). Best PQ: r 3, m 2 and
+  r 3, m 3 (0.405); r 3, m 2 on boundary F. Its dev gain is one scene (PQ -0.001, +0.021, -0.001).
+- **Val** (11 scenes):
+
+  | labels | PQ | AP | mIoU | boundary P / R / F |
+  |---|---|---|---|---|
+  | E83b (fallback prompts, merge, absorb) | 0.349 | 0.326 | 0.412 | 0.641 / 0.780 / 0.698 |
+  | + vote r 3, m 2 | 0.348 | 0.317 | 0.411 | 0.668 / 0.771 / 0.707 |
+  | oracle: 2 px borders void | 0.411 | 0.403 | 0.448 | - |
+
+  Per scene: PQ -0.018 to +0.011 (better in 6 of 11), boundary F -0.020 to +0.047 (8 of 11), AP lower in 7 of 11.
+- **Why:** the vote moves borders that exist by a few pixels (door against wall, bed frame) and trades recall for
+  precision; it cannot draw the borders SAM 3 never cut (drawer fronts, thin parts), which hold most of the oracle's
+  headroom (PQ 0.349 -> 0.411). The other views' labels near a border carry the same bleed often enough that the
+  majority rarely corrects it.
+- **Conclusion:** refuted by the plan's rule (PQ does not rise; boundary F rises less than its scene spread). Borders
+  stay a 0.06 PQ headroom, but relabelling SAM 3's own masks across views does not reach it. Test not touched.
