@@ -128,7 +128,13 @@ def main() -> None:
     out = Path("runs") / f"{args.cfg.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
     out.mkdir(parents=True)
     splits = load_config(Path(raw["split_file"])).splits
-    names = {k: [f"{s}_{c}" for s, c in splits[k].items()] for k in splits}
+    names = {
+        k: [f"{s}_{c}" for s, c in v.items() if f"{s}_{c}" not in raw["exclude"]]
+        for k, v in splits.items()
+    }
+    assert not set(raw["exclude"]) & {*names["dev"], *names["val"]}, (
+        "excluded only from train"
+    )
     seconds = {}
 
     t0 = sync()

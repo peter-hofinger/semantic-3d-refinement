@@ -4,6 +4,7 @@
 root: data/processed/hypersim
 cache_root: /cluster/vc18/pr26rb01/e98a/hypersim   # features and probes, outside the home quota
 split_file: configs/hypersim.yaml
+exclude: [ai_003_001_cam_00]   # train: Déjà View's rays fit no pinhole (pinhole residual >= 10 px on 19 of 20 views, up to 11.0; fit_pinhole asserts < 10)
 views: views_n20_uniform_504
 backbone: dejaview_k16
 tag: e98a_keep
