@@ -347,11 +347,12 @@ def figure(dev_dir: Path, val_dir: Path, path: Path) -> None:
     for i, (key, title) in enumerate(arms.items()):
         ax = fig.add_subplot(grid[0, i])
         im = ax.imshow(arrays[f"{key}_error_n4"], cmap="magma", vmin=0, vmax=top)
+        share = ""
         if f"{key}_take_n4" in arrays:
-            ax.contour(
-                arrays[f"{key}_take_n4"], levels=[0.5], colors="cyan", linewidths=1
-            )
-        ax.set_title(f"N = 4: {title}", fontsize=8)
+            take = arrays[f"{key}_take_n4"].astype(float)
+            ax.contourf(take, levels=[0.5, 1.5], colors="none", hatches=["//"])
+            share = f"\nfit on {take.mean():.0%} of the view (hatched)"
+        ax.set_title(f"N = 4: {title}{share}", fontsize=8)
         ax.axis("off")
         shown.append(ax)
     fig.colorbar(
@@ -388,8 +389,8 @@ def figure(dev_dir: Path, val_dir: Path, path: Path) -> None:
         ax.legend(fontsize=7)
     fig.suptitle(
         f"E104b: per 4 x 4 tile, Déjà View's depth or MoGe-3's fit. Top: {scene} view "
-        f"{cfg['figure']['view']} at 4 views, same colour scale; cyan outlines the tiles "
-        "given to the fit.\nBottom: Chamfer against the number of views (protocol alignment)."
+        f"{cfg['figure']['view']} at 4 views, same colour scale; hatched tiles take "
+        "the fit.\nBottom: Chamfer against the number of views (protocol alignment)."
     )
     fig.savefig(path, dpi=100, pil_kwargs={"quality": 90})
     print(f"wrote {path}")

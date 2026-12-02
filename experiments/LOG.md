@@ -9077,3 +9077,47 @@ Interim entry: the check that the plan puts before any table.
   picks the candidate that matches the reference normals on a synthetic tilted tile. The Déjà View and fit arms must
   reproduce E104a's numbers.
 - **Cost:** no new model runs; scoring ~10 arms, about 5 min dev and 15 min val on the 3080.
+
+## E104b: per tile, Déjà View's depth or MoGe-3's fit -> refuted: the GT-chosen selection lowers the val median at 4 views by only 0.24 cm (6.71 -> 6.48); neither the fit residual nor DSINE's normals beat Déjà View (issue #104, 02.12.2026)
+- **Commit:** 95a8f0b, 3080, clean tree: `runs/e104b_select-20261202-122303` (dev), `-122607` (val);
+  `experiments/results/e104b_{dev,val}.txt`, `experiments/figures/e104b_select.jpg` (drawn at the commit that
+  reports this). Dev 183 s, val 709 s (signals 10 / 36 s, scoring 163 / 653 s). The Déjà View and fit arms reproduce
+  E104a's N = 4 numbers to the last digit shown (bedroom 9.208 / 6.259 cm).
+- **Dev choice** (rule fixed in the plan, protocol alignment, mean of the 3 dev scenes at N = 4): τ = inf 8.57,
+  0.10 7.72, 0.05 7.56, 0.03 7.56, 0.02 7.87, 0.01 8.57, 0 8.43 cm -> τ = 0.05 (0.03 is not 0.01 lower).
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own Sim(3), N = 4; interior alignment in brackets
+  for the val median):
+
+  | | Déjà View | fit everywhere (E104a) | oracle selection (GT) | residual > 0.05 (dev choice) | DSINE normals | oracle per-tile refit (GT) |
+  |---|---|---|---|---|---|---|
+  | dev 010_007 | 4.49 | 5.82 | 4.46 | 4.49 | 4.97 | 2.72 |
+  | dev 006_007 (bedroom) | 9.21 | 6.26 | 6.17 | 6.18 | 8.97 | 2.28 |
+  | dev 044_001 | 12.01 | 13.23 | 12.20 | 12.01 | 13.14 | 8.86 |
+  | val, 11 scenes, median | 6.71 (6.60) | 7.40 (6.77) | 6.48 (5.62) | 7.10 (6.60) | 7.40 (6.88) | 5.05 (4.87) |
+  | val scenes below Déjà View | - | 3 / 11 | 8 / 11 | 3 / 11 | 5 / 11 | 11 / 11 |
+
+  Oracle selection against N (val median, protocol): N = 2 6.46 vs 7.24, 7 6.12 vs 6.80, 13 5.36 vs 5.23, 20 5.32
+  vs 5.28 cm. The residual rule is lower than Déjà View on val 004_004, 004_010 and 009_009 (39.53 -> 37.25; the
+  fit everywhere gives 30.47) and higher on 4, up to +2.68 (044_003) and +1.71 (009_007).
+- **Prediction:** refuted. (1) The oracle selection is lower on 8 / 11 val scenes but the val median falls by
+  0.24 cm (bar: 0.5). Under the interior alignment it falls by 0.98 (6.60 -> 5.62); the plan made the protocol
+  alignment decide, so this does not change the verdict. (2) Both signals fail: the residual rule is lower than Déjà
+  View on 1 / 3 dev scenes (bedroom; equal on the other two, where it keeps every tile) and 7.10 vs 6.71 on the val
+  median; the normal rule is lower on 1 / 3 dev and 7.40 on val.
+- **Oracle caveat:** the selection picks per tile by mean error under each candidate's own Sim(3), then the composed
+  view gets a new Sim(3), so it is not a strict ceiling: on 044_001 it ends above both candidates' minimum (12.20 vs
+  12.01) and on dev the residual rule matches it. A selection fitted jointly with the Sim(3) could be lower; the
+  per-tile refit (5.05) bounds any per-tile correction of Déjà View's depth.
+- **Figure:** bedroom view 0 at N = 4, hatched tiles take the fit. The residual rule gives only the right-hand column
+  (12 % of the view) to the fit, and after the Sim(3) refit that alone brings Chamfer to the fit's. The normal
+  rule gives 94 % to the fit but keeps the top-right tile, the one with Déjà View's ~90 cm error, so it stays at
+  8.97. Bottom: on the val median the oracle selection is below Déjà View up to N = 7 and on it from N = 13; both
+  signals lie above it at every N but 2.
+- **Conclusion:** choosing per 4 x 4 tile between Déjà View and MoGe-3's fit has little headroom under the issue's
+  scoring: even with GT choosing, the val median at 4 views drops 0.24 cm, against 1.66 cm for the per-tile refit
+  of Déjà View's own depth. The two cheap signals do not find that headroom: the fit residual separates the bedroom's
+  broken wall but also fires on scenes where MoGe-3's shape is the wrong one, and DSINE's normals side with the fit on
+  84-100 % of the tiles of every val scene (single-image models share a view of the shape), yet keep Déjà View
+  on the bedroom's worst tile. Not tested: DV's self-disagreement
+  across view subsets and photometric reprojection (notes), and a selection fitted jointly with the Sim(3). Test
+  not touched.
