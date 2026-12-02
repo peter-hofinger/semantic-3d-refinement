@@ -9265,3 +9265,17 @@ Interim entry: the check that the plan puts before any table.
   majority rarely corrects it.
 - **Conclusion:** refuted by the plan's rule (PQ does not rise; boundary F rises less than its scene spread). Borders
   stay a 0.06 PQ headroom, but relabelling SAM 3's own masks across views does not reach it. Test not touched.
+## Plan: E110a = learned propagation of one view's object mask into every view (issue #110, 02.12.2026)
+- **Why:** E106a carried a mask through Deja View's depth and lost to SAM 3 + linking (dev IoU 0.67-0.74 against
+  0.80-0.89), mostly at borders and thin parts where the 5% depth check fails. A network that sees the target image
+  can re-cut the carried mask where the geometry is unsure.
+- **Setting:** `PropagationNet` (`src/segmentation/propagation_net.py`), a three-level U-Net (width 16, about 0.47 M
+  parameters) on the target's RGB, carried and conflict masks, log relative depth and log confidence; logit > 0 is
+  the object. It starts as the carried mask exactly (zero head plus the carried mask as a prior), so the untrained
+  net reproduces arm b. Trained on GT-prompted pairs (`configs/e110a.yaml`: 20 pairs x 4 targets per scene,
+  192 x 256 crops, batch 16, AdamW 1e-3, 6000 steps, the best held-out step kept), scored as E106a at N = 20 with GT
+  and SAM 3 prompts against a (linked) and b (carried). `experiments/scripts/e110a_learned_propagation.py`.
+- **Ladder:** rung 1 overfits the bedroom (trained and scored on itself); then Hypersim train + train_extra (8
+  held out), dev, the dev choice once on val; SAGE rooms (#108) added to training once rendered.
+- **Smoke** (Mac, bedroom, 20 steps): reproduces E106a's bedroom numbers with SAM 3 prompts (a 0.871, b 0.705).
+- **Refuted if:** on val, l does not beat a (linked) by more than the scene spread with SAM 3 prompts.

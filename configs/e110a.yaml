@@ -1,0 +1,20 @@
+# E110a (issue #110): learned propagation of one view's object mask to every view,
+# experiments/scripts/e110a_learned_propagation.py. Scoring as E106a (configs/e106a_propagate.yaml).
+eval: configs/eval_hypersim.yaml
+min_share: 0.01      # E106a: objects covering this share of a source view are prompted
+match_iou: 0.5       # E106a: a SAM 3 or linked mask stands for a prompt at this IoU
+min_pixels: 50       # E106a: smaller carried masks are empty; smaller GT targets unscored
+tolerance: 0.05      # E106a: relative depth that still counts as the same surface
+train_splits: [train, train_extra]
+held_out: 8          # the last train scenes: model selection, as E41b
+pairs: 20            # (source view, object) pairs per train scene
+targets: 4           # target views per pair
+width: 16            # U-Net base width (about 0.47 M parameters)
+crop: [192, 256]
+batch: 16
+lr: 1.0e-3
+steps: 6000
+every: 500           # held-out loss every this many steps
+seed: 0
+overfit_scene: ai_006_007_cam_00   # rung 1: the bedroom, trained and scored on itself
+overfit: {pairs: 60, targets: 6, steps: 1500, every: 250}
