@@ -7756,3 +7756,43 @@ Interim entry: the check that the plan puts before any table.
 - **Pre-registered pass criteria:**
   1. 3-seed `val` mean ± SE confirms `val/total <= 0.755`, `val` calibrated Chamfer `<= 1.50 cm`, and `zero_inputs` loss increase `>= +8%` with tight seed spread (`SE_seed < 0.005` on `val/total`).
   2. On locked `test` (`26` scenes), the 3-seed mean beats trivial loss (`0.8783`), beats `dv_in_windows` (`17.57 cm`, median `5.16 cm`) and `dv_in_parents` (`18.94 cm`, median `4.95 cm`), and beats `zero_inputs` on both loss and calibrated Chamfer by more than seed spread.
+
+## E69e, rung 6 phase 2C result & final locked test evaluation (issue #69, 02.12.2026)
+- **3-seed training (`r6_data153_w192`, `s1`, `s2`; `4 x 192`, `153` scenes, `6000` steps, Colab A100):** `seed=0` (`2137.0 s`, 4 evals), `seed=1` (`1980.2 s`, 2 evals), `seed=2` (`1975.6 s`, 2 evals); figure `experiments/figures/e69e_curves_r6_data153_w192_r6_data153_w192_s1_r6_data153_w192_s2.jpg` shows tightly overlapping `train` and `val` curves across all three seeds.
+- **`dev` calibration (`3` scenes, `best_model.pt`):** all 3 seeds independently selected `(threshold = -1.5, min_per_parent = 1)` (`dev` Chamfer `1.632 / 1.609 / 1.623 cm`, median `0.852 / 0.861 / 0.864 cm`, `0.606 / 0.601 / 0.605` child units).
+- **3-seed `val` (`11` unseen scenes, `best_model.pt`):**
+  - `val` baselines: trivial loss `0.8930 ± 0.0047`; `dv_in_windows` `5.923 ± 1.530 cm` (med `4.604`); `dv_in_parents` `6.946 ± 2.121 cm` (med `4.187`, `3.556` child); `dv_child_means` `7.064 ± 2.154 cm` (med `4.366`, `3.601` child).
+
+  | seed | `val` total | `val` child / dist | default Ch cm (med / child) | cal Ch cm (med / child) | cal `acc / comp` | `zero_inputs` cal Ch cm | `zero_inputs` loss delta |
+  |---|---|---|---|---|---|---|---|
+  | `seed=0` (`r6_data153_w192`) | 0.7471 ± 0.0310 | 0.4130 / 0.3341 | 5.983 (3.126 / 2.526) | 1.436 (1.193 / 0.709) | 1.927 / 0.945 | 1.742 ± 0.414 | +9.99% ± 2.13% |
+  | `seed=1` (`r6_data153_w192_s1`) | 0.7474 ± 0.0318 | 0.4139 / 0.3334 | 6.470 (3.097 / 2.636) | 1.436 (1.192 / 0.710) | 1.943 / 0.930 | 1.622 ± 0.363 | +7.77% ± 2.18% |
+  | `seed=2` (`r6_data153_w192_s2`) | 0.7481 ± 0.0310 | 0.4142 / 0.3339 | 6.373 (3.282 / 2.630) | 1.438 (1.204 / 0.712) | 1.937 / 0.939 | 1.681 ± 0.386 | +8.52% ± 1.97% |
+  | **3-seed mean ± SE** | **0.7475 ± 0.0003** | **0.4137 / 0.3338** | 6.275 ± 0.149 (3.168 / 2.597) | **1.437 ± 0.001** (1.196 / **0.710**) | 1.936 / 0.938 | 1.682 ± 0.035 | **+8.76% ± 0.65%** |
+
+- **Final locked `test` evaluation (`26` untouched scenes, evaluated ONCE, zero tuning):**
+  - `test` baselines (`baselines_test.json`, `train` rate `0.2252`): trivial constant loss `0.8783 ± 0.0052` (`child 0.5234 ± 0.0051`, `dist 0.3549 ± 0.0030`); `dv_in_windows` `17.566 ± 5.734 cm` (med `5.163`); `dv_in_parents` `18.940 ± 6.475 cm` (med `4.947`, `4.929 ± 1.076` child); `dv_child_means` `19.039 ± 6.460 cm` (med `5.035`, `4.973 ± 1.072` child).
+
+  | seed | `test` total | `test` child / dist | default Ch cm (med / child) | cal Ch cm (med / child) | cal `acc / comp` | `zero_inputs` cal Ch cm (def Ch cm) | `zero_inputs` total (delta %) |
+  |---|---|---|---|---|---|---|---|
+  | `seed=0` (`r6_data153_w192`) | 0.7528 ± 0.0155 | 0.4185 / 0.3343 | 5.974 (3.016 / 2.208) | 2.055 (1.333 / 0.727) | 2.766 / 1.345 | 2.336 ± 0.406 (12.805) | 0.8134 (+8.57% ± 1.30%) |
+  | `seed=1` (`r6_data153_w192_s1`) | 0.7500 ± 0.0154 | 0.4168 / 0.3333 | 6.136 (2.998 / 2.253) | 2.050 (1.335 / 0.725) | 2.784 / 1.316 | 2.203 ± 0.381 (10.958) | 0.7953 (+6.49% ± 1.15%) |
+  | `seed=2` (`r6_data153_w192_s2`) | 0.7514 ± 0.0151 | 0.4175 / 0.3339 | 6.383 (3.051 / 2.310) | 2.053 (1.330 / 0.726) | 2.771 / 1.334 | 2.283 ± 0.397 (11.179) | 0.8039 (+7.43% ± 1.23%) |
+  | **3-seed mean ± SE** | **0.7514 ± 0.0008** | **0.4176 / 0.3338** | 6.164 ± 0.119 (3.022 / 2.257) | **2.053 ± 0.002** (1.333 / **0.726**) | 2.774 / 1.332 | 2.274 ± 0.039 (11.647) | 0.8042 (**+7.50% ± 0.60%**) |
+
+- **Pass criteria verdict:** **ALL PASSED.**
+  1. `val` 3-seed mean `0.7475 ± 0.0003` (`<= 0.755`, `SE_seed 0.0003 < 0.005`), calibrated Chamfer `1.437 ± 0.001 cm` (`<= 1.50 cm`), `zero_inputs` delta `+8.76% ± 0.65%` (`>= +8%`).
+  2. Locked `test` 3-seed mean `0.7514 ± 0.0008` beats trivial (`0.8783`, `-0.1269`) and `zero_inputs` (`0.8042 ± 0.0052`, `+7.50%`), calibrated Chamfer `2.053 ± 0.002 cm` (med `1.333 cm`, `0.726` child) beats `dv_in_windows` (`17.566 cm`, med `5.163`), `dv_in_parents` (`18.940 cm`, med `4.947`, `4.929` child) by **`9.2x`**, and `zero_inputs` at the exact same `(-1.5, 1)` (`2.274 ± 0.039 cm`, `-0.221 cm` / `-9.7%` mean improvement, and `6.164 vs 11.647 cm` at default `(0.0, 0)`).
+
+## E69e ladder summary (Rung 0 -> Rung 6, issue #69, 02.12.2026)
+- **Progression across rungs:**
+  - **Rung 0–2:** verified data cache, loss, and `profile` throughput.
+  - **Rung 3 (`overfit1`, `overfit_windows8_long`):** proved loss/optimizer converge (`0.0128` total / `0.016 cm` on 8 windows); selected `4 x 192` (`1.79 M` params). *(Note: original RTX 3080 run artifacts in `runs/e69e/` remain unverified in this worktree.)*
+  - **Rung 4 (`overfit_dev`, `overfit_dev_s6000`):** ruled out an input-conditioning bug (`zero_inputs` raised loss `+228%` to `+348%` on `dev`).
+  - **Rung 5 (`gen_n5 -> gen_n10 -> gen_n40`):** `val` loss dropped monotonically `0.9021 -> 0.8740 -> 0.8137` (beating trivial `0.8930`), but exposed severe overfitting and weak Déjà View conditioning (`+5.69%` on `val`).
+  - **Rung 6 (`r6_reg` -> `r6_reg_aug` -> `r6_aug_nodrop` -> `r6_data153_w192` + `dev` calibration):**
+    - 48-way octahedral $O_h$ symmetry + RGB jitter eliminated overfitting (`val` total `0.8137 -> 0.7588`), dropping dropout added `-0.0065` (`0.7523`), and scaling `40 -> 153` scenes reached `0.7475 ± 0.0003` (3 seeds).
+    - `dev`-calibrated `(threshold = -1.5, min_per_parent = 1)` eliminated `logit > 0` completeness holes (`val` Chamfer `6.275 -> 1.437 ± 0.001 cm`; locked `test` Chamfer `6.164 -> 2.053 ± 0.002 cm`).
+- **Honest scientific takeaways & next step:**
+  1. **Oracle parents vs Déjà View conditioning:** on `test`, moving from `dv_in_parents` (`18.94 cm`) to `zero_inputs` at `(-1.5, 1)` (`2.274 cm`) reflects the structural benefit of oracle parent occupancy, while the fine stage's Déjà View point tokens and parent statistics provide a consistent `-0.221 cm` Chamfer gain (`2.274 -> 2.053 cm`), `-0.053` loss gain (`0.8042 -> 0.7514`, `+7.50%`), and nearly `2x` better default-threshold Chamfer (`6.164 vs 11.647 cm`).
+  2. **End-to-end coarse + fine integration:** `e69e` evaluated the fine stage on oracle parents; the natural next step is wiring the trained `r6_data153_w192` fine stage onto predicted coarse parents from `e69d`.
