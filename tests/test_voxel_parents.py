@@ -107,3 +107,18 @@ def test_save_load_round_trip(tmp_path) -> None:  # noqa: ANN001 - pytest's fixt
     for f in dataclasses.fields(vp.ParentScene):
         a, b = getattr(s, f.name), getattr(t, f.name)
         assert torch.equal(a, b) if isinstance(a, torch.Tensor) else a == b
+
+
+def test_adamw_without_decay_is_adam() -> None:
+    params = []
+    for opt_class in (torch.optim.Adam, torch.optim.AdamW):
+        torch.manual_seed(0)
+        model = vp.UNet3d(2, 1)
+        x = torch.randn(1, vc.STATS, 8, 8, 8)
+        opt = opt_class(model.parameters(), lr=1e-2, betas=(0.9, 0.95), weight_decay=0)
+        for _ in range(3):
+            opt.zero_grad()
+            model(x).square().mean().backward()
+            opt.step()
+        params.append([p.detach().clone() for p in model.parameters()])
+    assert all(torch.equal(a, b) for a, b in zip(*params, strict=True))

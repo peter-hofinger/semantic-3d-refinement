@@ -137,7 +137,12 @@ def profile(cfg: dict, name: str, steps: int = 12) -> None:
     """Print the median time of each stage of a training step, and the peak memory."""
     scene = load(cfg, name)
     model = build_model(cfg, 0.03)
-    opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"], betas=cfg["betas"])
+    opt = torch.optim.AdamW(
+        model.parameters(),
+        lr=cfg["lr"],
+        betas=cfg["betas"],
+        weight_decay=cfg["weight_decay"],
+    )
     times = {k: [] for k in ("inputs", "forward", "backward", "adam")}
 
     def lap(key: str, t: float) -> float:
@@ -202,7 +207,12 @@ def train(cfg: dict, rung_name: str, overrides: dict) -> None:
         np.mean([len(s.parents) / np.prod(s.dims) for s in scenes]),
     )
     model = build_model(cfg, rate)
-    opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"], betas=cfg["betas"])
+    opt = torch.optim.AdamW(
+        model.parameters(),
+        lr=cfg["lr"],
+        betas=cfg["betas"],
+        weight_decay=cfg["weight_decay"],
+    )
     writer = SummaryWriter(out)
     rng = random.Random(cfg["seed"])  # noqa: S311 - picks a scene, not a secret
     n_params = sum(p.numel() for p in model.parameters())

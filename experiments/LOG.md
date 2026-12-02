@@ -7909,3 +7909,22 @@ Where the entries break the rules they were given, the record stands as follows:
   voxels, F1 0.395.
 - **Bar (from the plan, not moved):** val BCE (best checkpoint) below 0.1194, val F1 above 0.395, and both better with more
   scenes (5 -> 10 -> 40). Refuted if any of the three misses. The end-of-run scores are reported next to the best.
+- **Rung 5 result (`gen_n5` 1242 s, `gen_n10` 1120 s, `gen_n40` 986 s; `experiments/figures/e69f_curves_gen_n5_gen_n10_gen_n40.jpg`):
+  not passed.**
+
+  | run | best val BCE (step) | its val P / R / F1 | val F1, best of the run (step) | val BCE at the end |
+  |---|---|---|---|---|
+  | `gen_n5` | 0.1194 (0, the initial model) | - / 0 / 0 | 0.424 (2000) | 0.391 |
+  | `gen_n10` | 0.0842 (2000) | 0.538 / 0.348 / 0.421 | 0.421 (2000) | 0.426 |
+  | `gen_n40` | 0.0624 (4000) | 0.686 / 0.249 / 0.362 | 0.455 (8000) | 0.106 |
+
+  Against the bar: val BCE beats the constant predictor (0.1194) with 10 and 40 scenes, not with 5; val F1 at the best checkpoint
+  beats Déjà View's voxels (0.395) with 10 scenes only (0.421), not with 40 (0.362, its logit-0 cut keeps few voxels: recall
+  0.249); BCE improves with scenes (0.1194 -> 0.0842 -> 0.0624), F1 does not. Every train curve falls while val BCE turns up
+  after 2000-4000 steps: severe overfitting (`docs/experiments.md`'s verdicts), whose remedies in order are a smaller model,
+  weight decay, more data or augmentation, dropout.
+- **Rung 5 diagnostics 1 and 2 plan, one change each against `gen_n40`, run in parallel:**
+  - `gen_n40_w4`: width 4 (25,581 parameters instead of 97,785).
+  - `gen_n40_wd`: AdamW's decoupled weight decay 0.1 (`AdamW` with decay 0 is the Adam of every earlier run, tested).
+  - Hypothesis for each: val BCE turns up later and less, and the best checkpoint passes rung 5's bar on 40 scenes (val BCE
+    < 0.1194 and val F1 > 0.395). Refuted if its best checkpoint misses either. Two diagnostics remain after these.
