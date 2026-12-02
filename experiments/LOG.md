@@ -9121,3 +9121,80 @@ Interim entry: the check that the plan puts before any table.
   on the bedroom's worst tile. Not tested: DV's self-disagreement
   across view subsets and photometric reprojection (notes), and a selection fitted jointly with the Sim(3). Test
   not touched.
+
+## E106a: one view's object mask carried to every view through Déjà View's depth, re-cut by SAM 3 -> refuted on dev: the chosen arm (points + box) is below #29's linked masks on 3 / 3 dev scenes at N = 20 (mean IoU 0.791 vs 0.855) (issue #106, 02.12.2026)
+- **Goal:** an object's identity across views today comes from text-prompted SAM 3 per view plus association (#29,
+  E17); SAM 3's video mode loses ids on sparse views (E4). Here the geometry carries the identity: a mask in one
+  view, lifted with Déjà View's depth and projected into the others, handed to SAM 3's interactive decoder as a
+  prompt. Question: does it match the GT instance in the other views better than #29's linked masks?
+- **Setting:** `experiments/scripts/e106a_propagate.py` + `configs/e106a_propagate.yaml`,
+  `src/segmentation/propagate.py`. Hypersim dev, E101a's nested subsets at N = 20 and N = 4 (Déjà View K16 rerun at
+  each N, pinhole lift), #29's per-view SAM 3 masks (nyu40, t0.3) sliced to the subset. Objects only (walls, floors,
+  ceilings have no GT instances): every GT object covering >= 1 % of a view is prompted from that view (source) and
+  scored in every other view (target).
+  - Prompt mask in the source: the GT mask (isolates propagation) or the per-view SAM 3 mask with the highest IoU
+    with it, if >= 0.5 (the realistic case; else no prompt and every arm predicts nothing).
+  - Carrying (`carry_mask`): every target pixel lifted with the target's depth and projected into the source; it is
+    the object if it lands in the prompt mask within 5 % of the source's depth there (the association's tolerance),
+    a conflict pixel (occluder, or surface the object hides from the source) if it lands there at another depth.
+    Backward, so the mask is dense and what the target's depth shows in front is left out. Carried masks under
+    50 px are empty.
+  - Arms, one change each: (a) #29's linked masks (working association on the same geometry; the linked instance
+    with the highest IoU >= 0.5 with the prompt mask in the source), (b) the carried mask alone, (c) SAM 3's
+    interactive decoder (`Sam3TrackerModel`, `facebook/sam3`, bf16, single-mask output) with 3 positive points from
+    the carried mask's interior (distance to its border >= half the largest), (d) (c) plus the carried mask's box,
+    (e) (d) plus 3 negative points on the conflict pixels. Points seeded per (seed 0, N, source, object, target).
+  - Score: IoU with the GT instance over pixels with a GT surface per (object, source, target); 1 if both empty, 0
+    if one is; targets where the object covers 1-49 px are left out. Per scene the mean over all scored triples
+    (headline), plus the mean IoU where the object is visible and the false-positive share where it is not.
+- **Choice rule (dev, then fixed):** the SAM 3 arm (c, d or e) with the highest mean headline IoU over the 3 dev
+  scenes at N = 20 with the SAM 3 prompt mask; a later arm must beat an earlier one by > 0.01 to be chosen. Val
+  checks it, test not touched.
+- **Prediction / refuted if:** at N = 20 with the SAM 3 prompt mask, the dev-chosen arm does not beat (a) on the
+  headline IoU on at least 2 / 3 dev scenes and on the val median, or does not beat (b) on the same counts (then
+  SAM 3 adds nothing to the geometry). N = 4 and the GT prompt mask are reported, not decided on. Checks
+  (`tests/test_propagate.py`): a mask carried into its own view returns it; on a synthetic two-plane scene the
+  carried mask is exactly the visible part and the occluder's pixels are conflict, never object; prompt points lie
+  in the mask and are seeded; IoU and matching follow their definitions.
+- **Cost:** no Déjà View run (cached); SAM 3 encodes each target view 3 times per prompt kind and decodes the prompts
+  in batches of 32; expected minutes per dev scene on the 3080.
+- **Commit:** 720f5dd, 3080, clean tree: `runs/e106a_propagate-20261202-150952` (dev);
+  `experiments/results/e106a_dev.txt`, `experiments/figures/e106a_propagate.jpg` (drawn at the commit that reports
+  this). Dev 517 s in all (association 3 s; carrying, SAM 3 and scoring 515 s). The SAM 3 checkpoint loads from the
+  3080's cache (`HF_HUB_OFFLINE=1`: the server's Hugging Face token no longer has access to the gated repo).
+- **Dev choice** (rule fixed in the plan; mean headline IoU of the 3 dev scenes, N = 20, SAM 3 prompt mask):
+  c 0.773, d 0.791, e 0.774 -> d (points + box; the negative points of e lower it).
+- **Results** (mean IoU per (object, source, target), 1 if both empty; in brackets the mean IoU where the object is
+  visible; prompted sources with a SAM 3 prompt mask / GT objects in brackets after the scene):
+
+  | | a: linked (#29) | b: carried | c: + SAM 3 points | d: + box (dev choice) | e: + negative points |
+  |---|---|---|---|---|---|
+  | N = 20, SAM 3 prompt, 010_007 (79 / 84) | **0.893** (0.876) | 0.670 (0.628) | 0.745 (0.716) | 0.783 (0.760) | 0.761 (0.734) |
+  | N = 20, SAM 3 prompt, 006_007 bedroom (101 / 113) | **0.871** (0.745) | 0.705 (0.432) | 0.781 (0.583) | 0.792 (0.604) | 0.781 (0.582) |
+  | N = 20, SAM 3 prompt, 044_001 (118 / 140) | **0.800** (0.684) | 0.735 (0.602) | 0.794 (0.695) | 0.797 (0.700) | 0.780 (0.673) |
+  | N = 20, GT prompt, 010_007 / 006_007 / 044_001 | 0.858 / 0.815 / 0.730 | 0.690 / 0.685 / 0.756 | 0.750 / 0.757 / 0.799 | 0.803 / 0.768 / 0.799 | 0.787 / 0.755 / 0.784 |
+  | N = 4, SAM 3 prompt, 010_007 / 006_007 / 044_001 | 0.873 / 0.830 / 0.757 | 0.665 / 0.678 / 0.729 | 0.757 / 0.778 / 0.781 | 0.777 / 0.815 / 0.820 | 0.776 / 0.799 / 0.812 |
+  | N = 4, GT prompt, 010_007 / 006_007 / 044_001 | 0.873 / 0.825 / 0.756 | 0.678 / 0.693 / 0.776 | 0.763 / 0.788 / 0.810 | 0.811 / 0.826 / 0.860 | 0.810 / 0.819 / 0.843 |
+
+  False positives (share of targets without the object that get a mask): a 0.00 everywhere; b-e 0.02-0.08 at
+  N = 20, 0.00-0.05 at N = 4 (b-e share them: SAM 3 is only prompted where the carried mask is non-empty).
+- **Prediction:** refuted on dev. At N = 20 with the SAM 3 prompt mask, d is below a on 3 / 3 dev scenes (bar:
+  above on 2 / 3 and on the val median), so val cannot change the verdict and was not run. d beats b on 3 / 3, so
+  SAM 3 does add to the geometry: +0.07 to +0.11 IoU over the carried mask alone.
+- **Where it does better:** the hotel lobby (044_001, crowded, repeated sofas and armchairs), where association
+  links least well: with the GT prompt d beats a by 0.07 at N = 20 and 0.10 at N = 4; with the SAM 3 prompt at
+  N = 4 by 0.06. At N = 4, a and d tie on the bedroom with the GT prompt (0.825 / 0.826).
+- **Figure:** bedroom, the dressing table carried from view 0 (SAM 3 prompt mask) to views 18, 12, 6. The carried
+  mask (b) keeps only part of the table in views 12 and 6 (IoU 0.34, 0.16): Déjà View's depth on its thin legs,
+  drawers and edges is off by more than 5 %, so those pixels are dropped. SAM 3 with points and box recovers part
+  of it (0.55, 0.71) but cuts the top from the legs; the linked mask is SAM 3's own text-prompted mask in that view
+  (0.89, 0.92). View 18 does not show the table and every arm predicts nothing there.
+- **Conclusion:** on Hypersim with SAM 3's text prompts, carrying a mask through Déjà View's depth and re-cutting it
+  with SAM 3's interactive decoder does not beat linking per-view masks: where SAM 3 already finds the object in a
+  view on its own, its mask is better than any re-cut of a carried prompt, and association rarely links wrongly
+  (no false positives on dev). The carried mask itself is weak (visible IoU 0.43-0.65 at N = 20): Déjà View's
+  depth at object borders and thin parts does not pass the 5 % check. Propagation helps where association is the
+  bottleneck (crowded scene with repeated objects, few views). Not tested: a looser or edge-aware depth tolerance,
+  prompting with the carried mask itself (`input_masks`), and a rough user prompt (#106's next step). The GT prompt
+  rows also score the sources where SAM 3 has no mask of the object (5 / 12 / 22 of them at N = 20; a predicts
+  nothing there only if no linked mask matches the GT mask); they do not change the order but on 044_001. Val and test not touched.

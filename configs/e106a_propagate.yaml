@@ -1,0 +1,12 @@
+# E106a (issue #106): one view's object mask carried to every view through Déjà View's depth,
+# experiments/scripts/e106a_propagate.py. Scenes, caches and E101a's nested subsets as eval_hypersim / E101a.
+eval: configs/eval_hypersim.yaml
+views: [20, 4]       # E101a's subsets: all 20 cached views, and the uniform four
+min_share: 0.01      # an object is prompted from every view where it covers this share of the image
+match_iou: 0.5       # a SAM 3 or linked mask stands for a GT object / prompt mask at this IoU
+min_pixels: 50       # carried masks below this are empty; targets with 1-49 GT pixels unscored (association's min_visible)
+tolerance: 0.05      # relative depth difference that still counts as the same surface (association's)
+positives: 3         # positive points from the carried mask's interior (arms c-e)
+negatives: 3         # negative points on the conflict pixels (arm e)
+seed: 0
+figure: {scene: ai_006_007_cam_00, source: 0, targets: [18, 12, 6]}  # bedroom, presentation views (issue #7)
