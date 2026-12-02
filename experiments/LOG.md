@@ -7869,3 +7869,9 @@ Where the entries break the rules they were given, the record stands as follows:
   update (Wortsman et al. 2023, "Small-scale proxies for large-scale Transformer training instabilities"); a 20-step memory
   instead of 1000 tracks the gradient. Hypothesis: the spikes vanish and the run ends at BCE <= 0.01 and F1 >= 0.99. Refuted
   if the last score misses either.
+- **Rung 3 diagnostic 2 result (`overfit1_b095`, 272 s): the spikes vanish, the bar is still missed.** The train curve falls
+  smoothly (no spike above 1e-2 after step 1500); full-grid BCE 0.0097 (1000) -> 0.0037 (3000) -> 0.0022 (5000), F1 0.924 ->
+  0.973 -> 0.984 at the end, under 0.99, and still rising (about +0.005 per 1000 steps).
+- **Rung 3 diagnostic 3 plan (`overfit1_b095_long`), one change against `overfit1_b095`:** 15,000 steps instead of 5000 (14 min).
+  Hypothesis: the smooth curve keeps falling and ends at BCE <= 0.01 and F1 >= 0.99. Refuted if the last score misses either.
+  One diagnostic remains after this one.
