@@ -1,0 +1,109 @@
+"""E69f's coarse stage: grid and target shared with the fine stage, inputs, U-Net."""
+
+import dataclasses
+
+import numpy as np
+import torch
+from torch.nn import functional as F  # noqa: N812
+
+from src.refinement import voxel_children as vc
+from src.refinement import voxel_parents as vp
+
+CPU = torch.device("cpu")
+
+
+def toy_arrays(seed: int = 0) -> dict:
+    """A noisy plane of input points from 3 views and a GT plane slightly above it."""
+    rng = np.random.default_rng(seed)
+    n = 6000
+    pts = np.c_[rng.uniform(0, 1, (n, 2)), 0.3 + 0.01 * rng.standard_normal(n)]
+    pts = np.r_[pts, [[0, 0, 0], [1, 1, 1]]]
+    rays = rng.standard_normal(pts.shape)
+    return {
+        "points": pts,
+        "view": rng.integers(0, 3, len(pts)),
+        "color": rng.uniform(0, 1, pts.shape),
+        "log_conf": rng.standard_normal(len(pts)),
+        "rays": rays / np.linalg.norm(rays, axis=1, keepdims=True),
+        "gt": np.c_[rng.uniform(0, 1, (5000, 2)), np.full(5000, 0.36)],
+        "align": np.eye(4),
+    }
+
+
+def test_grid_and_target_are_the_fine_stages() -> None:
+    a = toy_arrays()
+    coarse = vp.build_parents(**a, resolution=16)
+    fine = vc.build_scene(**a, resolution=16)
+    assert coarse.dims == fine.dims and coarse.cell == fine.cell
+    assert torch.equal(coarse.lo, fine.lo)
+    assert torch.equal(coarse.parents, fine.parents.sort().values)
+    g = (a["points"] - coarse.lo.numpy()) / coarse.cell
+    assert set(vc.flat(vc.voxel_of(g, coarse.dims), coarse.dims)) == set(
+        coarse.voxels.tolist()
+    )
+
+
+def test_dense_inputs_place_stats_and_flag_empty_voxels() -> None:
+    s = vp.build_parents(**toy_arrays(), resolution=16)
+    x = vp.dense_inputs(s, CPU).reshape(vc.STATS, -1)
+    assert torch.equal(x[:, s.voxels].T, s.stats)
+    empty = torch.ones(x.shape[1], dtype=torch.bool)
+    empty[s.voxels] = False
+    assert (x[1, empty] == 1).all() and (x[1, ~empty] == 0).all()
+    assert (x[[0, *range(2, vc.STATS)]][:, empty] == 0).all()
+    y = vp.dense_target(s, CPU).reshape(-1)
+    assert y.sum() == len(s.parents) and (y[s.parents] == 1).all()
+
+
+def test_scores_are_zero_loss_and_perfect_at_the_target() -> None:
+    s = vp.build_parents(**toy_arrays(), resolution=16)
+    y = vp.dense_target(s, CPU)
+    r = vp.scores(40 * (2 * y - 1), y)
+    assert r["bce"] < 1e-12 and r["f1"] == r["precision"] == r["recall"] == 1
+
+
+def test_initial_loss_is_the_targets_entropy() -> None:
+    s = vp.build_parents(**toy_arrays(), resolution=16)
+    y = vp.dense_target(s, CPU)
+    rate = float(y.mean())
+    model = vp.UNet3d(4, 2)
+    vp.init_bias(model, rate)
+    torch.nn.init.zeros_(model.head.weight)
+    loss = F.binary_cross_entropy_with_logits(model(vp.dense_inputs(s, CPU)), y)
+    entropy = -(rate * np.log(rate) + (1 - rate) * np.log(1 - rate))
+    assert abs(loss.item() - entropy) < 1e-6
+
+
+def test_unet_is_equivariant_to_shifts_by_its_stride() -> None:
+    torch.manual_seed(0)
+    model = vp.UNet3d(4, 2).double()
+    x = torch.zeros(1, vc.STATS, 80, 80, 80, dtype=torch.float64)
+    x[0, :, 38:42, 39:41, 38:41] = torch.randn(vc.STATS, 4, 2, 3, dtype=torch.float64)
+    shift = (4, -4, 8)
+    with torch.no_grad():
+        a = torch.roll(model(x), shift, (2, 3, 4))
+        b = model(torch.roll(x, shift, (2, 3, 4)))
+    inner = (..., slice(32, 48), slice(32, 48), slice(32, 48))  # far from the walls
+    assert torch.allclose(a[inner], b[inner], atol=1e-12)
+    assert not torch.allclose(a[inner], torch.roll(a, 4, 2)[inner])
+
+
+def test_recompute_gives_the_same_gradients() -> None:
+    s = vp.build_parents(**toy_arrays(), resolution=16)
+    x, y = vp.dense_inputs(s, CPU), vp.dense_target(s, CPU)
+    grads = []
+    for recompute in (False, True):
+        torch.manual_seed(0)
+        model = vp.UNet3d(4, 2, recompute=recompute)
+        F.binary_cross_entropy_with_logits(model(x), y).backward()
+        grads.append([p.grad for p in model.parameters()])
+    assert all(torch.allclose(a, b) for a, b in zip(*grads, strict=True))
+
+
+def test_save_load_round_trip(tmp_path) -> None:  # noqa: ANN001 - pytest's fixture
+    s = vp.build_parents(**toy_arrays(), resolution=16)
+    vp.save_parents(s, tmp_path / "s.npz")
+    t = vp.load_parents(tmp_path / "s.npz")
+    for f in dataclasses.fields(vp.ParentScene):
+        a, b = getattr(s, f.name), getattr(t, f.name)
+        assert torch.equal(a, b) if isinstance(a, torch.Tensor) else a == b

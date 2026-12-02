@@ -99,9 +99,8 @@ def frame_points(scene: HypersimScene, names: list[str]) -> Iterator[np.ndarray]
             yield lift(depth.astype(np.float64), k, frame.cam_to_world)[depth > 0]
 
 
-def prep_scene(cfg: dict, name: str) -> dict:
-    """Cache one scene; return its counts and timings."""
-    t0 = time.perf_counter()
+def scene_arrays(cfg: dict, name: str) -> dict[str, np.ndarray]:
+    """Deja View's points, views, colours, log confidences, rays; GT in its frame."""
     folder = Path(cfg["root"]) / name
     views = Views.load(folder / f"{cfg['views']}.npz")
     gt504 = GroundTruth.load(folder / f"gt_{cfg['views']}.npz")
@@ -128,24 +127,32 @@ def prep_scene(cfg: dict, name: str) -> dict:
     v, h, w = geo.depth.shape
     rays = geo.ray_directions.reshape(-1, 3).astype(np.float64)
     rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+    return {
+        "points": raw.reshape(-1, 3),
+        "view": np.repeat(np.arange(v), h * w),
+        "color": views.images.reshape(-1, 3) / 255.0,
+        "log_conf": np.log(geo.confidence.reshape(-1).astype(np.float64)),
+        "rays": rays,
+        "gt": gt,
+        "align": align,
+    }
+
+
+def prep_scene(cfg: dict, name: str) -> dict:
+    """Cache one scene; return its counts and timings."""
+    t0 = time.perf_counter()
+    folder = Path(cfg["root"]) / name
+    arrays = scene_arrays(cfg, name)
+    raw, gt = arrays["points"], arrays["gt"]
     t_load = time.perf_counter() - t0
-    scene = build_scene(
-        raw.reshape(-1, 3),
-        np.repeat(np.arange(v), h * w),
-        views.images.reshape(-1, 3) / 255.0,
-        np.log(geo.confidence.reshape(-1).astype(np.float64)),
-        rays,
-        gt,
-        align,
-        resolution=cfg["resolution"],
-    )
+    scene = build_scene(**arrays, resolution=cfg["resolution"])
     save_scene(scene, folder / f"{cfg['cache']}.npz")
     parents = len(scene.parents)
     return {
         "scene": name,
         "dims": list(scene.dims),
         "cell_cm": 100 * scene.cell * scale_of(scene),
-        "points": len(raw.reshape(-1, 3)),
+        "points": len(raw),
         "points_in_windows": len(scene.points),
         "gt_pixels": len(gt),
         "parents": parents,

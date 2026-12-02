@@ -7814,3 +7814,34 @@ Where the entries break the rules they were given, the record stands as follows:
   is the same model with Déjà View's inputs removed: 2.274 -> 2.053 cm on test (-9.7 %), distance 0.334 vs the constant
   0.355 child units. Déjà View's inputs help the fine stage a little; the oracle parents carry most of the gain, which is why
   the coarse stage decides issue #69.
+
+## E69f plan: the coarse stage, which voxels hold surface, from Déjà View alone (issue #69, 02.12.2026)
+- **Why:** E69e's fine stage only places points in oracle voxels (the voxels that hold a GT point). Issue #69 is decided by
+  the chain coarse -> fine against E27a on val (Chamfer, `cloud_eval`): Déjà View 5.102, density filter 3.817,
+  flag-refine-filter 3.669 cm. This entry climbs the coarse stage alone; the chain is a later entry.
+- **Frame, grid, target:** E69e's (Déjà View's raw-ray points in its own frame, min-max box, 192 voxels on the longest side,
+  dims multiples of 4). A voxel is occupied iff it holds a GT point of the 20 views at full size: exactly E69e's parents
+  (tested), a fixed label, so BCE reaches 0 at the target.
+- **Input per voxel:** E69e's 20 statistics of its Déjà View points; a voxel without a point gets the empty statistics.
+- **Measured before any training** (dev + val, 14 scenes, `occ_base` on the caches):
+  - Déjà View's own voxels as the prediction: F1 0.19-0.68 (bedroom 0.566), precision 0.15-0.54, recall 0.27-0.92. Twice as
+    many Déjà View voxels as GT voxels; 8-73 % of GT voxels hold no Déjà View point.
+  - Those GT voxels without a point have the inputs of empty space, so no per-voxel model can find them: on dev, 0.7-7.3 %
+    of GT voxels are more than 1 voxel from any Déjà View voxel and none is more than 21. A convolutional net whose receptive
+    field reaches 21 voxels sees a Déjà View voxel from every GT voxel.
+- **Model (rung 0):** a 3D U-Net (Çiçek et al. 2016), 2 downsamplings (the dims allow 2 without padding), widths 8/16/32,
+  97,785 parameters, receptive field -25..+21 voxels (measured by the input gradient), no normalisation, ReLU, a logit per
+  voxel, bias at the occupancy rate; BCE over the full grid, mean; Adam 1e-3 constant, bf16 autocast, one scene per step.
+- **Rungs (`docs/experiments.md`; bars set now, not moved):**
+
+  | rung | do | pass | failure means |
+  |---|---|---|---|
+  | 0 setup | bedroom, 20 steps | runs end to end, loss falls from the target's entropy | code bug |
+  | 1 data | slices of inputs vs targets, statistics' ranges, figure | targets lie on the GT surface, inputs on Déjà View's | pipeline bug |
+  | 2 speed | `profile` on the bedroom and on the largest grid (ai_004_010, 5.0 M voxels) | < 1 s per step, fits in 7 GB (another job holds 2.5 GB) | fix first |
+  | 3 overfit 1 | bedroom only, full grid every step | train BCE <= 0.01 and F1 >= 0.99 at logit 0 | target, loss or optimiser bug, or capacity |
+  | 4 overfit dev | the 3 dev scenes | each scene BCE <= 0.01 and F1 >= 0.99; with every input set to empty, F1 falls below Déjà View's voxels' | the model ignores its inputs |
+  | 5 generalize | 5, 10, 40 train scenes (cached here), val 11 | val BCE below the constant predictor's and val F1 above Déjà View's voxels' (mean over val), improving with scenes | see the verdicts |
+
+- **On a failed rung:** at most 4 one-change diagnostics, each pre-registered here, then stop at the gate. Jobs <= 30 min,
+  one GPU, detached. Test is not touched (it was scored once on the fine stage, see the review above).

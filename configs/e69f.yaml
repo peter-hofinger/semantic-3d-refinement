@@ -1,0 +1,24 @@
+# E69f (issue #69): the coarse stage (`src/refinement/voxel_parents.py`), climbed through the ladder of
+# docs/experiments.md; a rung overrides the shared settings and names its scenes.
+# `uv run python -m experiments.scripts.e69f <command> configs/e69f.yaml ...`
+root: data/processed/hypersim
+views: views_n20_uniform_504
+backbone: dejaview_k16
+split_file: configs/hypersim.yaml
+output_dir: runs/e69f
+cache: e69f_r192   # <root>/<scene>/<cache>.npz: voxel inputs and occupied voxels in Deja View's frame
+
+resolution: 192   # E69e's grid: voxels along the longest side of the min-max box of the input points
+
+# rung 0: under 1 M parameters, no normalisation or dropout, Adam at a constant rate, no weight decay,
+# bf16 autocast
+width: 8          # first level; widths 8, 16, 32
+levels: 2         # downsamplings (E69e's dims are multiples of 4)
+lr: 1.0e-3
+seed: 0
+recompute: false  # gradient checkpointing per block: same gradients, less memory
+eval_every: 100   # steps between full-grid scores
+
+rungs:
+  # rung 0: the bedroom end to end, a few steps
+  setup: {train: [ai_006_007_cam_00], steps: 20, eval_every: 10}

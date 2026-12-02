@@ -1,0 +1,190 @@
+"""Occupancy of the voxel grid from Deja View's points (issue #69, E69f).
+
+The coarse stage of issue #69's generator: it predicts which voxels hold surface, so the
+fine stage (`voxel_children`, trained on oracle voxels) can place points inside them
+without the ground truth. Frame and grid are the fine stage's (`grid_of` on Deja View's
+raw-ray points in its own frame), so the two stages chain voxel for voxel.
+
+Target: a voxel is occupied iff it holds a GT point (every pixel of the 20 views at full
+size, in Deja View's frame), exactly the fine stage's oracle parents. It is a fixed
+binary label, so BCE reaches 0 at the target.
+
+Input per voxel: the 20 statistics of its Deja View points (`voxel_stats`); a voxel
+without a point gets the empty statistics (empty flag 1, the rest 0). Deja View's
+voxels alone hold 52-92 % of the GT voxels on dev and val; the rest have no point, and
+their inputs equal those of the empty space around them, so no per-voxel model can find
+them: only the neighbourhood can. Hence a convolutional net over the grid.
+
+Model: a 3D U-Net (Ronneberger et al. 2015; Cicek et al. 2016) without normalisation:
+per level two 3x3x3 convolutions with ReLU, a stride-2 convolution down, a stride-2
+transposed convolution up, skip concatenation, a 1x1x1 convolution to one logit per
+voxel. Loss: BCE over every voxel of the grid, mean; the logit's bias starts at the
+occupancy rate. Probabilities stay calibrated; the threshold that turns them into
+parents is chosen on dev.
+"""
+
+import dataclasses
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch import Tensor, nn
+from torch.nn import functional as F  # noqa: N812 - PyTorch's convention
+from torch.utils.checkpoint import checkpoint
+
+from src.refinement.voxel_children import (
+    STATS,
+    child_targets,
+    flat,
+    grid_of,
+    voxel_of,
+    voxel_stats,
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class ParentScene:
+    """One scene's voxel inputs (Deja View's voxels only) and occupied voxels."""
+
+    lo: Tensor  # (3,) float64 grid corner, Deja View's frame
+    cell: float  # voxel side
+    dims: tuple[int, int, int]
+    align: Tensor  # (4, 4) float64 Deja View -> GT frame, s R | t
+    voxels: Tensor  # (N,) sorted flat index of every voxel holding a Deja View point
+    stats: Tensor  # (N, 20) their statistics
+    parents: Tensor  # (G,) sorted flat index of every voxel holding a GT point
+
+
+def build_parents(  # noqa: PLR0913, PLR0917 - the arrays of one scene, named
+    points: np.ndarray, view: np.ndarray, color: np.ndarray, log_conf: np.ndarray,
+    rays: np.ndarray, gt: np.ndarray, align: np.ndarray, *, resolution: int,
+) -> ParentScene:  # fmt: skip
+    """Grid, inputs and target of one scene; points and gt in Deja View's frame."""
+    assert points.shape == color.shape == rays.shape and gt.shape[1] == 3  # noqa: PLR2004
+    lo, cell, dims = grid_of(points, resolution)
+    g = (points - lo) / cell
+    conf = (log_conf - log_conf.mean()) / log_conf.std()
+    voxels = np.unique(flat(voxel_of(g, dims), dims))
+    stats = voxel_stats(g, view, color, conf, rays, voxels, dims, int(view.max()) + 1)
+    parents = child_targets((gt - lo) / cell, dims)[0]
+    assert not stats[:, 1].any()
+    return ParentScene(
+        torch.from_numpy(lo),
+        cell,
+        dims,
+        torch.from_numpy(align),
+        torch.from_numpy(voxels),
+        torch.from_numpy(stats),
+        torch.from_numpy(parents),
+    )
+
+
+def save_parents(scene: ParentScene, path: Path) -> None:
+    """Write a scene as one npz."""
+    np.savez(
+        path,
+        **{
+            f.name: np.asarray(getattr(scene, f.name))
+            for f in dataclasses.fields(ParentScene)
+        },
+    )
+
+
+def load_parents(path: Path) -> ParentScene:
+    """Read a scene written by `save_parents`."""
+    with np.load(path) as z:
+        return ParentScene(
+            **{
+                f.name: torch.from_numpy(z[f.name])
+                for f in dataclasses.fields(ParentScene)
+                if f.name not in {"cell", "dims"}
+            },
+            cell=float(z["cell"]),
+            dims=tuple(int(d) for d in z["dims"]),
+        )
+
+
+def dense_inputs(scene: ParentScene, device: torch.device) -> Tensor:
+    """Statistics of every voxel (1, 20, X, Y, Z); empty voxels flag 1, rest 0."""
+    x = torch.zeros(STATS, int(np.prod(scene.dims)), device=device)
+    x[1] = 1
+    x[:, scene.voxels.to(device)] = scene.stats.to(device).T
+    return x.view(1, STATS, *scene.dims)
+
+
+def dense_target(scene: ParentScene, device: torch.device) -> Tensor:
+    """Occupancy of every voxel (1, 1, X, Y, Z) as 0. / 1."""
+    y = torch.zeros(int(np.prod(scene.dims)), device=device)
+    y[scene.parents.to(device)] = 1
+    return y.view(1, 1, *scene.dims)
+
+
+def block(c_in: int, c_out: int) -> nn.Sequential:
+    """Two 3x3x3 convolutions, each followed by a ReLU."""
+    return nn.Sequential(
+        nn.Conv3d(c_in, c_out, 3, padding=1),
+        nn.ReLU(),
+        nn.Conv3d(c_out, c_out, 3, padding=1),
+        nn.ReLU(),
+    )
+
+
+class UNet3d(nn.Module):
+    """3D U-Net: `levels` downsamplings, widths `width` * 2^level, a logit per voxel."""
+
+    def __init__(self, width: int, levels: int, *, recompute: bool = False) -> None:
+        """Width of the first level, number of downsamplings, gradient checkpointing."""
+        super().__init__()
+        w = [width * 2**i for i in range(levels + 1)]
+        self.enc = nn.ModuleList(
+            [block(STATS, w[0])] + [block(w[i], w[i + 1]) for i in range(levels)]
+        )
+        self.down = nn.ModuleList(
+            [nn.Conv3d(w[i], w[i], 3, stride=2, padding=1) for i in range(levels)]
+        )
+        self.up = nn.ModuleList(
+            [nn.ConvTranspose3d(w[i + 1], w[i], 2, stride=2) for i in range(levels)]
+        )
+        self.dec = nn.ModuleList([block(2 * w[i], w[i]) for i in range(levels)])
+        self.head = nn.Conv3d(w[0], 1, 1)
+        self.levels, self.recompute = levels, recompute
+
+    def run(self, layer: nn.Module, x: Tensor) -> Tensor:
+        """Apply a layer, recomputing its activations in the backward pass if asked."""
+        if self.recompute and self.training:
+            return checkpoint(layer, x, use_reentrant=False)
+        return layer(x)
+
+    def forward(self, x: Tensor) -> Tensor:
+        """Logits (1, 1, X, Y, Z) of inputs (1, 20, X, Y, Z), each side k 2^levels."""
+        assert x.ndim == 5 and x.shape[1] == STATS  # noqa: PLR2004
+        assert all(d % 2**self.levels == 0 for d in x.shape[2:]), x.shape
+        skips = []
+        for i in range(self.levels):
+            x = self.run(self.enc[i], x)
+            skips.append(x)
+            x = F.relu(self.down[i](x))
+        x = self.run(self.enc[self.levels], x)
+        for i in reversed(range(self.levels)):
+            x = self.run(self.dec[i], torch.cat([F.relu(self.up[i](x)), skips[i]], 1))
+        return self.head(x).float()
+
+
+def init_bias(model: UNet3d, rate: float) -> None:
+    """Start the logit at the occupancy rate: the first loss is the target's entropy."""
+    assert 0 < rate < 1
+    nn.init.constant_(model.head.bias, float(np.log(rate / (1 - rate))))
+
+
+def scores(logit: Tensor, target: Tensor, threshold: float = 0.0) -> dict[str, float]:
+    """BCE (nats) and precision, recall, F1 of the voxels with logit > threshold."""
+    assert logit.shape == target.shape
+    pred, true = logit > threshold, target > 0.5  # noqa: PLR2004
+    tp = float((pred & true).sum())
+    n_pred, n_true = float(pred.sum()), float(true.sum())
+    return {
+        "bce": float(F.binary_cross_entropy_with_logits(logit, target)),
+        "precision": tp / max(n_pred, 1),
+        "recall": tp / max(n_true, 1),
+        "f1": 2 * tp / max(n_pred + n_true, 1),
+    }

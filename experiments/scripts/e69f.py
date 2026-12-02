@@ -1,0 +1,205 @@
+"""E69f (issue #69): the coarse stage, `src/refinement/voxel_parents.py`.
+
+Any argument key=value overrides that setting of the config.
+`prep <cfg> <split|scene>...`  caches every scene's voxel inputs and occupied voxels (CPU)
+`baseline <cfg> <split|scene>...`  scores Deja View's own voxels as the prediction
+`profile <cfg> <scene>`        times input assembly, forward, backward and Adam (rung 2)
+`train <cfg> <rung>`           trains one rung; TensorBoard events, scores, config and
+                               model go to <output_dir>/<rung>/
+
+Same frame, grid and GT as E69e (`experiments/scripts/e69e.py`, `scene_arrays`).
+"""
+
+import json
+import random
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import yaml
+from torch.nn import functional as F  # noqa: N812
+from torch.utils.tensorboard import SummaryWriter
+
+from experiments.scripts.e69e import scale_of, scene_arrays, scenes_of
+from src.analysis.scene_eval import git_hash
+from src.refinement.voxel_parents import (
+    ParentScene,
+    UNet3d,
+    build_parents,
+    dense_inputs,
+    dense_target,
+    init_bias,
+    load_parents,
+    save_parents,
+    scores,
+)
+
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
+def prep_scene(cfg: dict, name: str) -> dict:
+    """Cache one scene; return its counts and timings."""
+    t0 = time.perf_counter()
+    scene = build_parents(**scene_arrays(cfg, name), resolution=cfg["resolution"])
+    save_parents(scene, Path(cfg["root"]) / name / f"{cfg['cache']}.npz")
+    voxels = int(np.prod(scene.dims))
+    return {
+        "scene": name,
+        "dims": list(scene.dims),
+        "cell_cm": 100 * scene.cell * scale_of(scene),
+        "dv_voxels": len(scene.voxels),
+        "gt_voxels": len(scene.parents),
+        "gt_rate": len(scene.parents) / voxels,
+        "seconds": time.perf_counter() - t0,
+    }
+
+
+def load(cfg: dict, name: str) -> ParentScene:
+    """Load a cached scene."""
+    return load_parents(Path(cfg["root"]) / name / f"{cfg['cache']}.npz")
+
+
+def baseline(cfg: dict, names: list[str]) -> None:
+    """Score 'occupied iff Deja View has a point in the voxel' on each scene."""
+    for name in names:
+        s = load(cfg, name)
+        y = dense_target(s, DEVICE)
+        rate = float(y.mean())
+        x = dense_inputs(s, DEVICE)
+        logit = torch.where(x[:, 1:2] > 0, -1.0, 1.0)
+        entropy = -(rate * np.log(rate) + (1 - rate) * np.log(1 - rate))
+        r = scores(logit, y) | {"bce": entropy}  # the constant predictor's loss
+        print(json.dumps({"scene": name, "rate": rate} | r), flush=True)
+
+
+def build_model(cfg: dict, rate: float) -> UNet3d:
+    """Build a config's U-Net, its logit at the occupancy rate."""
+    torch.manual_seed(cfg["seed"])
+    model = UNet3d(cfg["width"], cfg["levels"], recompute=cfg["recompute"])
+    init_bias(model, rate)
+    return model.to(DEVICE)
+
+
+def step_loss(model: UNet3d, scene: ParentScene) -> torch.Tensor:
+    """BCE of one scene's full grid."""
+    x, y = dense_inputs(scene, DEVICE), dense_target(scene, DEVICE)
+    with torch.autocast("cuda", torch.bfloat16, enabled=DEVICE.type == "cuda"):
+        logit = model(x)
+    return F.binary_cross_entropy_with_logits(logit, y)
+
+
+@torch.no_grad()
+def evaluate(model: UNet3d, scene: ParentScene) -> dict[str, float]:
+    """BCE, precision, recall and F1 at logit 0 on one scene's full grid."""
+    model.eval()
+    with torch.autocast("cuda", torch.bfloat16, enabled=DEVICE.type == "cuda"):
+        logit = model(dense_inputs(scene, DEVICE))
+    model.train()
+    return scores(logit, dense_target(scene, DEVICE))
+
+
+def profile(cfg: dict, name: str, steps: int = 12) -> None:
+    """Print the median time of each stage of a training step, and the peak memory."""
+    scene = load(cfg, name)
+    model = build_model(cfg, 0.03)
+    opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
+    times = {k: [] for k in ("inputs", "forward", "backward", "adam")}
+
+    def lap(key: str, t: float) -> float:
+        torch.cuda.synchronize()
+        now = time.perf_counter()
+        times[key].append(now - t)
+        return now
+
+    for _ in range(steps):
+        t = time.perf_counter()
+        x, y = dense_inputs(scene, DEVICE), dense_target(scene, DEVICE)
+        t = lap("inputs", t)
+        opt.zero_grad(set_to_none=True)
+        with torch.autocast("cuda", torch.bfloat16):
+            logit = model(x)
+        loss = F.binary_cross_entropy_with_logits(logit, y)
+        t = lap("forward", t)
+        loss.backward()
+        t = lap("backward", t)
+        opt.step()
+        lap("adam", t)
+    ms = {k: 1000 * float(np.median(v[2:])) for k, v in times.items()}
+    print(
+        json.dumps(
+            {"voxels": int(np.prod(scene.dims))}
+            | {f"{k}_ms": v for k, v in ms.items()}
+            | {"step_ms": sum(ms.values())}
+            | {"peak_gib": torch.cuda.max_memory_allocated() / 2**30}
+            | {"parameters": sum(p.numel() for p in model.parameters())}
+        )
+    )
+
+
+def train(cfg: dict, rung_name: str, overrides: dict) -> None:
+    """Train one rung, one scene's full grid per step; log every step."""
+    cfg = cfg | cfg["rungs"][rung_name] | overrides  # command line wins
+    out = Path(cfg["output_dir"]) / rung_name
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "config.yaml").write_text(
+        yaml.safe_dump({"config": cfg, "rung": rung_name, "git": git_hash()})
+    )
+    names = scenes_of(cfg, cfg["train"])
+    scenes = [load(cfg, n) for n in names]
+    rate = float(
+        np.mean([len(s.parents) / np.prod(s.dims) for s in scenes]),
+    )
+    model = build_model(cfg, rate)
+    opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
+    writer = SummaryWriter(out)
+    rng = random.Random(cfg["seed"])  # noqa: S311 - picks a scene, not a secret
+    n_params = sum(p.numel() for p in model.parameters())
+    print(f"{rung_name}: {len(names)} scenes, {n_params} parameters, rate {rate:.4f}")
+    log, t_start = [], time.perf_counter()
+    for step in range(cfg["steps"] + 1):
+        if step % cfg["eval_every"] == 0 or step == cfg["steps"]:
+            row = {"step": step, "seconds": time.perf_counter() - t_start}
+            for n, s in zip(names[:3], scenes[:3], strict=False):
+                row[n] = evaluate(model, s)
+                for k, v in row[n].items():
+                    writer.add_scalar(f"{k}/{n}", v, step)
+            log.append(row)
+            print(json.dumps(row), flush=True)
+        if step == cfg["steps"]:
+            break
+        opt.zero_grad(set_to_none=True)
+        loss = step_loss(model, rng.choice(scenes))
+        loss.backward()
+        opt.step()
+        writer.add_scalar("train/bce", float(loss.detach()), step)
+    writer.close()
+    torch.save(model.state_dict(), out / "model.pt")
+    (out / "scores.json").write_text(json.dumps(log, indent=1))
+
+
+def main() -> None:
+    """Dispatch a command; see the module docstring."""
+    command, cfg_path, *rest = sys.argv[1:]
+    cfg = yaml.safe_load(Path(cfg_path).read_text())
+    args = [a for a in rest if "=" not in a]
+    overrides = {  # key=value overrides a setting
+        k: yaml.safe_load(v) for k, v in (a.split("=", 1) for a in rest if "=" in a)
+    }
+    cfg |= overrides
+    if command == "prep":
+        for name in scenes_of(cfg, args):
+            print(json.dumps(prep_scene(cfg, name)), flush=True)
+    elif command == "baseline":
+        baseline(cfg, scenes_of(cfg, args))
+    elif command == "profile":
+        profile(cfg, args[0])
+    elif command == "train":
+        train(cfg, args[0], overrides)
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main()
