@@ -9279,3 +9279,20 @@ Interim entry: the check that the plan puts before any table.
   held out), dev, the dev choice once on val; SAGE rooms (#108) added to training once rendered.
 - **Smoke** (Mac, bedroom, 20 steps): reproduces E106a's bedroom numbers with SAM 3 prompts (a 0.871, b 0.705).
 - **Refuted if:** on val, l does not beat a (linked) by more than the scene spread with SAM 3 prompts.
+## E110a, rung 1: the bedroom fits only with SAM 3's target masks as input (issue #110, 02.12.2026)
+- **Setting:** trained and scored on the bedroom (`overfit`), scores as E106a at N = 20 (a linked, b carried, l
+  learned), 3080 and Mac MPS.
+- **Results** (mean IoU over all scored (object, source, target), GT / SAM 3 prompts):
+
+  | run | pairs x targets, steps | full-room loss | l | a | b |
+  |---|---|---|---|---|---|
+  | width 16 (16a91cd) | 60 x 6, 1500 | 0.326 | 0.730 / 0.748 | 0.815 / 0.871 | 0.685 / 0.705 |
+  | width 16, every pair (16a91cd) | 113 x 19, 5000 | 0.321 | 0.742 / 0.760 | | |
+  | width 32, every pair (Mac) | 113 x 19, 5000 | 0.328 | 0.737 / 0.757 | | |
+  | + SAM 3's target masks (78bc86e) | 113 x 19, 5000 | 0.209 | 0.848 / 0.864 | | |
+
+- Without SAM 3's masks the loss plateaus at 0.32-0.35 whatever the width: where the carried mask is empty or off,
+  the target image alone does not tell the net where the object ends. With the carried share per SAM 3 segment and
+  SAM 3's borders it passes the linked masks with GT prompts (0.848 vs 0.815) and reaches them with SAM 3 prompts
+  (0.864 vs 0.871). The untrained net reproduces b exactly in every run (the built-in check).
+- **Next:** rung 2, Hypersim train + train_extra (8 held out), dev.
