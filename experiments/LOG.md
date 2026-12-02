@@ -7928,3 +7928,22 @@ Where the entries break the rules they were given, the record stands as follows:
   - `gen_n40_wd`: AdamW's decoupled weight decay 0.1 (`AdamW` with decay 0 is the Adam of every earlier run, tested).
   - Hypothesis for each: val BCE turns up later and less, and the best checkpoint passes rung 5's bar on 40 scenes (val BCE
     < 0.1194 and val F1 > 0.395). Refuted if its best checkpoint misses either. Two diagnostics remain after these.
+- **Rung 5 diagnostics 1 and 2 result (`experiments/figures/e69f_curves_gen_n40_gen_n40_w4_gen_n40_wd.jpg`):**
+
+  | run | best val BCE (step) | its val P / R / F1 | val BCE at the end | val F1 range, steps 2000-20,000 |
+  |---|---|---|---|---|
+  | `gen_n40` (98 k) | 0.0624 (4000) | 0.686 / 0.249 / 0.362 | 0.106 | 0.36-0.46 |
+  | `gen_n40_w4` (26 k) | 0.0632 (4000) | 0.644 / 0.293 / **0.399** | 0.078 | 0.38-0.45 |
+  | `gen_n40_wd` (decay 0.1) | 0.0625 (2000) | 0.661 / 0.268 / 0.378 | 0.098 | 0.38-0.44 |
+
+  - Width 4: **confirmed by the letter, not in substance.** Its best checkpoint passes the 40-scene bar (BCE 0.0632 < 0.1194,
+    F1 0.399 > 0.395), but by 0.004 in F1, and the checkpoints' F1 jumps by 0.03-0.07 between evaluations, so that margin is noise.
+    The smaller model overfits less (val BCE 0.078 at the end against 0.106) but its best val BCE is no better.
+  - Weight decay: refuted (F1 0.378).
+  - **Reading:** none of the three fits the unseen scenes better than about BCE 0.062; at every checkpoint the val F1 (0.36-0.46)
+    stays near Déjà View's own voxels (0.395) while the train scenes reach 0.6-0.85. From 40 scenes the U-Net learns little that
+    transfers beyond keeping Déjà View's voxels. The rung's scaling clause (5 -> 10 -> 40) was not rerun at width 4.
+  - **Budget breach:** run in parallel, the two jobs took 1931 s and 1978 s (32-33 min each), over the 30-min limit; alone each
+    takes about 17 min.
+- **Gate:** rung 5 is not passed; two diagnostics remain. Next by `docs/experiments.md`'s order is more data (the 113
+  `train_extra` scenes need Déjà View's predictions first, a backbone job) or augmentation. Decision is Peter's.
