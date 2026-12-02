@@ -9047,3 +9047,33 @@ Interim entry: the check that the plan puts before any table.
   and replacing every pixel costs more than it gains. A per-region fit that always replaces is not the few-view
   fix. Not tested: deciding per tile whether to take MoGe-3's depth (e.g. by Déjà View's confidence or the fit's
   residual), and other single-image models (DepthPro, #102). Test not touched.
+
+## Plan: E104b = choosing per tile between Déjà View's depth and E104a's MoGe-3 fit (issue #104, 02.12.2026)
+- **Why:** E104a: MoGe-3 fitted per 4 x 4 tile removes most of Déjà View's error where Déjà View breaks at 4 views
+  (bedroom 9.21 -> 6.26 cm, val 009_009 39.53 -> 30.47) and adds error elsewhere (val median 6.71 -> 7.40). Taking
+  the fit only on the tiles where Déjà View is wrong would keep the first and drop the second. Before building a
+  trust signal, its ceiling: the selection made with GT.
+- **Setting:** `experiments/scripts/e104b_select.py` + `configs/e104b_select.yaml`, on E104a's inputs (E101a's
+  nested subsets N = 2, 4, 7, 13, 20, MoGe-3 caches, scoring of views 0 + 19 each under its own Sim(3), protocol
+  alignment decides, interior reported). Candidates per pixel: Déjà View's depth and E104a's dev choice (MoGe-3 per
+  4 x 4 tile, no guard), unchanged. A selector takes one candidate per 4 x 4 tile (the fit's own tiles; one change).
+  - Oracle selection (GT, the ceiling of any rule on these tiles): per tile the candidate whose mean point error
+    (cm, the error map under the scored alignment) is lower; then rescored.
+  - Fit residual (no GT): per tile the median relative change of inverse depth the fit makes, |d_DV / d_fit - 1|,
+    over MoGe-3's valid pixels; the fit is taken where it exceeds a threshold τ in {inf, 0.10, 0.05, 0.03, 0.02,
+    0.01, 0} (inf = Déjà View, 0 = E104a's arm). Says where the two disagree, not who is right: the hypothesis is
+    that at few views large disagreement means Déjà View broke.
+  - Normal agreement (no GT, no threshold): per tile the candidate whose normals (central differences through Déjà
+    View's pinhole) have the lower median angle to DSINE's (E101a's sliced caches, sign-agnostic).
+  - References in the same run: Déjà View, E104a's fit, the oracle per-tile refit (`grid_affine`).
+- **Choice rule (dev, then fixed):** τ with the lowest mean dev Chamfer at N = 4, protocol alignment; a τ within
+  0.01 cm of an earlier one in the order above (closer to Déjà View) loses to it. Val checks it, test not touched.
+- **Prediction / refuted if:** (1) the oracle selection does not lower the val median at N = 4 below Déjà View's
+  (6.71 cm) by at least 0.5 cm or is not lower on a majority of val scenes: then no trust signal on these tiles is
+  worth building. (2) A signal fails if it does not recover at least half of the oracle selection's gain over Déjà
+  View (dev mean at N = 4), or is not lower than Déjà View on 2 / 3 dev scenes and on the val median at N = 4.
+  Checks (`tests/test_e104b_select.py`): identical candidates give the identity under every selector; the oracle
+  recovers a known tile assignment; the residual rule at τ = 0 / inf returns the fit / Déjà View; the normal rule
+  picks the candidate that matches the reference normals on a synthetic tilted tile. The Déjà View and fit arms must
+  reproduce E104a's numbers.
+- **Cost:** no new model runs; scoring ~10 arms, about 5 min dev and 15 min val on the 3080.

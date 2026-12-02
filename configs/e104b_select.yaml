@@ -1,0 +1,13 @@
+# E104b (issue #104): per 4 x 4 tile, Déjà View's depth or E104a's MoGe-3 fit,
+# experiments/scripts/e104b_select.py. Subsets, candidates and scoring are E104a's.
+eval: configs/eval_hypersim.yaml
+ladder: [2, 4, 7, 13, 20]          # E101a's nested subsets of the 20 cached views
+core: [0, 19]                      # the scored views, in every subset
+edge_radius: 2                     # px the GT depth edges are dilated by (interior pixels)
+structure: [wall, floor, ceiling]  # GT classes of the structure region
+figure: {scene: ai_006_007_cam_00, view: 0}  # bedroom, a presentation view in the core
+region: 4x4                        # E104a's dev choice; the selection tiles are the fit's tiles
+guard: null                        # E104a's dev choice: no guard
+taus: [.inf, 0.10, 0.05, 0.03, 0.02, 0.01, 0]  # fit where the tile's residual exceeds τ; dev picks one
+score_align: [all, interior]       # all = protocol (decides), interior = E101f's
+affine: {rounds: 5, min_pixels: 100, fit: interior}  # the oracle per-tile refit, as E101e/f
