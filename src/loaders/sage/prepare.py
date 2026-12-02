@@ -18,7 +18,9 @@ import itertools
 import json
 import logging
 import os
+import sys
 import time
+import traceback
 import zlib
 from pathlib import Path
 
@@ -108,7 +110,7 @@ def prepare_room(cfg: SageConfig, folder: Path) -> tuple[Views, GroundTruth, dic
     return views, gt, sage, f"{device} ({stages})"
 
 
-def main() -> None:
+def prepare_rooms() -> None:
     """Prepare every downloaded room of `rooms.txt`; a room that fails is logged."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("configs/sage.yaml"))
@@ -127,7 +129,7 @@ def main() -> None:
         start = time.perf_counter()
         try:
             views, gt, sage, device = prepare_room(cfg, cfg.raw_root / name)
-        except (ValueError, OSError) as err:
+        except (ValueError, OSError, RuntimeError) as err:  # RuntimeError: GPU memory
             log.error("%s: not prepared: %s", name, err)  # noqa: TRY400
             continue
         path = output_path(cfg, name)
@@ -148,10 +150,23 @@ def main() -> None:
             100 * (ids == NO_MESH).mean(),
             len(np.unique(ids[(ids >= 0) & (ids < STUFF_BASE)])),
         )
-    logging.shutdown()
-    # bpy's teardown can spin for minutes after the last room (3080: 9+ min at 70% CPU
-    # after two rooms, not reproduced by a bare render); every file is closed by now
-    os._exit(0)
+
+
+def main() -> None:
+    """Run `prepare_rooms` and leave without bpy's teardown, also after an error."""
+    code = 0
+    try:
+        prepare_rooms()
+    except BaseException:  # noqa: BLE001  reported, then the hard exit below
+        traceback.print_exc()
+        code = 1
+    finally:
+        logging.shutdown()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        # bpy's teardown can spin for minutes (3080: 9+ min at 70% CPU after two rooms,
+        # not reproduced by a bare render); every file is closed by now
+        os._exit(code)
 
 
 if __name__ == "__main__":
