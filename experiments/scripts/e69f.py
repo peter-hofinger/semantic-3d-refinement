@@ -218,6 +218,13 @@ def train(cfg: dict, rung_name: str, overrides: dict) -> None:
         betas=cfg["betas"],
         weight_decay=cfg["weight_decay"],
     )
+    schedule = torch.optim.lr_scheduler.LambdaLR(
+        opt,
+        {
+            "constant": lambda _: 1.0,
+            "cosine": lambda t: 0.5 * (1 + np.cos(np.pi * t / cfg["steps"])),
+        }[cfg["lr_schedule"]],
+    )
     writer = SummaryWriter(out)
     rng = random.Random(cfg["seed"])  # noqa: S311 - picks a scene, not a secret
     n_params = sum(p.numel() for p in model.parameters())
@@ -245,14 +252,19 @@ def train(cfg: dict, rung_name: str, overrides: dict) -> None:
         if step == cfg["steps"]:
             break
         opt.zero_grad(set_to_none=True)
-        sym = None
-        if cfg["augment"]:  # one of the cube's 48 symmetries; val is never augmented
-            perm = tuple(rng.sample(range(3), 3))
-            sym = (perm, tuple(rng.choice((-1, 1)) for _ in range(3)))
-        loss = step_loss(model, rng.choice(scenes), sym)
-        loss.backward()
+        total = 0.0
+        for _ in range(cfg["batch"]):  # the step's gradient is the mean over scenes
+            sym = None
+            if cfg["augment"]:  # one of the cube's 48 symmetries; val never is
+                perm = tuple(rng.sample(range(3), 3))
+                sym = (perm, tuple(rng.choice((-1, 1)) for _ in range(3)))
+            loss = step_loss(model, rng.choice(scenes), sym) / cfg["batch"]
+            loss.backward()
+            total += float(loss.detach())
         opt.step()
-        writer.add_scalar("train/bce", float(loss.detach()), step)
+        schedule.step()
+        writer.add_scalar("train/bce", total, step)
+        writer.add_scalar("train/lr", schedule.get_last_lr()[0], step)
         if val and step % cfg["val_every"] == 0:
             writer.add_scalar("val/bce", evaluate(model, rng.choice(val))["bce"], step)
     writer.close()

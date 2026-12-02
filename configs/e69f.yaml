@@ -17,6 +17,8 @@ levels: 2         # downsamplings (E69e's dims are multiples of 4)
 lr: 1.0e-3
 betas: [0.9, 0.999]   # Adam's defaults
 weight_decay: 0.0     # AdamW's decoupled decay (Loshchilov & Hutter 2019); 0 is Adam
+lr_schedule: constant   # or cosine: lr (1 + cos(pi step / steps)) / 2, to 0 at the end (Loshchilov & Hutter 2017)
+batch: 1          # scenes per step; their gradients are averaged
 seed: 0
 recompute: false  # gradient checkpointing per block: same gradients, less memory
 eval_every: 100   # steps between full-grid scores
@@ -48,3 +50,5 @@ rungs:
   # why gen_n40_aug stalls: rung 3 under the 48 symmetries, and the 40 scenes at width 16 (382 k parameters)
   overfit1_aug: {train: [ai_006_007_cam_00], steps: 15000, eval_every: 500, betas: [0.9, 0.95], augment: true}
   gen_n40_aug_w16: {train: [train], count: 40, val: [val], steps: 15000, eval_every: 1500, betas: [0.9, 0.95], augment: true, width: 16}
+  # optimiser diagnostic: gen_n40_aug with 8 scenes per step and a cosine decay (Peter, 02.12.); 0.5 s per step, 3000 steps
+  gen_n40_aug_b8: {train: [train], count: 40, val: [val], steps: 3000, eval_every: 300, betas: [0.9, 0.95], augment: true, batch: 8, lr_schedule: cosine}

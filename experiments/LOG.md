@@ -7984,3 +7984,10 @@ Where the entries break the rules they were given, the record stands as follows:
     optimiser (one scene per step at a constant 1e-3) or the inputs' information on unseen scenes (Déjà View's median error, about
     4.7 cm, against 5-17 cm voxels).
   - **Budget breach:** both jobs, in parallel, ran 34-35 min, over the 30-min limit; jobs now run one at a time.
+- **Optimiser diagnostic plan (`gen_n40_aug_b8`), agreed with Peter (02.12.2026):** `gen_n40_aug` with the gradient accumulated
+  over 8 scenes per step (each scene forward and backward on its own, gradients averaged, one AdamW step: a virtual batch of 8 at one
+  scene's memory) and a cosine decay of the rate from 1e-3 to 0 (Loshchilov & Hutter 2017). Two changes on purpose: both test one
+  suspect, the optimiser's noise; LR decay comes before rung 5 passes, against `docs/experiments.md`, with Peter's OK. 3000 steps
+  (24,000 scene passes against 20,000), about 25 min alone. Hypothesis: the stall at val BCE 0.061 was the optimiser: train BCE
+  falls below the 0.036-0.048 plateau and best val BCE below 0.058. Refuted if best val BCE stays >= 0.058: then the limit is
+  the inputs' information on unseen scenes, not training.
