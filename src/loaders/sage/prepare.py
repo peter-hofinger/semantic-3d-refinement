@@ -6,8 +6,9 @@ description per instance) into <output_root>/<room>/. The views are `num_frames`
 poses evenly spaced along the kit's planned path of `path_frames` poses, seeded per
 room. A room
 already written is skipped, so a run can be resumed; `--shard i/n` splits the rooms
-over n processes (one GPU each). `sage-splits` writes the split file once the
-backbone has run.
+over n processes (one GPU each), and a `--reverse` process can meet a forward one in
+the middle (one room rendered twice at most, identically). `sage-splits` writes the
+split file once the backbone has run.
 """
 
 from __future__ import annotations
@@ -113,12 +114,14 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=Path("configs/sage.yaml"))
     parser.add_argument("--limit", type=int, help="only the first rooms (smoke runs)")
     parser.add_argument("--shard", default="0/1", help="i/n: every n-th room from i")
+    parser.add_argument("--reverse", action="store_true", help="last room first")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     cfg = load_config(args.config)
     names = (cfg.raw_root / "rooms.txt").read_text().split()
     i, n = map(int, args.shard.split("/"))
-    for name in names[: args.limit][i::n]:
+    todo = names[: args.limit][i::n]
+    for name in todo[::-1] if args.reverse else todo:
         if done(cfg, name):
             continue
         start = time.perf_counter()
