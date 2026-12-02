@@ -6,6 +6,8 @@ Any argument key=value overrides that setting of the config.
 `profile <cfg> <scene>`        times input assembly, forward, backward and Adam (rung 2)
 `train <cfg> <rung>`           trains one rung; TensorBoard events, scores, config and
                                model go to <output_dir>/<rung>/
+`ablate <cfg> <rung>`          scores a trained rung on its scenes as is, with every input
+                               empty, and Deja View's own voxels (rung 4's input test)
 
 Same frame, grid and GT as E69e (`experiments/scripts/e69e.py`, `scene_arrays`).
 """
@@ -91,13 +93,44 @@ def step_loss(model: UNet3d, scene: ParentScene) -> torch.Tensor:
 
 
 @torch.no_grad()
-def evaluate(model: UNet3d, scene: ParentScene) -> dict[str, float]:
-    """BCE, precision, recall and F1 at logit 0 on one scene's full grid."""
+def evaluate(
+    model: UNet3d, scene: ParentScene, *, empty: bool = False
+) -> dict[str, float]:
+    """BCE, precision, recall and F1 at logit 0 on one scene's full grid.
+
+    `empty` gives every voxel the inputs of empty space (empty flag 1, the rest 0).
+    """
+    x = dense_inputs(scene, DEVICE)
+    if empty:
+        x.zero_()
+        x[:, 1] = 1
     model.eval()
     with torch.autocast("cuda", torch.bfloat16, enabled=DEVICE.type == "cuda"):
-        logit = model(dense_inputs(scene, DEVICE))
+        logit = model(x)
     model.train()
     return scores(logit, dense_target(scene, DEVICE))
+
+
+def ablate(cfg: dict, rung_name: str, overrides: dict) -> None:
+    """Score a trained rung's model on its scenes: as is, empty inputs, Deja View."""
+    cfg = cfg | cfg["rungs"][rung_name] | overrides
+    out = Path(cfg["output_dir"]) / rung_name
+    model = build_model(cfg, 0.5)
+    model.load_state_dict(torch.load(out / "model.pt", map_location=DEVICE))
+    rows = []
+    for name in scenes_of(cfg, cfg["train"]):
+        s = load(cfg, name)
+        dv = torch.where(dense_inputs(s, DEVICE)[:, 1:2] > 0, -1.0, 1.0)
+        rows.append(
+            {
+                "scene": name,
+                "model": evaluate(model, s),
+                "empty_inputs": evaluate(model, s, empty=True),
+                "deja_view_voxels": scores(dv, dense_target(s, DEVICE)),
+            }
+        )
+        print(json.dumps(rows[-1]), flush=True)
+    (out / "ablate.json").write_text(json.dumps(rows, indent=1))
 
 
 def profile(cfg: dict, name: str, steps: int = 12) -> None:
@@ -197,6 +230,8 @@ def main() -> None:
         profile(cfg, args[0])
     elif command == "train":
         train(cfg, args[0], overrides)
+    elif command == "ablate":
+        ablate(cfg, args[0], overrides)
     else:
         raise SystemExit(__doc__)
 
