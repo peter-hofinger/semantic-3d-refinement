@@ -9209,3 +9209,27 @@ Interim entry: the check that the plan puts before any table.
   benchmark, not a method; the numbers go next to Hypersim's (Deja View val 5.102 cm).
 - **Compute:** 3080 (the cluster had all 4 GPUs taken and about 30 jobs queued on 02.12): pre-flight 10 rooms took
   about 1 min per room; about 5 h in all.
+## E108a: Hypersim's baselines on 101 SAGE-10k rooms -> the same picture as Hypersim: nothing beats Deja View, segments change nothing (issue #108, 03.12.2026)
+- **Commits:** ae40e2b (plan, configs), 9d8abcd (`--reverse`: a second renderer from the last room), ec13589 (a GPU
+  error skips the room, the process always leaves without bpy's teardown; the first reverse renderer died of a CUDA
+  out-of-memory error with Peter's training on the same GPU). 3080; `experiments/results/e108a.txt`.
+- **Pipeline:** download 24 min, render 96 min (two renderers, 170 rooms, about 50-90 s each with the GPU shared),
+  Deja View 17 min, splits 3 min, SAM 3 32 min, DSINE 7 min, scoring 48 min. 101 of 170 rooms usable (59%, as the
+  pre-flight's 6 of 10): 91 train, 10 val; the 69 skipped are listed in `data/processed/sage/skipped.yaml`.
+- **Results** (Chamfer, cm; mean over rooms, train's mean pulled up by one room at 49.7 cm, median 1.48):
+
+  | variant | train (91) | val (10) | val: better than Deja View |
+  |---|---|---|---|
+  | Deja View | 2.703 | 1.393 | - |
+  | joint refiner, SAM 3 segments | 2.793 | 1.457 | 0 of 10 |
+  | joint refiner, no segments | 2.817 | 1.468 | 0 of 10 |
+  | joint refiner, GT segments | 2.796 | 1.458 | 0 of 10 |
+  | density filter 0.5, no ids / SAM 3 / GT | 2.743 / 2.747 / 2.743 | 1.417 / 1.418 / 1.417 | 3 of 10 |
+
+  Labels (SAM 3 + linking, NYU40 classes): val mIoU 0.196, PQ 0.177, AP 0.255 (Hypersim val: 0.349 / 0.258 / 0.345).
+- **Reading:** as on Hypersim, the refiner trades completeness for accuracy (val accuracy 1.66 -> 1.57 cm,
+  completeness 1.13 -> 1.34 cm) and loses on Chamfer in every val room; segments move it by 0.01 cm, GT segments no
+  more than SAM 3's. The filter gives the same numbers with any ids. SAGE's rooms are closer-up than Hypersim's
+  (Deja View val 1.39 cm against 5.10), and SAM 3's labels are weaker on them.
+- **Conclusion:** the second dataset confirms that our refiner and filter do not beat Deja View and that semantics
+  do not change them. The split and caches are on the 3080 (`data/processed/sage`) for #110 and later work.
