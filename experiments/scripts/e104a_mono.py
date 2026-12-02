@@ -295,18 +295,94 @@ def table(run_dir: Path) -> None:
             )
 
 
+def figure(dev_dir: Path, val_dir: Path, path: Path) -> None:
+    """Draw N = 4 error maps per arm and Chamfer against N (figure scene, val median)."""
+    import matplotlib as mpl  # noqa: PLC0415
+
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    dev = yaml.safe_load((dev_dir / "run.yaml").read_text(encoding="utf-8"))
+    val = yaml.safe_load((val_dir / "run.yaml").read_text(encoding="utf-8"))
+    arrays = np.load(dev_dir / "results.npz")
+    cfg = dev["config"]
+    ladder, align = cfg["ladder"], f"align_{cfg['score_align'][0]}"
+    _, chosen = select(dev, dev["splits"]["dev"], 4, cfg["score_align"][0])
+    arms = {
+        "dejaview": "Déjà View depth",
+        chosen: "MoGe-3 fitted per "
+        + chosen.replace("_goff", " tile, no guard").replace("_g", " tile, guard ")
+        + " (dev choice)",
+        "oracle_tile": "oracle: Déjà View refit per tile on GT",
+    }
+    maps = [arrays[f"{k}_error_n4"] for k in arms]
+    top = float(np.nanpercentile(maps[0], 95))
+    fig = plt.figure(figsize=(13, 8.4), layout="constrained")
+    grid = fig.add_gridspec(2, 3, height_ratios=[1, 1.1])
+    shown = []
+    for i, (m, title) in enumerate(zip(maps, arms.values(), strict=True)):
+        ax = fig.add_subplot(grid[0, i])
+        im = ax.imshow(m, cmap="magma", vmin=0, vmax=top)
+        ax.set_title(f"N = 4: {title}", fontsize=9)
+        ax.axis("off")
+        shown.append(ax)
+    fig.colorbar(
+        im, ax=shown, shrink=0.8, label="point error after the view's Sim(3) (cm)"
+    )
+    scene = cfg["figure"]["scene"]
+    panels = [
+        (f"{scene.removesuffix('_cam_00')} (bedroom)", dev, [scene]),
+        (f"val median, {len(val['splits']['val'])} scenes", val, val["splits"]["val"]),
+    ]
+    bottom = grid[1, :].subgridspec(1, 2, wspace=0.2)
+    for col, (title, run, scenes) in enumerate(panels):
+        ax = fig.add_subplot(bottom[0, col])
+        for key, label in arms.items():
+            ax.plot(
+                ladder,
+                [
+                    np.median(
+                        [run["scenes"][s][n][align][key]["chamfer_cm"] for s in scenes]
+                    )
+                    for n in ladder
+                ],
+                marker="o",
+                label=label,
+            )
+        ax.set_xscale("log")
+        ax.minorticks_off()
+        ax.set_xticks(ladder, [str(n) for n in ladder])
+        ax.set_ylim(0, None)
+        ax.set_xlabel("views given to Déjà View")
+        ax.set_ylabel("Chamfer, views 0 + 19 (cm)")
+        ax.set_title(title, fontsize=9)
+        ax.legend(fontsize=7)
+    fig.suptitle(
+        f"E104a: MoGe-3's depth fitted onto Déjà View's. Top: {scene} view "
+        f"{cfg['figure']['view']} at 4 views, same pixels and colour scale.\n"
+        "Bottom: Chamfer against the number of views (protocol alignment)."
+    )
+    fig.savefig(path, dpi=100, pil_kwargs={"quality": 90})
+    print(f"wrote {path}")
+
+
 def main() -> None:
-    """Run E104a, or print a finished run."""
+    """Run E104a, or print or draw finished runs."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--cfg", type=Path, default=Path("configs/e104a_mono.yaml"))
     parser.add_argument("--splits", nargs="+", default=["dev"])
     parser.add_argument("--table", type=Path, help="a finished run to print")
+    parser.add_argument(
+        "--figure", type=Path, nargs=2, help="finished dev and val runs"
+    )
     parser.add_argument(
         "--root", type=Path, help="scene folder holding E101a's subsets"
     )
     args = parser.parse_args()
     if args.table is not None:
         table(args.table)
+    elif args.figure is not None:
+        figure(*args.figure, Path("experiments/figures/e104a_mono.jpg"))
     else:
         run(args.cfg, args.splits, args.root)
 

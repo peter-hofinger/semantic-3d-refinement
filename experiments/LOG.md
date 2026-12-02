@@ -9006,3 +9006,44 @@ Interim entry: the check that the plan puts before any table.
   Déjà View arm must reproduce E101e's / E101f's `per_view` scores.
 - **Cost:** MoGe-3 196 s for 14 scenes x 20 views in E20a (3080), 46 views per scene here: about 8 min; scoring
   about 7 min per split.
+
+## E104a: MoGe-3's shape fitted onto Déjà View per image region -> refuted: the dev choice (4 x 4 tiles, no guard) beats Déjà View at 4 views on 1 / 3 dev and 3 / 11 val scenes; val median 7.40 vs 6.71 cm (issue #104, 02.12.2026)
+- **Commit:** 27a5002, 3080, clean tree: `runs/e104a_mono-20261202-112101` (dev), `-112626` (val);
+  `experiments/results/e104a_{dev,val}.txt`, `experiments/figures/e104a_mono.jpg` (drawn at the commit that
+  reports this). MoGe-3 ran 447 s for the 70 subsets (644 images); fusion 6 / 22 s, scoring 309 / 1119 s (dev / val).
+  The Déjà View arm reproduces E101e's `per_view` (protocol) and E101f's (interior) N = 4 scores to the last digit
+  shown (bedroom 9.21 / 9.09 cm).
+- **Step 0** (median relative depth error, one scale per view, views 0 | 19): MoGe-3's does not change with N
+  (bedroom 0.058 | 0.008 at every N), Déjà View's falls with N (bedroom view 0: 0.106, 0.026, 0.030, 0.019, 0.012
+  at N = 2-20). At N = 4 MoGe-3 is below Déjà View on view 19 of 2 / 3 dev scenes (bedroom 0.008 vs 0.015, 044_001
+  0.007 vs 0.013), so the stop rule did not trigger; on most views of every split Déjà View is still the lower one at
+  N = 4, and the few-view error barely moves this median (bedroom view 0: 0.026 at N = 4 with 9.21 cm Chamfer).
+- **Dev choice** (rule fixed in the plan, protocol alignment, mean of the 3 dev scenes at N = 4): step 1, guard 10 %:
+  per view 9.12, 2 x 2 10.23, 4 x 4 8.93, 100 px 9.07 cm -> 4 x 4; step 2 at 4 x 4: guard 10 % 8.93, 30 % 9.17,
+  off 8.43 -> no guard. Déjà View's mean is 8.57.
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own Sim(3), N = 4; interior alignment in brackets):
+
+  | | Déjà View | MoGe-3 per 4 x 4 tile, no guard | oracle per-tile refit (GT) |
+  |---|---|---|---|
+  | dev 010_007 | 4.49 (4.54) | 5.82 (5.80) | 2.72 (2.70) |
+  | dev 006_007 (bedroom) | 9.21 (9.09) | 6.26 (6.13) | 2.28 (2.17) |
+  | dev 044_001 | 12.01 (11.75) | 13.23 (12.99) | 8.86 (8.77) |
+  | val, 11 scenes, median | 6.71 (6.60) | 7.40 (6.77) | 5.05 (4.87) |
+
+  Val scenes where the fit is lower at N = 4: 004_010 -0.38, 005_005 -0.22, 009_009 -9.06 cm (39.53 -> 30.47); it
+  is higher on 8, up to +2.16 (009_007) and +2.15 (044_003). Against N (val, median of the per-scene differences
+  to Déjà View): N = 2 -0.26 (lower on 8 / 11), N = 4 +0.30, 7 +0.73, 13 +1.08, 20 +1.07 cm; on dev at N = 2 it is
+  not lower on any scene. No arm of the 12 has a val median below Déjà View's at N = 4 under the protocol alignment
+  (best 100 px, guard 10 %: 7.19); under the interior alignment one does (100 px, guard 30 %: 6.47 vs 6.60), which
+  the dev rule did not choose and which is not taken from val.
+- **Prediction:** refuted. The dev-chosen arm is lower than Déjà View at N = 4 on 1 / 3 dev scenes (rule: 2 / 3) and
+  not on the val median (7.40 vs 6.71 cm). No crossover N above 2; at N = 20 it is worse, as in E20a.
+- **Figure:** bedroom view 0 at N = 4. The fit removes most of Déjà View's ~60-90 cm error on the left and right
+  walls; a strip on the right wall stays, and tile seams show. Bottom: on the bedroom the fit lies
+  between Déjà View and the oracle at N = 4 only; on the val median it lies above Déjà View at every N but 2.
+- **Conclusion:** where Déjà View breaks badly at few views (bedroom, val 009_009), MoGe-3's shape scaled per tile
+  removes a large part of the error (bedroom 9.21 -> 6.26 cm, oracle 2.28); elsewhere MoGe-3's own shape error
+  (0.4-6 % median relative, 11 % on 004_004 view 19, constant in N) is larger than what Déjà View loses at 4 views,
+  and replacing every pixel costs more than it gains. A per-region fit that always replaces is not the few-view
+  fix. Not tested: deciding per tile whether to take MoGe-3's depth (e.g. by Déjà View's confidence or the fit's
+  residual), and other single-image models (DepthPro, #102). Test not touched.
