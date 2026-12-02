@@ -6,7 +6,10 @@ the 5% depth check fails. Here a small U-Net (Ronneberger et al. 2015) re-cuts t
 carried mask on the target view. Per target pixel it sees the target image, the carried
 and conflict masks and Deja View's log depth (relative to the view's median) and log
 confidence (`features`); it predicts the logit that the pixel shows the object. Trained
-on GT objects with BCE + soft Dice over the pixels with GT geometry.
+on GT objects with BCE + soft Dice over the pixels with GT geometry. With SAM 3's
+per-view masks of the target (`segments`) it also sees where SAM 3 cut the target: each
+SAM 3 segment filled with the share of it the carried mask covers, and the borders
+between segments, the outline evidence that #29's linked masks have and the depth lacks.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from torch import Tensor, nn
 from torch.nn import functional as F  # noqa: N812
 
 CHANNELS = 7  # RGB, carried, conflict, log relative depth, log confidence
+SAM3_CHANNELS = 2  # with `segments`: carried share per SAM 3 segment, SAM 3 borders
 MULTIPLE = 8  # three poolings: inputs are padded to a multiple of 8
 
 
@@ -48,6 +52,23 @@ def features(
     return out
 
 
+def segment_channels(segments: np.ndarray, carried: np.ndarray) -> np.ndarray:
+    """Return the carried share of each SAM 3 segment (0 off them) and their borders."""
+    assert segments.shape == carried.shape, (segments.shape, carried.shape)  # noqa: S101
+    ids = np.where(segments >= 0, segments, -1).astype(np.int64)
+    labels, inverse = np.unique(ids, return_inverse=True)
+    inverse = inverse.reshape(ids.shape)
+    area = np.bincount(inverse.ravel(), minlength=len(labels))
+    hit = np.bincount(inverse.ravel(), weights=carried.ravel(), minlength=len(labels))
+    share = np.where(labels >= 0, hit / np.maximum(area, 1), 0.0)[inverse]
+    edge = np.zeros(ids.shape, dtype=bool)
+    edge[:, 1:] |= ids[:, 1:] != ids[:, :-1]
+    edge[:, :-1] |= ids[:, :-1] != ids[:, 1:]
+    edge[1:] |= ids[1:] != ids[:-1]
+    edge[:-1] |= ids[:-1] != ids[1:]
+    return np.stack([share, edge]).astype(np.float32)
+
+
 def block(cin: int, cout: int) -> nn.Sequential:
     """Two 3x3 convolutions with group norm and ReLU."""
     return nn.Sequential(
@@ -63,12 +84,13 @@ def block(cin: int, cout: int) -> nn.Sequential:
 class PropagationNet(nn.Module):
     """A three-level U-Net from `features` to one mask logit per pixel."""
 
-    def __init__(self, width: int = 16) -> None:
-        """Widths width, 2, 4 and 8 times width from the top to the bottleneck."""
+    def __init__(self, width: int = 16, *, sam3: bool = False) -> None:
+        """Widths width, 2, 4 and 8 times width; `sam3`: inputs with `segments`."""
         super().__init__()
+        self.channels = CHANNELS + (SAM3_CHANNELS if sam3 else 0)
         w = [width, 2 * width, 4 * width, 8 * width]
         self.down = nn.ModuleList(
-            [block(CHANNELS, w[0]), block(w[0], w[1]), block(w[1], w[2])]
+            [block(self.channels, w[0]), block(w[0], w[1]), block(w[1], w[2])]
         )
         self.bottom = block(w[2], w[3])
         self.up = nn.ModuleList([block(w[3] + w[2], w[2]), block(w[2] + w[1], w[1]),
@@ -81,7 +103,7 @@ class PropagationNet(nn.Module):
 
     def forward(self, x: Tensor) -> Tensor:
         """Logits (B, H, W) of (B, CHANNELS, H, W) inputs, any H, W."""
-        assert x.ndim == 4 and x.shape[1] == CHANNELS, x.shape  # noqa: S101, PT018, PLR2004
+        assert x.ndim == 4 and x.shape[1] == self.channels, x.shape  # noqa: S101, PT018, PLR2004
         h, w = x.shape[-2:]
         ph, pw = -h % MULTIPLE, -w % MULTIPLE
         y = F.pad(x, (0, pw, 0, ph), mode="replicate")

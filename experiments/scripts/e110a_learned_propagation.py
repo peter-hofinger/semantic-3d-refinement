@@ -38,7 +38,12 @@ from src.loaders.views import Views
 from src.segmentation.base import Segmentation
 from src.segmentation.linked import working_associator
 from src.segmentation.propagate import carry_mask
-from src.segmentation.propagation_net import PropagationNet, features, loss
+from src.segmentation.propagation_net import (
+    PropagationNet,
+    features,
+    loss,
+    segment_channels,
+)
 
 ARMS = ("a", "b", "l")
 PROMPTS = ("gt", "sam3")
@@ -52,6 +57,7 @@ class SceneArrays:
     depth: np.ndarray  # (V, H, W) float32
     conf: np.ndarray  # (V, H, W) float32
     valid: np.ndarray  # (V, H, W) bool, GT geometry
+    segments: np.ndarray | None  # (V, H, W) SAM 3's per-view masks, with `sam3_input`
 
 
 def load(raw: dict, scene: str) -> tuple[Views, GroundTruth, Geometry, Segmentation]:
@@ -61,11 +67,24 @@ def load(raw: dict, scene: str) -> tuple[Views, GroundTruth, Geometry, Segmentat
     return views, gt, Geometry.load(p["geometry"]), Segmentation.load(p["masks"])
 
 
-def arrays(views: Views, gt: GroundTruth, geometry: Geometry) -> SceneArrays:
+def arrays(
+    views: Views, gt: GroundTruth, geometry: Geometry, masks: Segmentation, cfg: dict
+) -> SceneArrays:
     """Collect the arrays every sample of a scene shares."""
     return SceneArrays(views.images, geometry.depth.astype(np.float32),
                        geometry.confidence.astype(np.float32),
-                       gt.instance_ids != NO_MESH)  # fmt: skip
+                       gt.instance_ids != NO_MESH,
+                       masks.instance_ids if cfg.get("sam3_input") else None)  # fmt: skip
+
+
+def view_inputs(
+    a: SceneArrays, t: int, carried: np.ndarray, conflict: np.ndarray
+) -> np.ndarray:
+    """Return the net's inputs for target view t, with SAM 3's channels if kept."""
+    x = features(a.images[t], carried, conflict, a.depth[t], a.conf[t])
+    if a.segments is None:
+        return x
+    return np.concatenate([x, segment_channels(a.segments[t], carried)])
 
 
 def samples(
@@ -103,7 +122,7 @@ def batch(
         w = a.depth.shape[-1]
         carried, conflict, truth = (np.unpackbits(p, axis=-1, count=w).astype(bool)
                                     for p in packed)  # fmt: skip
-        x = features(a.images[t], carried, conflict, a.depth[t], a.conf[t])
+        x = view_inputs(a, t, carried, conflict)
         y, v = truth, a.valid[t]
         if crop is not None:
             h0 = rng.integers(0, x.shape[1] - crop[0] + 1)
@@ -124,8 +143,8 @@ def dataset(raw: dict, scenes: list[str], cfg: dict, seed: int) -> tuple[list, l
     rng = np.random.default_rng(seed)
     data, items = [], []
     for i, scene in enumerate(scenes):
-        views, gt, geometry, _ = load(raw, scene)
-        data.append(arrays(views, gt, geometry))
+        views, gt, geometry, masks = load(raw, scene)
+        data.append(arrays(views, gt, geometry, masks, cfg))
         items += samples(i, gt, geometry, cfg, rng)
     return data, items
 
@@ -152,7 +171,7 @@ def train(cfg: dict, raw: dict, train: list[str], held: list[str], out: Path) ->
     hdata, hitems = dataset(raw, held, cfg, cfg["seed"] + 1)
     print(f"{len(items)} train samples from {len(train)} scenes, {len(hitems)} held out",
           flush=True)  # fmt: skip
-    net = PropagationNet(cfg["width"]).to(device)
+    net = PropagationNet(cfg["width"], sam3=cfg.get("sam3_input", False)).to(device)
     opt = torch.optim.AdamW(net.parameters(), lr=cfg["lr"], weight_decay=1e-4)
     rng = np.random.default_rng(cfg["seed"])
     best = mean_loss(net, hdata, hitems, device)
@@ -184,7 +203,7 @@ def evaluate(raw: dict, scene: str, cfg: dict, net: PropagationNet,
     """E106a's record per prompt kind for arms a, b and l on one scene."""
     views, gt, geometry, masks = load(raw, scene)
     linked = working_associator().associate(masks, geometry)
-    a = arrays(views, gt, geometry)
+    a = arrays(views, gt, geometry, masks, cfg)
     num, h, w = gt.instance_ids.shape
     found = objects(gt, cfg["min_share"])
     rec = {}
@@ -206,8 +225,7 @@ def evaluate(raw: dict, scene: str, cfg: dict, net: PropagationNet,
             big = carried.sum(axis=(1, 2)) >= cfg["min_pixels"]
             carried &= big[:, None, None]
             targets = [t for t in range(num) if t != s]
-            x = np.stack([features(a.images[t], carried[t], conflict[t], a.depth[t],
-                                   a.conf[t]) for t in targets])  # fmt: skip
+            x = np.stack([view_inputs(a, t, carried[t], conflict[t]) for t in targets])
             logits = torch.cat([net(torch.from_numpy(x[k:k + 8]).to(device)).cpu()
                                 for k in range(0, len(x), 8)])  # fmt: skip
             learned = (logits > 0).numpy() & big[targets][:, None, None]
@@ -257,7 +275,11 @@ def main() -> None:
         held = scenes[-cfg["held_out"] :]
         net_path = train(cfg, raw, scenes[: -cfg["held_out"]], held, out)
     device = best_device()
-    net = PropagationNet(cfg["width"]).to(device).eval()
+    net = (
+        PropagationNet(cfg["width"], sam3=cfg.get("sam3_input", False))
+        .to(device)
+        .eval()
+    )
     if net_path is not None:
         net.load_state_dict(torch.load(net_path, map_location=device))
     results = {}

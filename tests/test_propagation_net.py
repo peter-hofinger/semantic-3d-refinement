@@ -3,7 +3,13 @@
 import numpy as np
 import torch
 
-from src.segmentation.propagation_net import CHANNELS, PropagationNet, features, loss
+from src.segmentation.propagation_net import (
+    CHANNELS,
+    PropagationNet,
+    features,
+    loss,
+    segment_channels,
+)
 
 
 def inputs(h: int, w: int, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -58,3 +64,23 @@ def test_loss_is_low_for_a_confident_right_answer_and_trains() -> None:
         value.backward()
         opt.step()
     assert value.item() < 0.5 * first
+
+
+def test_sam3_channels_fill_segments_by_their_carried_share() -> None:
+    seg = np.full((4, 6), -1)
+    seg[:, :3] = 7
+    carried = np.zeros((4, 6), dtype=bool)
+    carried[:2, :3] = True  # half of segment 7
+    share, edge = segment_channels(seg, carried)
+    np.testing.assert_allclose(share[:, :3], 0.5)
+    np.testing.assert_allclose(share[:, 3:], 0.0)  # no segment
+    assert edge[:, 2:4].all()
+    assert not edge[:, 0].any()
+    torch.manual_seed(0)
+    net = PropagationNet(width=8, sam3=True).eval()
+    x, carried = inputs(20, 28)
+    rng = np.random.default_rng(1)
+    extra = segment_channels(rng.integers(-1, 4, (20, 28)), carried)
+    with torch.no_grad():
+        logits = net(torch.from_numpy(np.concatenate([x, extra]))[None])[0]
+    np.testing.assert_array_equal(logits.numpy() > 0, carried)
