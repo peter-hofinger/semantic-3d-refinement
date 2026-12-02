@@ -9,7 +9,8 @@ train_splits: [train, train_extra]
 held_out: 8          # the last train scenes: model selection, as E41b
 pairs: 20            # (source view, object) pairs per train scene
 targets: 4           # target views per pair
-width: 16            # U-Net base width (about 0.47 M parameters)
+width: 16            # U-Net base width (about 0.47 M parameters); 32 fits the bedroom no better (rung 1b)
+sam3_input: true     # SAM 3's target masks as input: without them the bedroom does not fit (rung 1c)
 crop: [192, 256]
 batch: 16
 lr: 1.0e-3
@@ -17,4 +18,4 @@ steps: 6000
 every: 500           # held-out loss every this many steps
 seed: 0
 overfit_scene: ai_006_007_cam_00   # rung 1: the bedroom, trained and scored on itself
-overfit: {pairs: 60, targets: 6, steps: 1500, every: 250}
+overfit: {pairs: 1000, targets: 19, steps: 5000, every: 500}   # every pair and target of the bedroom
