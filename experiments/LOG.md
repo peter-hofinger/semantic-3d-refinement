@@ -9296,3 +9296,25 @@ Interim entry: the check that the plan puts before any table.
   SAM 3's borders it passes the linked masks with GT prompts (0.848 vs 0.815) and reaches them with SAM 3 prompts
   (0.864 vs 0.871). The untrained net reproduces b exactly in every run (the built-in check).
 - **Next:** rung 2, Hypersim train + train_extra (8 held out), dev.
+## E110a, rung 2: trained on Hypersim's train rooms -> refuted with SAM 3 prompts (val 0.822 vs linked 0.836), but with GT prompts it beats linking on 9 of 11 val scenes (0.805 vs 0.717) (issue #110, 02.12.2026)
+- **Setting:** `configs/e110a.yaml` at 8053689 (SAM 3 input, width 16), 10,484 samples from 145 train + train_extra
+  scenes, 640 from the 8 held out; held-out loss 0.847 (step 0) -> 0.405 (step 5000, kept). 3080, 21 min of
+  training after 23 min of loading; dev and val scored once with the kept net, nothing chosen on dev.
+  `experiments/results/e110a_rung2.txt`.
+- **Results** (mean over scenes of the mean IoU per scene; per-scene l - a with range):
+
+  | prompt | split | a: linked | b: carried | l: learned | l - a | l better |
+  |---|---|---|---|---|---|---|
+  | SAM 3 mask | dev | 0.855 | 0.703 | 0.846 | -0.009 (-0.056 to +0.050) | 1 of 3 |
+  | SAM 3 mask | val | 0.836 | 0.654 | 0.822 | -0.015 (-0.077 to +0.040) | 3 of 11 |
+  | GT mask | dev | 0.801 | 0.710 | 0.847 | +0.046 (-0.012 to +0.133) | 2 of 3 |
+  | GT mask | val | 0.717 | 0.659 | 0.805 | +0.088 (-0.012 to +0.254) | 9 of 11 |
+
+- The net always beats the carried mask alone (+0.15 to +0.17 on val). With SAM 3's own mask as the prompt it does
+  not beat linking: the linked masks are built from the same SAM 3 masks in every view, so propagation adds
+  nothing they lack. With a correct prompt (GT) the linked masks lose wherever SAM 3 splits or merges the object
+  (ai_009_007: 0.499 -> 0.753, ai_044_003: 0.508 -> 0.740), and the net does not inherit those errors.
+- **Conclusion:** refuted by the plan's rule (SAM 3 prompts). The positive half answers the 26 Nov feedback's case,
+  propagating one user-given mask to every view: there the learned propagation beats SAM 3 + linking by 0.09 IoU on
+  val. Next: SAGE rooms (#108) in training, and rough prompts (a dilated or eroded GT mask) to test how much prompt
+  quality it needs. Test not touched.

@@ -1,0 +1,31 @@
+E110a (issue #110), rung 2: PropagationNet with SAM 3 input, trained on Hypersim train + train_extra (145 scenes, 8 held out), net from runs/e110a-20261202-224112 (git 8053689), 3080.
+Mean IoU over all scored (object, source, target) per scene, N = 20; a linked, b carried, l learned; gt / sam3: prompt mask.
+
+dev ai_010_007_cam_00 gt: a 0.858  b 0.690  l 0.846
+dev ai_010_007_cam_00 sam3: a 0.893  b 0.670  l 0.837
+dev ai_006_007_cam_00 gt: a 0.815  b 0.685  l 0.831
+dev ai_006_007_cam_00 sam3: a 0.871  b 0.705  l 0.852
+dev ai_044_001_cam_00 gt: a 0.730  b 0.756  l 0.863
+dev ai_044_001_cam_00 sam3: a 0.800  b 0.735  l 0.850
+val ai_003_010_cam_00 gt: a 0.881  b 0.693  l 0.878
+val ai_003_010_cam_00 sam3: a 0.906  b 0.679  l 0.882
+val ai_004_003_cam_00 gt: a 0.880  b 0.682  l 0.868
+val ai_004_003_cam_00 sam3: a 0.916  b 0.678  l 0.872
+val ai_004_004_cam_00 gt: a 0.718  b 0.599  l 0.744
+val ai_004_004_cam_00 sam3: a 0.867  b 0.611  l 0.790
+val ai_004_010_cam_00 gt: a 0.846  b 0.652  l 0.902
+val ai_004_010_cam_00 sam3: a 0.912  b 0.639  l 0.908
+val ai_005_005_cam_00 gt: a 0.607  b 0.658  l 0.727
+val ai_005_005_cam_00 sam3: a 0.714  b 0.607  l 0.721
+val ai_007_001_cam_00 gt: a 0.707  b 0.713  l 0.837
+val ai_007_001_cam_00 sam3: a 0.854  b 0.713  l 0.847
+val ai_009_007_cam_00 gt: a 0.499  b 0.590  l 0.753
+val ai_009_007_cam_00 sam3: a 0.840  b 0.716  l 0.880
+val ai_009_009_cam_00 gt: a 0.661  b 0.607  l 0.767
+val ai_009_009_cam_00 sam3: a 0.790  b 0.597  l 0.783
+val ai_031_004_cam_00 gt: a 0.825  b 0.749  l 0.864
+val ai_031_004_cam_00 sam3: a 0.872  b 0.749  l 0.856
+val ai_044_003_cam_01 gt: a 0.508  b 0.667  l 0.740
+val ai_044_003_cam_01 sam3: a 0.734  b 0.583  l 0.735
+val ai_050_002_cam_00 gt: a 0.755  b 0.644  l 0.774
+val ai_050_002_cam_00 sam3: a 0.796  b 0.618  l 0.766
