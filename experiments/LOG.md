@@ -7845,3 +7845,19 @@ Where the entries break the rules they were given, the record stands as follows:
 
 - **On a failed rung:** at most 4 one-change diagnostics, each pre-registered here, then stop at the gate. Jobs <= 30 min,
   one GPU, detached. Test is not touched (it was scored once on the fine stage, see the review above).
+
+## E69f, rungs 0-3 (bedroom, RTX 3080, 02.12.2026)
+- **Rung 0, passed:** 97,785 parameters; the first BCE 0.1221 equals the target's entropy (0.1220 at rate 0.0264); 0.080 after
+  20 steps.
+- **Rung 1, passed** (`experiments/figures/e69f_data.jpg`): Déjà View's voxels lie on the GT walls with floaters inside the room;
+  thin parts and occluded objects are GT only; every statistic in its expected range, no Déjà View voxel flagged empty.
+- **Rung 2, passed:** 54 ms per step on the bedroom (2.64 M voxels, 0.83 GiB peak), 102 ms on the largest grid (ai_004_010,
+  5.00 M voxels, 1.57 GiB).
+- **Rung 3 (`overfit1`, 5000 steps, 272 s, `experiments/figures/e69f_curves_overfit1.jpg`): not passed at the end.** BCE
+  0.1221 -> 0.0071 (step 1000) -> 0.0012 (step 4000) -> 0.0021 (5000); F1 0.945 -> 0.994 (step 4000) -> 0.987 (5000), under the
+  0.99 bar. Precision and recall move together (0.987 / 0.987). The train curve falls to 1e-3 between spikes every 300-500 steps
+  (to 1e-2-3e-2) that each set F1 back, as Adam at a constant 1e-3 does on an unnormalised net. Targets, loss and optimiser fit:
+  no bug, but the end of the run is the score.
+- **Rung 3 diagnostic 1 plan (`overfit1_lr3e4`), one change, the optimiser's step:** lr 1e-3 -> 3e-4, run 10,000 steps (a third of
+  the rate needs more steps to reach the same point; 9 min). Hypothesis: the spikes are the step size, so the curve falls without
+  them and ends at BCE <= 0.01 and F1 >= 0.99. Refuted if the last score misses either, or if spikes of the same size remain.

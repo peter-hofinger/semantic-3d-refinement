@@ -22,3 +22,7 @@ eval_every: 100   # steps between full-grid scores
 rungs:
   # rung 0: the bedroom end to end, a few steps
   setup: {train: [ai_006_007_cam_00], steps: 20, eval_every: 10}
+  # rung 3: the bedroom's full grid every step (54 ms per step, rung 2)
+  overfit1: {train: [ai_006_007_cam_00], steps: 5000, eval_every: 250}
+  # rung-3 diagnostic 1: a third of the rate against the spikes of overfit1
+  overfit1_lr3e4: {train: [ai_006_007_cam_00], steps: 10000, eval_every: 500, lr: 3.0e-4}
