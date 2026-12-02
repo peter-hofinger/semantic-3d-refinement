@@ -9233,3 +9233,14 @@ Interim entry: the check that the plan puts before any table.
   (Deja View val 1.39 cm against 5.10), and SAM 3's labels are weaker on them.
 - **Conclusion:** the second dataset confirms that our refiner and filter do not beat Deja View and that semantics
   do not change them. The split and caches are on the 3080 (`data/processed/sage`) for #110 and later work.
+## Plan: E109a = tighten SAM 3's mask borders by a vote of the other views (issue #109, 02.12.2026)
+- **Why:** E59a's oracle that leaves 2 px around every border out of the score lifts val PQ 0.258 -> 0.362, and
+  autoresearch (#102) found edge snapping guided by GT instances far ahead of predicted masks (0.928 vs 0.979).
+- **Setting:** E83b's best labels (fallback catch-all prompts, merge 0.3, absorb 0.5:0.1 into things). Border pixels
+  within r px of a label change take the label their matches in the other views name (`find_matches`, 4 neighbour
+  views, depths agreeing), if at least m views agree and they are a majority (`src/segmentation/borders.py`).
+  Grid r in {0, 1, 2, 3}, m in {1, 2, 3} on dev, the best PQ (ties: boundary F) once on val.
+  `experiments/scripts/e109a_borders.py`; scores: `label_metrics` at the GT pixels and a boundary F-score at 2 px.
+- **Smoke** (bedroom): boundary F 0.756 -> 0.768 at r 1, m 2, PQ flat (0.389 -> 0.388), mIoU 0.409 -> 0.390; 2.2% of
+  pixels change.
+- **Refuted if:** on val, PQ and boundary F do not both rise by more than the scene spread of the difference.
