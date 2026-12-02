@@ -7861,3 +7861,11 @@ Where the entries break the rules they were given, the record stands as follows:
 - **Rung 3 diagnostic 1 plan (`overfit1_lr3e4`), one change, the optimiser's step:** lr 1e-3 -> 3e-4, run 10,000 steps (a third of
   the rate needs more steps to reach the same point; 9 min). Hypothesis: the spikes are the step size, so the curve falls without
   them and ends at BCE <= 0.01 and F1 >= 0.99. Refuted if the last score misses either, or if spikes of the same size remain.
+- **Rung 3 diagnostic 1 result (`overfit1_lr3e4`, 542 s): refuted.** BCE 0.0153 (step 1000) -> 0.0036 (8500) -> 0.0084 (9000, a spike)
+  -> 0.0028 (10,000); F1 0.875 -> 0.975 -> 0.934 -> 0.981 at the end, under 0.99. The spikes are smaller (train BCE 2e-2 at most) but
+  remain, and the slower rate needs about twice the steps for the same loss. The step size alone is not the cause.
+- **Rung 3 diagnostic 2 plan (`overfit1_b095`), one change against `overfit1`:** Adam's beta2 0.999 -> 0.95 at lr 1e-3, 5000 steps.
+  Loss spikes under Adam come from a second-moment estimate that lags a sudden larger gradient, so the step is too big for one
+  update (Wortsman et al. 2023, "Small-scale proxies for large-scale Transformer training instabilities"); a 20-step memory
+  instead of 1000 tracks the gradient. Hypothesis: the spikes vanish and the run ends at BCE <= 0.01 and F1 >= 0.99. Refuted
+  if the last score misses either.
