@@ -7881,3 +7881,10 @@ Where the entries break the rules they were given, the record stands as follows:
   constant rate with vanishing gradients), and two full-grid scores dip (F1 0.955 at 10,500, 0.999 at 13,500); every score from
   step 11,500 on is >= 0.999. The first 5000 steps differ from `overfit1_b095` in the third decimal (cuDNN's 3D convolutions are not
   deterministic). Rung 3 needed beta2 0.95 and 15,000 steps; both carry to rung 4.
+
+## E69f, rung 4 plan (`overfit_dev`, 02.12.2026)
+- **Run:** the 3 dev scenes (ai_010_007, ai_006_007, ai_044_001), one scene's full grid per step, rung 3's settings (98 k
+  parameters, lr 1e-3, beta2 0.95), 45,000 steps (15,000 per scene, as rung 3 needed), about 40 min in one job (allowed by Peter).
+- **Bar (from the plan above, not moved):** at the end, every dev scene has full-grid BCE <= 0.01 and F1 >= 0.99 at logit 0; and
+  with every input set to empty (empty flag 1, the rest 0) each scene's F1 falls below that of Déjà View's own voxels
+  (0.682 / 0.566 / 0.516). Refuted if any scene misses either.
