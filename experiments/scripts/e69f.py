@@ -6,6 +6,10 @@ Any argument key=value overrides that setting of the config.
 `profile <cfg> <scene>`        times input assembly, forward, backward and Adam (rung 2)
 `train <cfg> <rung>`           trains one rung; TensorBoard events, scores, config and
                                model go to <output_dir>/<rung>/
+`clouds <cfg> <rung> <split|scene>...`  writes per scene the clouds of the coarse stage
+                               alone (`cloud_eval`'s `cloud` files): Deja View's points in the
+                               predicted voxels, and those plus the centre of every predicted
+                               voxel without a point
 `ablate <cfg> <rung>`          scores a trained rung on its scenes as is, with every input
                                empty, and Deja View's own voxels (rung 4's input test)
 
@@ -26,6 +30,8 @@ from torch.utils.tensorboard import SummaryWriter
 
 from experiments.scripts.e69e import scale_of, scene_arrays, scenes_of
 from src.analysis.scene_eval import git_hash
+from src.geometry import Geometry
+from src.refinement.voxel_children import flat, unflat, voxel_of
 from src.refinement.voxel_parents import (
     ParentScene,
     UNet3d,
@@ -272,6 +278,45 @@ def train(cfg: dict, rung_name: str, overrides: dict) -> None:
     (out / "scores.json").write_text(json.dumps(log, indent=1))
 
 
+@torch.no_grad()
+def clouds(cfg: dict, rung_name: str, names: list[str]) -> None:
+    """Write the coarse stage's two clouds per scene, in Deja View's frame."""
+    cfg = cfg | cfg["rungs"][rung_name]
+    out = Path(cfg["output_dir"]) / rung_name
+    model = build_model(cfg, 0.5)
+    model.load_state_dict(torch.load(out / "best_model.pt", map_location=DEVICE))
+    model.eval()
+    for name in names:
+        s = load(cfg, name)
+        folder = Path(cfg["root"]) / name
+        geo = Geometry.load(folder / f"{cfg['backbone']}_{cfg['views']}.npz")
+        assert geo.ray_origins is not None
+        assert geo.ray_directions is not None
+        raw = geo.ray_origins + geo.depth[..., None] * geo.ray_directions
+        raw = raw.reshape(-1, 3).astype(np.float64)
+        with torch.autocast("cuda", torch.bfloat16, enabled=DEVICE.type == "cuda"):
+            logit = model(dense_inputs(s, DEVICE))
+        kept = (logit.reshape(-1) > 0).cpu().numpy()
+        g = (raw - s.lo.numpy()) / s.cell
+        index = flat(voxel_of(g, s.dims), s.dims)
+        inside = raw[kept[index]]
+        empty = np.setdiff1d(np.flatnonzero(kept), s.voxels.numpy())
+        centres = s.lo.numpy() + s.cell * (unflat(empty, s.dims) + 0.5)
+        both = np.concatenate([inside, centres])
+        for tag, cloud in (("kept", inside), ("filled", both)):
+            np.savez(
+                folder / f"e69f-{rung_name}-{tag}_{cfg['views']}_cloud.npz",
+                points=cloud.astype(np.float32),
+            )
+        print(
+            json.dumps(
+                {"scene": name, "pixels": len(raw), "kept": len(inside)}
+                | {"centres": len(centres), "voxels": int(kept.sum())}
+            ),
+            flush=True,
+        )
+
+
 def main() -> None:
     """Dispatch a command; see the module docstring."""
     command, cfg_path, *rest = sys.argv[1:]
@@ -290,6 +335,8 @@ def main() -> None:
         profile(cfg, args[0])
     elif command == "train":
         train(cfg, args[0], overrides)
+    elif command == "clouds":
+        clouds(cfg, args[0], scenes_of(cfg, args[1:]))
     elif command == "ablate":
         ablate(cfg, args[0], overrides)
     else:

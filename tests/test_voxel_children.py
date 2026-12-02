@@ -12,7 +12,7 @@ from torch.nn import functional as F  # noqa: N812
 from src.refinement import voxel_children as vc
 
 
-def toy_scene(seed: int = 0) -> vc.ChildScene:
+def toy_scene(seed: int = 0, parents: np.ndarray | None = None) -> vc.ChildScene:
     """A noisy plane of input points from 3 views and a GT plane slightly above it."""
     rng = np.random.default_rng(seed)
     n = 6000
@@ -30,6 +30,7 @@ def toy_scene(seed: int = 0) -> vc.ChildScene:
         gt,
         np.eye(4),
         resolution=16,
+        parents=parents,
     )
 
 
@@ -536,3 +537,13 @@ def test_generate_threshold_and_min_per_parent() -> None:
     assert len(out_mpp1) == len(scene.parents)
     out_low = vc.generate(stub, scene, budget=500_000, threshold=-1.0, min_per_parent=0)
     assert len(out_low) == len(scene.parents)
+
+
+def test_given_parents_replace_the_oracle_and_keep_their_targets() -> None:
+    oracle = toy_scene()
+    given = oracle.parents.sort().values.numpy()[::2]
+    s = toy_scene(parents=given)
+    assert set(s.parents.tolist()) == set(given.tolist())
+    keep = np.isin(oracle.keys.numpy() // vc.CHILDREN, given)
+    assert torch.equal(s.keys, oracle.keys[keep])
+    assert torch.equal(s.targets, oracle.targets[keep])

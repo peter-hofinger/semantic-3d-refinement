@@ -1,0 +1,14 @@
+# E69f (issue #69): the coarse stage alone as a cloud, scored in 3D (src/analysis/cloud_eval.py) on val against
+# Deja View (E27a's protocol: views, backbone, segmentation as experiments/configs/e27a.yaml)
+output_dir: runs
+root: data/processed/hypersim
+dataset: configs/hypersim.yaml
+views: views_n20_uniform_504
+backbone: dejaview_k16
+segmentation: sam3image-nyu40-t0.3
+vocabulary: hypersim
+aggregated: [val]
+variants:
+  - {name: Déjà View, kind: pixels}
+  - {name: "coarse stage, Déjà View's points in predicted voxels", kind: cloud, file: e69f-gen_n40_aug-kept}
+  - {name: "coarse stage, plus centres of predicted voxels without a point", kind: cloud, file: e69f-gen_n40_aug-filled}

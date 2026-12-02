@@ -7991,3 +7991,26 @@ Where the entries break the rules they were given, the record stands as follows:
   (24,000 scene passes against 20,000), about 25 min alone. Hypothesis: the stall at val BCE 0.061 was the optimiser: train BCE
   falls below the 0.036-0.048 plateau and best val BCE below 0.058. Refuted if best val BCE stays >= 0.058: then the limit is
   the inputs' information on unseen scenes, not training.
+- **Optimiser diagnostic result (`gen_n40_aug_b8`, 1544 s): refuted.** Best val BCE 0.0612 (steps 2700-3000), val F1 0.41-0.47; the
+  train scenes stay at BCE 0.037-0.045 under 8-scene batches and a cosine decay to 0. The stall is not the optimiser's noise; with
+  size also ruled out, the limit is what Déjà View's inputs tell about unseen scenes at this resolution. Rung 5 is not passed.
+- **The coarse stage alone, scored as a cloud (`configs/e69f_cloud_eval.yaml`, `cloud_eval`, val, 11 scenes, `gen_n40_aug`'s best
+  checkpoint, logit 0):** Déjà View's points in the predicted voxels: accuracy 3.818, completeness 9.783, Chamfer 6.801 cm; adding the
+  centre of every predicted voxel without a point (31-217 per scene) changes nothing (6.799). Déjà View's pixels in the same run:
+  10.130 / 4.138 / 7.134 cm. These `cloud_eval` numbers are not E27a's `scene_eval` ones (Déjà View 5.102 there); the comparison
+  with E27a is redone inside one `cloud_eval` run below.
+
+## E69g plan: the chain coarse -> fine as one post-hoc generator, scored against E27a (issue #69, 02.12.2026)
+- **Why now, past a closed gate:** Peter asked for the chain's result by 03.12. and allowed skipping the ladder for it (02.12.).
+  The coarse stage has not passed rung 5 and the fine stage on this workstation is E69e's `r6_aug_nodrop` (40 train scenes, the 48
+  symmetries, cosine decay; Neon's best 40-scene setting), retrained here because Neon's weights are on Google Drive; its 8 GB
+  peak needs `recompute` on the shared 10 GB card.
+- **Chain** (`experiments/scripts/e69g.py`): the coarse U-Net's voxels with logit > c become the fine stage's parents
+  (`build_scene(..., parents=)`, tested to keep the oracle's targets inside them); the fine stage keeps children with logit > f,
+  at least m per voxel. Nothing sees the GT at test time. The oracle chain (fine stage on the GT's voxels) is the upper bound.
+- **Calibration on dev only:** c in {0, -1, -2, -3}, f in {0, -0.75, -1.5}, m in {0, 1}, by the mean Chamfer against 10^6 GT points
+  per scene. Test is not touched.
+- **Evaluation:** one `cloud_eval` run on val (11 scenes) with Déjà View per pixel (reproduces E27a's 5.102), Déjà View's pixels,
+  the density filter kept 0.5 (E27a's 3.817), the chain and the oracle chain.
+- **Hypothesis and what refutes it:** the chain beats Déjà View's per-pixel Chamfer on val; refuted if it does not. Beating the
+  filter (3.817) is the bar for issue #69's claim.

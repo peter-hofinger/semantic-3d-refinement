@@ -1,0 +1,15 @@
+# E69g (issue #69): the chain coarse (E69f) -> fine (E69e) as one post-hoc generator, `experiments/scripts/e69g.py`.
+fine_cfg: configs/e69e.yaml
+fine_rung: r6_aug_nodrop     # E69e's 40-scene fine stage (symmetries, cosine decay), retrained on the workstation
+coarse_cfg: configs/e69f.yaml
+coarse_rung: gen_n40_aug     # E69f's 40-scene coarse stage with the symmetries (val F1 0.459 at logit 0)
+gt_sample: 1000000           # GT points per scene for calibration's Chamfer
+budget: 65536                # tokens per generation chunk (the GPU is shared while training)
+# calibration grid, on dev only
+coarse_thresholds: [0.0, -1.0, -2.0, -3.0]
+fine_thresholds: [0.0, -0.75, -1.5]
+min_per_parent: [0, 1]
+# the calibrated setting (filled from `calibrate` on dev)
+coarse_threshold: null
+fine_threshold: null
+mpp: null

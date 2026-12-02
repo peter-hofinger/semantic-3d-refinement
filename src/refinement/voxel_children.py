@@ -173,13 +173,24 @@ class ChildScene:
 def build_scene(  # noqa: PLR0913, PLR0917 - the arrays of one scene, named
     points: np.ndarray, view: np.ndarray, color: np.ndarray, log_conf: np.ndarray,
     rays: np.ndarray, gt: np.ndarray, align: np.ndarray, *, resolution: int,
+    parents: np.ndarray | None = None,
 ) -> ChildScene:  # fmt: skip
-    """Grid, tokens and targets of one scene; points and gt in Deja View's frame."""
+    """Grid, tokens and targets of one scene; points and gt in Deja View's frame.
+
+    `parents` (sorted flat voxels, e.g. the coarse stage's) replaces the oracle parents;
+    the targets are then those of the GT children inside them.
+    """
     assert points.shape == color.shape == rays.shape and gt.shape[1] == 3  # noqa: PLR2004
     lo, cell, dims = grid_of(points, resolution)
     g = (points - lo) / cell
     conf = (log_conf - log_conf.mean()) / log_conf.std()
-    parents, keys, targets = child_targets((gt - lo) / cell, dims)
+    oracle, keys, targets = child_targets((gt - lo) / cell, dims)
+    if parents is None:
+        parents = oracle
+    else:
+        assert (np.diff(parents) > 0).all()
+        inside = np.isin(keys // CHILDREN, parents)
+        keys, targets = keys[inside], targets[inside]
     stats = voxel_stats(g, view, color, conf, rays, parents, dims, int(view.max()) + 1)
     wdims = tuple(d // SIDE for d in dims)
     p_win = flat(unflat(parents, dims) // SIDE, wdims)
