@@ -171,16 +171,33 @@ def profile(cfg: dict, name: str, steps: int = 12) -> None:
     )
 
 
+def val_baselines(scenes: list[ParentScene], rate: float) -> dict[str, float]:
+    """Mean over scenes of the constant predictor's BCE (train rate) and Deja View's F1."""
+    bce, f1 = [], []
+    for s in scenes:
+        r = len(s.parents) / np.prod(s.dims)
+        bce.append(-(r * np.log(rate) + (1 - r) * np.log(1 - rate)))
+        dv = torch.where(dense_inputs(s, DEVICE)[:, 1:2] > 0, -1.0, 1.0)
+        f1.append(scores(dv, dense_target(s, DEVICE))["f1"])
+    return {"const_bce": float(np.mean(bce)), "deja_view_f1": float(np.mean(f1))}
+
+
 def train(cfg: dict, rung_name: str, overrides: dict) -> None:
-    """Train one rung, one scene's full grid per step; log every step."""
+    """Train one rung, one scene's full grid per step; log every step.
+
+    With `val`, every `val_every` steps one random val scene's BCE is logged, and at
+    every evaluation all val scenes are scored; `best_model.pt` has the lowest mean val
+    BCE. `count` keeps the first scenes of `train`.
+    """
     cfg = cfg | cfg["rungs"][rung_name] | overrides  # command line wins
     out = Path(cfg["output_dir"]) / rung_name
     out.mkdir(parents=True, exist_ok=True)
     (out / "config.yaml").write_text(
         yaml.safe_dump({"config": cfg, "rung": rung_name, "git": git_hash()})
     )
-    names = scenes_of(cfg, cfg["train"])
+    names = scenes_of(cfg, cfg["train"])[: cfg.get("count")]
     scenes = [load(cfg, n) for n in names]
+    val = [load(cfg, n) for n in scenes_of(cfg, cfg.get("val", []))]
     rate = float(
         np.mean([len(s.parents) / np.prod(s.dims) for s in scenes]),
     )
@@ -190,7 +207,8 @@ def train(cfg: dict, rung_name: str, overrides: dict) -> None:
     rng = random.Random(cfg["seed"])  # noqa: S311 - picks a scene, not a secret
     n_params = sum(p.numel() for p in model.parameters())
     print(f"{rung_name}: {len(names)} scenes, {n_params} parameters, rate {rate:.4f}")
-    log, t_start = [], time.perf_counter()
+    log, t_start, best = [], time.perf_counter(), float("inf")
+    base = val_baselines(val, rate) if val else {}
     for step in range(cfg["steps"] + 1):
         if step % cfg["eval_every"] == 0 or step == cfg["steps"]:
             row = {"step": step, "seconds": time.perf_counter() - t_start}
@@ -198,6 +216,15 @@ def train(cfg: dict, rung_name: str, overrides: dict) -> None:
                 row[n] = evaluate(model, s)
                 for k, v in row[n].items():
                     writer.add_scalar(f"{k}/{n}", v, step)
+            if val:
+                each = [evaluate(model, s) for s in val]
+                row["val"] = {k: float(np.mean([e[k] for e in each])) for k in each[0]}
+                row["val"] |= base
+                for k, v in row["val"].items():
+                    writer.add_scalar(f"val_full/{k}", v, step)
+                if row["val"]["bce"] < best:
+                    best = row["val"]["bce"]
+                    torch.save(model.state_dict(), out / "best_model.pt")
             log.append(row)
             print(json.dumps(row), flush=True)
         if step == cfg["steps"]:
@@ -207,6 +234,8 @@ def train(cfg: dict, rung_name: str, overrides: dict) -> None:
         loss.backward()
         opt.step()
         writer.add_scalar("train/bce", float(loss.detach()), step)
+        if val and step % cfg["val_every"] == 0:
+            writer.add_scalar("val/bce", evaluate(model, rng.choice(val))["bce"], step)
     writer.close()
     torch.save(model.state_dict(), out / "model.pt")
     (out / "scores.json").write_text(json.dumps(log, indent=1))

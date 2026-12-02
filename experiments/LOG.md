@@ -7888,3 +7888,24 @@ Where the entries break the rules they were given, the record stands as follows:
 - **Bar (from the plan above, not moved):** at the end, every dev scene has full-grid BCE <= 0.01 and F1 >= 0.99 at logit 0; and
   with every input set to empty (empty flag 1, the rest 0) each scene's F1 falls below that of Déjà View's own voxels
   (0.682 / 0.566 / 0.516). Refuted if any scene misses either.
+- **Rung 4 result (`overfit_dev`, 2153 s, `experiments/figures/e69f_curves_overfit_dev.jpg`, `ablate`): passed.**
+
+  | scene | BCE (bar <= 0.01) | precision | recall | F1 (bar >= 0.99) | F1, every input empty | F1, Déjà View's voxels |
+  |---|---|---|---|---|---|---|
+  | ai_010_007 | 0.00056 | 0.9991 | 0.9924 | 0.9958 | 0.0 | 0.682 |
+  | ai_006_007 (bedroom) | 0.00038 | 0.9997 | 0.9953 | 0.9975 | 0.0 | 0.566 |
+  | ai_044_001 | 0.00039 | 0.9994 | 0.9982 | 0.9988 | 0.0 | 0.516 |
+
+  All three scenes cross F1 0.99 by step 15,000 and stay above it; the last scores sit on one of the late oscillations (BCE
+  1e-5-5e-3 from step 25,000 on, as in rung 3), and every scene ends above both bars. With empty inputs the model predicts no
+  voxel at all (BCE 0.52-1.65): it reads its inputs.
+
+## E69f, rung 5 plan (`gen_n5`, `gen_n10`, `gen_n40`, 02.12.2026)
+- **Runs:** rung 4's model and settings on the first 5, 10 and all 40 `train` scenes (the scenes cached here), 20,000 steps each
+  (about 25 min), one scene's full grid per step. Every 10 steps one random val scene's BCE is logged; every 2000 steps all 11
+  val scenes are scored at logit 0, and `best_model.pt` keeps the lowest mean val BCE (model selection on val, as CLAUDE.md
+  allows). No augmentation, no regularisation.
+- **Baselines on val (mean over 11 scenes, measured):** the constant predictor at the train rate, BCE 0.1194; Déjà View's own
+  voxels, F1 0.395.
+- **Bar (from the plan, not moved):** val BCE (best checkpoint) below 0.1194, val F1 above 0.395, and both better with more
+  scenes (5 -> 10 -> 40). Refuted if any of the three misses. The end-of-run scores are reported next to the best.

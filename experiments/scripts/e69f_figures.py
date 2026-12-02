@@ -67,15 +67,34 @@ def curves(cfg: dict, rungs: list[str]) -> None:
         k = max(1, len(y) // 100)
         row[0].plot(x, y, c="tab:blue", alpha=0.25, lw=0.5)
         row[0].plot(x[k - 1 :], np.convolve(y, np.ones(k) / k, "valid"), c="tab:blue")
+        if "val/bce" in s:
+            x, y = s["val/bce"]
+            k = max(1, len(y) // 100)
+            row[0].plot(x, y, c="tab:red", alpha=0.25, lw=0.5)
+            v = np.convolve(y, np.ones(k) / k, "valid")
+            row[0].plot(
+                x[k - 1 :], v, c="tab:red", label=f"val, a random scene (mean of {k})"
+            )
+        for col, key, base in ((1, "bce", "const_bce"), (2, "f1", "deja_view_f1")):
+            if f"val_full/{key}" in s:
+                row[col].plot(
+                    *s[f"val_full/{key}"], c="k", marker="o", label="val mean"
+                )
+                row[col].axhline(
+                    s[f"val_full/{base}"][1][0],
+                    c="tab:purple",
+                    ls=":",
+                    label=f"val {base}",
+                )
         for tag, (x, y) in s.items():
             if tag.startswith("bce/"):
                 row[1].plot(x, y, marker=".", label=tag.split("/")[1])
             if tag.startswith("f1/"):
                 row[2].plot(x, y, marker=".", label=tag.split("/")[1])
         for ax in row[:2]:
-            ax.axhline(0.01, c="k", ls="--", lw=1, label="bar 0.01")
+            ax.axhline(0.01, c="k", ls="--", lw=1, label="rung 3-4 bar 0.01")
             ax.set_yscale("log")
-        row[2].axhline(0.99, c="k", ls="--", lw=1, label="bar 0.99")
+        row[2].axhline(0.99, c="k", ls="--", lw=1, label="rung 3-4 bar 0.99")
         titles = ("train BCE (nats)", "full-grid BCE", "full-grid F1 at logit 0")
         for ax, t in zip(row, titles, strict=True):
             ax.set_title(f"{rung}: {t}")

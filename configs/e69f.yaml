@@ -19,6 +19,7 @@ betas: [0.9, 0.999]   # Adam's defaults
 seed: 0
 recompute: false  # gradient checkpointing per block: same gradients, less memory
 eval_every: 100   # steps between full-grid scores
+val_every: 10     # steps between val BCEs of one random val scene (rung 5)
 
 rungs:
   # rung 0: the bedroom end to end, a few steps
@@ -33,3 +34,7 @@ rungs:
   overfit1_b095_long: {train: [ai_006_007_cam_00], steps: 15000, eval_every: 500, betas: [0.9, 0.95]}
   # rung 4: the dev scenes, rung 3's settings, 15,000 steps per scene (Peter allowed the ~40-min job, 02.12.)
   overfit_dev: {train: [dev], steps: 45000, eval_every: 2500, betas: [0.9, 0.95]}
+  # rung 5: the first 5, 10 and 40 train scenes, every val scene scored (about 25 min each)
+  gen_n5: {train: [train], count: 5, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95]}
+  gen_n10: {train: [train], count: 10, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95]}
+  gen_n40: {train: [train], count: 40, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95]}
