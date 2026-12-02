@@ -8972,3 +8972,37 @@ Interim entry: the check that the plan puts before any table.
   cannot set, a local depth correction that follows GT instances is not better than one on an image grid with about
   as many parameters (dev 3 / 3, val 8 / 11 for tiles at N = 4); both remove much of the few-view rise. Test not
   touched.
+
+## Plan: E104a = MoGe-3's shape fitted onto Déjà View at N = 2 to 20 views (issue #104, 02.12.2026)
+- **Why:** E101d-f: below 7 views Déjà View's error is local depth error inside each view, and an oracle a d + b
+  refit per image tile removes most of it (per tile, E101e: dev 0.09-0.66 of the rise, val median 0.44 under
+  E101f's scoring). That refit is fitted on GT. A single-image model does not see the other views, so it should not
+  degrade with N and can supply the shape without GT. E20a's fusion lost at 20 views (MoGe-3 per view: val Chamfer
+  6.19 vs Déjà View 5.10) because there MoGe-3's depth was the worse one (1.6-4.4 % vs 0.5-1.6 % median relative
+  error); at 4 views Déjà View's interior error grows 7x (bedroom 3.8 -> 26.7 cm), so the order may flip.
+- **Setting:** `experiments/scripts/e104a_mono.py` + `configs/e104a_mono.yaml`. E101a's nested subsets (N = 2, 4,
+  7, 13, 20 of `views_n20_uniform_504`, the caches E101a wrote on the 3080), scored as E101a-f score Déjà View's
+  depth: Chamfer on views 0 + 19, each under its own Sim(3), protocol alignment (`all`, the issue's numbers) and
+  interior alignment (E101f) both reported, the first decides. MoGe-3 ViT-L as in E20a (`e20a_moge_depth.py`,
+  3 refinement steps), rerun per subset with Déjà View's field of view at that N, so nothing but the score uses GT.
+  E20a's `fuse_view` unchanged except that its guard (largest relative change of inverse depth a pixel may take,
+  E20a 10 %) becomes a parameter; the robust refit keeps its 10 % trim.
+  - Step 0: median relative depth error |s x - g| / g of Déjà View and MoGe-3 per core view and N, one scale per
+    view. If MoGe-3 is not below Déjà View at N = 4 on any dev scene, stop: no shape to borrow.
+  - Step 1, region (one change): one fit per view / 2 x 2 / 4 x 4 tiles / 100 px square tiles (24 per view), guard
+    10 %. Large regions keep MoGe-3's shape, small ones copy Déjà View's back.
+  - Step 2, guard (one change, at the step-1 region): 10 % / 30 % / off.
+  - References in the same run: Déjà View's depth, E101e/f's oracle per-tile refit (`grid_affine`, interior fit,
+    the ceiling).
+- **Choice rule (dev, then fixed):** step 1 takes the region with the lowest mean dev Chamfer at N = 4 at guard
+  10 %; step 2 the guard with the lowest mean at that region. An arm within 0.01 cm of an earlier one in the
+  config's order (coarser region, tighter guard) loses to it. Every arm is computed in one run; the choice reads
+  dev only, val checks it, test is not touched.
+- **Prediction / refuted if:** the dev-chosen arm does not lower Chamfer below Déjà View's at N = 4 on at least 2 / 3
+  dev scenes and on the val median (Déjà View 6.71 cm, protocol alignment). Also reported: the crossover N, and
+  N = 20 (expected no gain, as in E20a). Checks (`tests/test_e104a_mono.py`): fusing Déjà View's depth with itself
+  is the identity under every guard; a different affine map per tile is recovered exactly; a 30 % error on one tile
+  stays under the 10 % guard and is removed without it; pixels MoGe-3 marks invalid keep Déjà View's depth. The
+  Déjà View arm must reproduce E101e's / E101f's `per_view` scores.
+- **Cost:** MoGe-3 196 s for 14 scenes x 20 views in E20a (3080), 46 views per scene here: about 8 min; scoring
+  about 7 min per split.
