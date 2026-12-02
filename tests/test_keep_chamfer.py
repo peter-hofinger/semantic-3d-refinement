@@ -2,6 +2,7 @@
 
 import itertools
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -380,6 +381,26 @@ def test_standardize_gives_every_channel_zero_mean_and_unit_variance_over_scenes
     zeros = torch.zeros(FEATURES, dtype=torch.float64)
     assert torch.allclose(both.mean(1), zeros, atol=2e-3)
     assert torch.allclose(both.std(1, unbiased=False), zeros + 1, atol=2e-3)
+
+
+def test_standardize_with_returned_stats_equals_standardize_with_reference() -> None:
+    torch.manual_seed(0)
+    spread = torch.linspace(0.1, 4, FEATURES)[:, None, None]
+
+    def scene(shift: float) -> KeepScene:
+        feats = (torch.randn(2, FEATURES, 5, 6) * spread + shift).half()
+        pred, truth = clouds(2 * 5 * 6, seed=1)
+        probes = Probes.build(pred, truth, r=4, miss="bound")
+        valid = torch.ones(2, 5, 6, dtype=torch.bool)
+        return KeepScene("toy", feats, valid, pred, truth, probes, tensors(probes), 1.0)
+
+    train, held = scene(0.0), scene(3.0)
+    raw_train = replace(train, features=train.features.clone())
+    held_copy = replace(held, features=held.features.clone())
+    stats = standardize([train])
+    standardize([held], stats=stats)
+    standardize([held_copy], reference=[raw_train])
+    assert torch.equal(held.features, held_copy.features)
 
 
 def test_a_view_is_a_sample_of_its_own_pixels_with_its_own_probes() -> None:

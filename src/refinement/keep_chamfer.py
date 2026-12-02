@@ -445,35 +445,44 @@ def scene_arrays(
 
 
 def standardize(
-    scenes: list[KeepScene], reference: list[KeepScene] | None = None
-) -> None:
+    scenes: list[KeepScene],
+    reference: list[KeepScene] | None = None,
+    stats: tuple[Tensor, Tensor] | None = None,
+) -> tuple[Tensor, Tensor]:
     """Give each of the 66 feature channels zero mean, unit variance over `reference`.
 
     A fixed affine map of the input, not a learned normalization: the channels of
     Déjà View's decoder differ in scale and offset by over 40 x (std 0.11-4.6), which
     stalls a head trained on them raw (E84n: 1 000 pixels do not overfit raw, do
     standardized). The statistics are those of `reference` (default `scenes`: the
-    training scenes), applied to every scene in `scenes`.
+    training scenes), applied to every scene in `scenes`, and returned (mean, std),
+    each (66, 1, 1) float64; `stats` applies earlier ones instead, so scenes loaded
+    after the training scenes are freed get the training scenes' map (E98a).
     """
     assert scenes, "no scenes"
-    fit = scenes if reference is None else reference
-    count = sum(len(s.features) * s.features[0, 0].numel() for s in fit)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    total = torch.zeros(FEATURES, dtype=torch.float64, device=device)
-    for s in fit:
-        for view in s.features:
-            total += view.to(device).double().sum((1, 2))
-    mean = (total / count)[:, None, None]
-    square = torch.zeros_like(total)
-    for s in fit:
-        for view in s.features:
-            square += ((view.to(device).double() - mean) ** 2).sum((1, 2))
-    std = (square / count).sqrt().clamp_min(1e-6)[:, None, None]
+    if stats is None:
+        fit = scenes if reference is None else reference
+        count = sum(len(s.features) * s.features[0, 0].numel() for s in fit)
+        total = torch.zeros(FEATURES, dtype=torch.float64, device=device)
+        for s in fit:
+            for view in s.features:
+                total += view.to(device).double().sum((1, 2))
+        mean = (total / count)[:, None, None]
+        square = torch.zeros_like(total)
+        for s in fit:
+            for view in s.features:
+                square += ((view.to(device).double() - mean) ** 2).sum((1, 2))
+        std = (square / count).sqrt().clamp_min(1e-6)[:, None, None]
+    else:
+        mean, std = (t.to(device) for t in stats)
+    assert mean.shape == std.shape == (FEATURES, 1, 1), mean.shape
     for s in scenes:
         out = torch.empty_like(s.features)
         for i, view in enumerate(s.features):
             out[i] = ((view.to(device).double() - mean) / std).half().to(out.device)
         s.features = out
+    return mean, std
 
 
 def capture_features(steps: int, views: Views, geometry: Geometry) -> np.ndarray:

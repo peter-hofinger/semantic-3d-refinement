@@ -9121,3 +9121,44 @@ Interim entry: the check that the plan puts before any table.
   on the bedroom's worst tile. Not tested: DV's self-disagreement
   across view subsets and photometric reprojection (notes), and a selection fitted jointly with the Sim(3). Test
   not touched.
+
+## Plan: E98a = E84q's keep head trained on the 40 train scenes and scored on val, without the ladder (issue #98, 02.12.2026)
+- **Why this and not #98's main track:** #98 asks for a new head (10 hand-made geometry and SAM 3 channels), a
+  differentiable weighted Sim(3) in the loss and a Monte Carlo tail. None of them exists yet, and each would need its
+  own rungs. The one setting of #84 with a large measured effect is E84q:
+  - **Setting:** `KeepResNet` (190k parameters) on Déjà View's 66 standardized decoder channels, the whole-scene
+    expected Chamfer with the Poisson tail, the logit temperature annealed 1 -> 0.1.
+  - **Result:** trained on the three dev scenes, its cut beat the uncut cloud by 21 / 6 / 24 % at x >= 0, and by
+    30-41 % at the best q chosen on the ground truth.
+  - **What was never measured:** what it does on scenes it did not train on.
+- **Deviation, stated before the run: the ladder is not climbed.** One RTX 5090 job is all the queue allows before the
+  deadline. E84's ladder on this head: rung 3 at its bar, inside the jitter; rung 4 not passed, at +4 to +20 % over the
+  2 x 2-cell optimum; E84q was a whole-scene run, withdrawn as a ladder result. **So E98a is a measurement, not a
+  result in the sense of `CLAUDE.md`. A negative outcome is "not yet working", never "fails".**
+- **Setting** (`configs/e98a.yaml`, `experiments/scripts/e98a_train.py`; everything not listed is E84q's):
+  - **Training:** the 40 scenes of `train`, one random scene per step, 3 000 steps (75 passes per scene), seed 0.
+  - **Standardization:** the input map is fitted on train only.
+  - **Kept step:** the least mean expected loss on the 3 dev scenes, every 250 steps from step 500 (the temperature's
+    end). Dev is unseen by training.
+  - **Scoring:** the head's logit is written per pixel for dev and val. `scene_eval`
+    (`experiments/configs/e98a_eval.yaml`, the evaluation's protocol: one Umeyama per output on its pixels) cuts
+    Déjà View's pixels to the top q by it.
+  - **Comparison:** voxel density with no ids (E86a's plain density, val 3.762 at q 0.5) and with SAM 3's ids, at the
+    same q ∈ {0.9, 0.7, 0.5, 0.4, 0.3}.
+  - **Choice of q:** q is chosen on dev for each method and reported on val. Test untouched.
+- **Hypothesis:** the head's cut, at its dev-chosen q, beats Déjà View on val (Chamfer 5.102 on `scene_eval`).
+  - **Refuted if** the mean per-scene gain over the 11 val scenes is not larger than both 0.1 cm and twice its
+    standard error.
+  - **Second comparison:** against plain density at its own dev-chosen q, by the same rule.
+- **Prediction:** the head beats Déjà View on val (about 4.0 cm), mostly by accuracy, as every cut does. It ties or
+  loses to plain density (3.76). E57c's perfect distance ranking already lost to density by 0.14 cm at q 0.5 on val,
+  and a 2D head sees no cross-view density. E84q's 21-41 % on its own training scenes will not carry to val; I
+  expect a third of it at most.
+- **Budget:** one job, about 2.5 h on one RTX 5090:
+  - about 1 h of feature capture (one Déjà View pass per scene) and probes for 54 scenes;
+  - about 0.5 h of training;
+  - about 0.3 h of scoring.
+  - The features and probes (about 40 GB) go to `/cluster/vc18/pr26rb01/e98a`, outside the home quota.
+- **Commands:** `sbatch slurm/e98a.sbatch` (`pytest tests/test_keep_chamfer.py`, then
+  `uv run python experiments/scripts/e98a_train.py --cfg configs/e98a.yaml`, then
+  `uv run python -m src.analysis.scene_eval --cfg experiments/configs/e98a_eval.yaml --splits dev val`).
