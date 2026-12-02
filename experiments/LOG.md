@@ -7955,3 +7955,10 @@ Where the entries break the rules they were given, the record stands as follows:
   smaller models and weight decay left the best val BCE at 0.062. Hypothesis: val BCE falls below 0.062 and the best checkpoint
   passes the 40-scene bar (val BCE < 0.1194, val F1 > 0.395) by more than the checkpoints' jumps (0.07). Refuted if it misses
   either. One diagnostic remains after this one.
+- **Rung 5 diagnostic 3 result (`gen_n40_aug`, 1149 s, `experiments/figures/e69f_curves_gen_n40_gen_n40_aug.jpg`): refuted by
+  the letter, by 0.006.** Best val BCE 0.0605 at step 16,000 (below 0.062 as predicted); its val P / R / F1 0.648 / 0.361 / 0.459,
+  0.064 above Déjà View's voxels (0.395), short of the pre-registered margin of 0.07. What changed: the overfitting is gone. Train
+  and val BCE overlap for all 20,000 steps (both about 0.06-0.07), val BCE stays within 0.060-0.064 from step 2000 on instead of
+  rising to 0.106, and val F1 holds at 0.46-0.50 from step 4000 on (jumps of 0.04, against 0.07 before), above Déjà View's voxels at
+  every checkpoint. By `docs/experiments.md`'s verdicts, overlapping curves that stay high mean underfitting: a bigger model or
+  longer training, not more regularisation. One diagnostic remains.
