@@ -7947,3 +7947,11 @@ Where the entries break the rules they were given, the record stands as follows:
     takes about 17 min.
 - **Gate:** rung 5 is not passed; two diagnostics remain. Next by `docs/experiments.md`'s order is more data (the 113
   `train_extra` scenes need Déjà View's predictions first, a backbone job) or augmentation. Decision is Peter's.
+- **Rung 5 diagnostic 3 plan (`gen_n40_aug`), one change against `gen_n40`, decided with Peter (02.12.2026):** each training step
+  moves its scene by one of the cube's 48 symmetries (axis permutation and flips; the 3-vector statistics and the covariance
+  move with it, `octahedral`, tested exact against the scene built from moved points). Val is never augmented. Why before
+  rung 5 passes, against `docs/experiments.md`'s order: this repairs a defect of the frame, not of the data. Déjà View's frame is
+  its first camera's, so "up" points a different way in every scene and no orientation is shared that the U-Net could rely on;
+  smaller models and weight decay left the best val BCE at 0.062. Hypothesis: val BCE falls below 0.062 and the best checkpoint
+  passes the 40-scene bar (val BCE < 0.1194, val F1 > 0.395) by more than the checkpoints' jumps (0.07). Refuted if it misses
+  either. One diagnostic remains after this one.

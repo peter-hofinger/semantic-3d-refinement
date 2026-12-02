@@ -21,6 +21,7 @@ seed: 0
 recompute: false  # gradient checkpointing per block: same gradients, less memory
 eval_every: 100   # steps between full-grid scores
 val_every: 10     # steps between val BCEs of one random val scene (rung 5)
+augment: false    # train on one of the cube's 48 symmetries per step (`octahedral`)
 
 rungs:
   # rung 0: the bedroom end to end, a few steps
@@ -42,3 +43,5 @@ rungs:
   # rung-5 diagnostics against gen_n40's overfitting, in docs/experiments.md's order (one change each)
   gen_n40_w4: {train: [train], count: 40, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95], width: 4}
   gen_n40_wd: {train: [train], count: 40, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95], weight_decay: 0.1}
+  # rung-5 diagnostic 3: gen_n40 with the cube's 48 symmetries (Deja View's frame has no common orientation)
+  gen_n40_aug: {train: [train], count: 40, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95], augment: true}

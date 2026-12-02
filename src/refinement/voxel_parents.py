@@ -188,3 +188,42 @@ def scores(logit: Tensor, target: Tensor, threshold: float = 0.0) -> dict[str, f
         "recall": tp / max(n_true, 1),
         "f1": 2 * tp / max(n_pred + n_true, 1),
     }
+
+
+VECTORS = (
+    (2, 3, 4),
+    (16, 17, 18),
+)  # stat channels that are 3-vectors: mean offset, ray
+COVARIANCE = ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))  # channels 5-10
+
+
+def octahedral(
+    x: Tensor, y: Tensor, perm: tuple[int, int, int], sign: tuple[int, int, int]
+) -> tuple[Tensor, Tensor]:
+    """Apply the cube symmetry p'_j = sign_j p_perm[j] to inputs (1, 20, ...), target.
+
+    The grid's axes are permuted and flipped; the statistics that are vectors (mean
+    offset - 0.5, mean ray) and the covariance transform with them. Exact when every
+    side of the box is a whole number of voxels; otherwise the rounding to 4 puts the
+    padding on the flipped side.
+    """
+    assert sorted(perm) == [0, 1, 2] and all(s in {-1, 1} for s in sign)
+    axes = [2 + p for p in perm]
+    flips = [2 + j for j in range(3) if sign[j] < 0]
+
+    def move(t: Tensor) -> Tensor:
+        """Permute and flip the grid axes of t (1, C, X, Y, Z)."""
+        t = t.permute(0, 1, *axes)
+        return t.flip(flips) if flips else t
+
+    x = move(x)
+    channels = list(range(STATS))
+    scale = torch.ones(STATS, device=x.device, dtype=x.dtype)
+    for base in VECTORS:
+        for j in range(3):
+            channels[base[j]], scale[base[j]] = base[perm[j]], sign[j]
+    for i, (a, b) in enumerate(COVARIANCE):
+        pa, pb = sorted((perm[a], perm[b]))
+        channels[5 + i] = 5 + COVARIANCE.index((pa, pb))
+        scale[5 + i] = sign[a] * sign[b]
+    return x[:, channels] * scale[None, :, None, None, None], move(y)

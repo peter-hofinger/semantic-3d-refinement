@@ -3,6 +3,7 @@
 import dataclasses
 
 import numpy as np
+import pytest
 import torch
 from torch.nn import functional as F  # noqa: N812
 
@@ -122,3 +123,21 @@ def test_adamw_without_decay_is_adam() -> None:
             opt.step()
         params.append([p.detach().clone() for p in model.parameters()])
     assert all(torch.equal(a, b) for a, b in zip(*params, strict=True))
+
+
+@pytest.mark.parametrize(
+    ("perm", "sign"), [((1, 2, 0), (1, -1, 1)), ((2, 0, 1), (-1, -1, 1))]
+)
+def test_octahedral_equals_the_scene_built_from_moved_points(perm, sign) -> None:  # noqa: ANN001 - pytest's parameters
+    a = toy_arrays()
+    moved = dict(a)
+    for key in ("points", "rays", "gt"):
+        moved[key] = a[key][:, list(perm)] * np.array(sign)
+    s, t = (
+        vp.build_parents(**a, resolution=16),
+        vp.build_parents(**moved, resolution=16),
+    )
+    assert s.dims == t.dims == (16, 16, 16)
+    x, y = vp.octahedral(vp.dense_inputs(s, CPU), vp.dense_target(s, CPU), perm, sign)
+    assert torch.allclose(x, vp.dense_inputs(t, CPU), atol=1e-5)
+    assert torch.equal(y, vp.dense_target(t, CPU))

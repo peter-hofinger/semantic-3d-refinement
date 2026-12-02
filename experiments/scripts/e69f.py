@@ -34,6 +34,7 @@ from src.refinement.voxel_parents import (
     dense_target,
     init_bias,
     load_parents,
+    octahedral,
     save_parents,
     scores,
 )
@@ -84,9 +85,13 @@ def build_model(cfg: dict, rate: float) -> UNet3d:
     return model.to(DEVICE)
 
 
-def step_loss(model: UNet3d, scene: ParentScene) -> torch.Tensor:
-    """BCE of one scene's full grid."""
+def step_loss(
+    model: UNet3d, scene: ParentScene, sym: tuple | None = None
+) -> torch.Tensor:
+    """BCE of one scene's full grid, moved by the cube symmetry (perm, sign) if given."""
     x, y = dense_inputs(scene, DEVICE), dense_target(scene, DEVICE)
+    if sym is not None:
+        x, y = octahedral(x, y, *sym)
     with torch.autocast("cuda", torch.bfloat16, enabled=DEVICE.type == "cuda"):
         logit = model(x)
     return F.binary_cross_entropy_with_logits(logit, y)
@@ -240,7 +245,11 @@ def train(cfg: dict, rung_name: str, overrides: dict) -> None:
         if step == cfg["steps"]:
             break
         opt.zero_grad(set_to_none=True)
-        loss = step_loss(model, rng.choice(scenes))
+        sym = None
+        if cfg["augment"]:  # one of the cube's 48 symmetries; val is never augmented
+            perm = tuple(rng.sample(range(3), 3))
+            sym = (perm, tuple(rng.choice((-1, 1)) for _ in range(3)))
+        loss = step_loss(model, rng.choice(scenes), sym)
         loss.backward()
         opt.step()
         writer.add_scalar("train/bce", float(loss.detach()), step)
