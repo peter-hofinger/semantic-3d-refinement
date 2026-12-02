@@ -7962,3 +7962,14 @@ Where the entries break the rules they were given, the record stands as follows:
   rising to 0.106, and val F1 holds at 0.46-0.50 from step 4000 on (jumps of 0.04, against 0.07 before), above Déjà View's voxels at
   every checkpoint. By `docs/experiments.md`'s verdicts, overlapping curves that stay high mean underfitting: a bigger model or
   longer training, not more regularisation. One diagnostic remains.
+- **Correction of the reading above (Peter, 02.12.2026):** "missed by 0.006" understated it. Under the symmetries the smoothed train
+  BCE falls from 0.12 to about 0.07 in the first ~1000 steps and then stays flat for 19,000 steps, on train and val alike: the model
+  stops learning. The val F1 of 0.46 is what it learned in those first steps; `gen_n40`'s falling train loss was memorisation of
+  scenes in a fixed orientation. The limit is fitting (capacity or optimisation), not generalisation.
+- **Plan, two runs in parallel to tell capacity from optimisation:**
+  - `overfit1_aug`: rung 3 (the bedroom, 15,000 steps, scored unaugmented) with the 48 symmetries. Rung 3's bar (BCE <= 0.01,
+    F1 >= 0.99 at the end). If even one scene does not fit under the symmetries, the 98 k model or its optimiser cannot hold the
+    rule in every orientation, and data cannot help.
+  - `gen_n40_aug_w16`: `gen_n40_aug` at width 16 (382 k parameters; 70 ms per step on the bedroom against 54), 15,000 steps to
+    stay near 30 min in parallel. Hypothesis: the train BCE falls below `gen_n40_aug`'s plateau (about 0.065) and val follows:
+    best val BCE < 0.0605 and rung 5's bar with its 0.07 margin. Refuted if the train curve is flat again.
