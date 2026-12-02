@@ -7875,3 +7875,9 @@ Where the entries break the rules they were given, the record stands as follows:
 - **Rung 3 diagnostic 3 plan (`overfit1_b095_long`), one change against `overfit1_b095`:** 15,000 steps instead of 5000 (14 min).
   Hypothesis: the smooth curve keeps falling and ends at BCE <= 0.01 and F1 >= 0.99. Refuted if the last score misses either.
   One diagnostic remains after this one.
+- **Rung 3 diagnostic 3 result (`overfit1_b095_long`, 816 s): confirmed, rung 3 passes.** Full-grid BCE 0.0028 (4000) -> 0.0006
+  (6000) -> 0.0001 (10,000) -> 0.00003 at the end (bar 0.01); F1 0.980 -> 0.998 -> 0.9999 at the end (bar 0.99), precision 1.0000,
+  recall 0.9998 (14 of 69,850 GT voxels missed). Once the loss is near 0 the train curve oscillates between 3e-5 and 1e-2 (Adam at a
+  constant rate with vanishing gradients), and two full-grid scores dip (F1 0.955 at 10,500, 0.999 at 13,500); every score from
+  step 11,500 on is >= 0.999. The first 5000 steps differ from `overfit1_b095` in the third decimal (cuDNN's 3D convolutions are not
+  deterministic). Rung 3 needed beta2 0.95 and 15,000 steps; both carry to rung 4.
