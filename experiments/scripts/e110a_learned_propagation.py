@@ -34,6 +34,7 @@ from src.analysis.scene_eval import git_hash, input_paths, split_scenes
 from src.device import best_device
 from src.geometry import Geometry
 from src.loaders.ground_truth import NO_MESH, GroundTruth
+from src.loaders.splits import scene_folders
 from src.loaders.views import Views
 from src.segmentation.base import Segmentation
 from src.segmentation.linked import working_associator
@@ -270,7 +271,9 @@ def main() -> None:
         net_path = train(cfg | cfg["overfit"], raw, [scene], [scene], out)
         args.eval = args.eval or ["overfit"]
     elif args.train:
-        names = split_scenes(raw, cfg["train_splits"])
+        names = scene_folders(
+            Path(raw["dataset"]), cfg["train_splits"]
+        )  # no DSINE needed
         scenes = [s for split in cfg["train_splits"] for s in names[split]]
         held = scenes[-cfg["held_out"] :]
         net_path = train(cfg, raw, scenes[: -cfg["held_out"]], held, out)
