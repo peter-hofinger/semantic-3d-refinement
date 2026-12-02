@@ -7973,3 +7973,14 @@ Where the entries break the rules they were given, the record stands as follows:
   - `gen_n40_aug_w16`: `gen_n40_aug` at width 16 (382 k parameters; 70 ms per step on the bedroom against 54), 15,000 steps to
     stay near 30 min in parallel. Hypothesis: the train BCE falls below `gen_n40_aug`'s plateau (about 0.065) and val follows:
     best val BCE < 0.0605 and rung 5's bar with its 0.07 margin. Refuted if the train curve is flat again.
+- **Result (`experiments/figures/e69f_curves_overfit1_b095_long_overfit1_aug_gen_n40_aug_gen_n40_aug_w16.jpg`):**
+  - `overfit1_aug` (2015 s): rung 3's bar missed. Bedroom BCE 0.0278 (2500) -> 0.0173 (10,000) -> 0.0162 (15,000), F1 0.758 ->
+    0.860 -> 0.867; without the symmetries the same model reached 0.00003 / 0.9999. Its train curve is smooth and still falling:
+    one scene in all 48 orientations is learnable, but about two orders of magnitude slower.
+  - `gen_n40_aug_w16` (2088 s): refuted. Best val BCE 0.0610 (10,500 and 13,500), not below 0.0605; val F1 0.43-0.50; train
+    scenes flat at BCE 0.036-0.048 from step 1500, the plateau of width 8. Four times the parameters change nothing.
+  - **Reading:** model size is not the limit. One scene under the symmetries keeps descending; 40 scenes under the symmetries
+    stop at step ~1500 at any width, with per-step train BCE spread over 0.03-0.2 between scenes. Next suspects, untested: the
+    optimiser (one scene per step at a constant 1e-3) or the inputs' information on unseen scenes (Déjà View's median error, about
+    4.7 cm, against 5-17 cm voxels).
+  - **Budget breach:** both jobs, in parallel, ran 34-35 min, over the 30-min limit; jobs now run one at a time.
