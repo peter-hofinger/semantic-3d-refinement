@@ -9121,3 +9121,40 @@ Interim entry: the check that the plan puts before any table.
   on the bedroom's worst tile. Not tested: DV's self-disagreement
   across view subsets and photometric reprojection (notes), and a selection fitted jointly with the Sim(3). Test
   not touched.
+
+## E106a: one view's object mask carried to every view through Déjà View's depth, re-cut by SAM 3 (issue #106, 02.12.2026)
+- **Goal:** an object's identity across views today comes from text-prompted SAM 3 per view plus association (#29,
+  E17); SAM 3's video mode loses ids on sparse views (E4). Here the geometry carries the identity: a mask in one
+  view, lifted with Déjà View's depth and projected into the others, handed to SAM 3's interactive decoder as a
+  prompt. Question: does it match the GT instance in the other views better than #29's linked masks?
+- **Setting:** `experiments/scripts/e106a_propagate.py` + `configs/e106a_propagate.yaml`,
+  `src/segmentation/propagate.py`. Hypersim dev, E101a's nested subsets at N = 20 and N = 4 (Déjà View K16 rerun at
+  each N, pinhole lift), #29's per-view SAM 3 masks (nyu40, t0.3) sliced to the subset. Objects only (walls, floors,
+  ceilings have no GT instances): every GT object covering >= 1 % of a view is prompted from that view (source) and
+  scored in every other view (target).
+  - Prompt mask in the source: the GT mask (isolates propagation) or the per-view SAM 3 mask with the highest IoU
+    with it, if >= 0.5 (the realistic case; else no prompt and every arm predicts nothing).
+  - Carrying (`carry_mask`): every target pixel lifted with the target's depth and projected into the source; it is
+    the object if it lands in the prompt mask within 5 % of the source's depth there (the association's tolerance),
+    a conflict pixel (occluder, or surface the object hides from the source) if it lands there at another depth.
+    Backward, so the mask is dense and what the target's depth shows in front is left out. Carried masks under
+    50 px are empty.
+  - Arms, one change each: (a) #29's linked masks (working association on the same geometry; the linked instance
+    with the highest IoU >= 0.5 with the prompt mask in the source), (b) the carried mask alone, (c) SAM 3's
+    interactive decoder (`Sam3TrackerModel`, `facebook/sam3`, bf16, single-mask output) with 3 positive points from
+    the carried mask's interior (distance to its border >= half the largest), (d) (c) plus the carried mask's box,
+    (e) (d) plus 3 negative points on the conflict pixels. Points seeded per (seed 0, N, source, object, target).
+  - Score: IoU with the GT instance over pixels with a GT surface per (object, source, target); 1 if both empty, 0
+    if one is; targets where the object covers 1-49 px are left out. Per scene the mean over all scored triples
+    (headline), plus the mean IoU where the object is visible and the false-positive share where it is not.
+- **Choice rule (dev, then fixed):** the SAM 3 arm (c, d or e) with the highest mean headline IoU over the 3 dev
+  scenes at N = 20 with the SAM 3 prompt mask; a later arm must beat an earlier one by > 0.01 to be chosen. Val
+  checks it, test not touched.
+- **Prediction / refuted if:** at N = 20 with the SAM 3 prompt mask, the dev-chosen arm does not beat (a) on the
+  headline IoU on at least 2 / 3 dev scenes and on the val median, or does not beat (b) on the same counts (then
+  SAM 3 adds nothing to the geometry). N = 4 and the GT prompt mask are reported, not decided on. Checks
+  (`tests/test_propagate.py`): a mask carried into its own view returns it; on a synthetic two-plane scene the
+  carried mask is exactly the visible part and the occluder's pixels are conflict, never object; prompt points lie
+  in the mask and are seeded; IoU and matching follow their definitions.
+- **Cost:** no Déjà View run (cached); SAM 3 encodes each target view 3 times per prompt kind and decodes the prompts
+  in batches of 32; expected minutes per dev scene on the 3080.
