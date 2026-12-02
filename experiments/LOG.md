@@ -7731,3 +7731,28 @@ Interim entry: the check that the plan puts before any table.
   2. **`r6_aug_nodrop` (`4 x 192`, `dropout: 0.0`, `6000` steps):** removing dropout in the underfitting regime lowers `val/total` below `0.735`. **Refuting:** `val/total >= 0.759`.
   3. **`r6_scale_w288_l6` (`6 x 288`, `dropout: 0.0`, `4500` steps):** higher capacity (`~5.9 M` params) lowers `val/total` below `0.715` and `val/dist` below `0.325`. **Refuting:** `val/total >= r6_aug_nodrop` or `val/dist >= 0.335`.
   4. **`r6_data153_*` (all `153` `train + train_extra` scenes):** scaling `40 -> 153` scenes further lowers `val/total` and increases `val` `zero_inputs` sensitivity. **Refuting:** `val/total` does not improve over the 40-scene run of the same architecture.
+
+## E69e, rung 6 phase 2B result (`dev` calibration, `r6_aug_nodrop`, `r6_scale_w288_l6`, `r6_data153_w192`, issue #69, 02.12.2026)
+- **Prep (`train_extra` + `test`):** `train_extra` `113/113` scenes (`0` errors) and `test` `26/26` scenes (`0` errors) ran cleanly through `dejaview-predict` and `e69e.py prep` on Colab A100; caches saved to `gdrive:semantic-3d-refinement/e69e_cache/`.
+- **Results on `val` (`11` scenes, `best_model.pt`, figure `experiments/figures/e69e_curves_r6_reg_aug_r6_aug_nodrop_r6_scale_w288_l6_r6_data153_w192.jpg`):**
+
+  | run | scenes | arch | steps / time (s) | val total (`best_model.pt`) | val child / dist | val default Ch cm (child) | `dev` cal `(thr, mpp)` | val cal Ch cm (med / child) | val cal `acc / comp` | `zero_inputs` cal Ch cm (child) | `zero_inputs` loss delta |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | `r6_reg_aug` | 40 | 4x192 (drop 0.1) | 4500 / 1636.0 | 0.7588 ± 0.0305 | 0.4215 / 0.3373 | 4.988 ± 2.186 (2.107) | (-1.5, 1) | 1.438 ± 0.288 (1.193 / 0.716 ± 0.043) | 1.950 / 0.926 | 1.714 ± 0.384 (0.837) | +9.98% ± 2.53% |
+  | `r6_aug_nodrop` | 40 | 4x192 (drop 0.0) | 6000 / 2056.6 | 0.7523 ± 0.0308 | 0.4160 / 0.3363 | 5.225 ± 2.192 (2.227) | (-1.2, 1) | 1.470 ± 0.327 (1.190 / 0.722 ± 0.051) | 1.846 / 1.094 | 1.873 ± 0.448 (0.912) | +8.74% ± 2.30% |
+  | `r6_scale_w288_l6` | 40 | 6x288 (drop 0.0) | 2500 / 2124.6 | 0.7677 ± 0.0264 | 0.4265 / 0.3412 | 6.381 ± 2.860 (2.663) | (-1.5, 1) | 1.480 ± 0.301 (1.203 / 0.734 ± 0.041) | 2.011 / 0.949 | 1.666 ± 0.354 (0.819) | +7.68% ± 1.45% |
+  | `r6_data153_w192` | 153 | 4x192 (drop 0.0) | 6000 / 2137.0 | **0.7471 ± 0.0310** | **0.4130 / 0.3341** | 5.983 ± 2.625 (2.526) | (-1.5, 1) | **1.436 ± 0.303** (1.193 / **0.709 ± 0.045**) | 1.927 / 0.945 | 1.742 ± 0.414 (0.845) | **+9.99% ± 2.13%** |
+
+- **Hypothesis checks:**
+  1. **`dev` threshold calibration (`r6_reg_aug`):** **Confirmed** — sweeping `(threshold, min_per_parent)` on `dev` (`3` scenes) finds `(-1.5, 1)` (`dev` Chamfer `1.661 cm`, median `0.866 cm`) and collapses `val` Chamfer from `4.988 cm` to `1.438 ± 0.288 cm` (well below `2.2 cm`, beating `dv_in_parents 6.946 cm` by `4.8x` and `zero_inputs 1.714 cm`).
+  2. **`r6_aug_nodrop` (`dropout: 0.0`, `6000` steps):** Improved `val/total` (`0.7588 -> 0.7523`) and `val/dist` (`0.3373 -> 0.3363`), though short of the `< 0.735` target; kept for the 153-scene run.
+  3. **`r6_scale_w288_l6` (`6 x 288`, `6.01 M` params):** **Refuted under the 30-min job cap** — profiling selected `2500` steps (`2124.6 s`), leaving `6 x 288` under-trained (`val/total 0.7677` vs `0.7523` for `4 x 192`).
+  4. **`r6_data153_w192` (`153` scenes):** **Confirmed** — scaling `40 -> 153` scenes lowers `val/total` (`0.7523 -> 0.7471`, `-0.0052`), lowers `val` cal Chamfer (`1.470 -> 1.436 cm`, `0.722 -> 0.709` child units), and raises `zero_inputs` sensitivity (`+8.74% -> +9.99%`). On `dev`, `(-1.5, 1)` gives `1.632 cm` (med `0.852 cm`, `0.606` child).
+- **Honest attribution caveat:** a large share of the improvement from raw `dv_in_parents` (`6.946 cm`) down to `~1.74 cm` (`zero_inputs` at `(-1.5, 1)`) comes from the oracle parents filling empty-DV voxels, while the fine stage's Déjà View conditioning contributes the remaining `-0.306 cm` (`1.742 -> 1.436 cm`, `-17.6%`) and `-0.069` loss (`0.8162 -> 0.7471`, `+9.99%` on `zero_inputs`).
+
+## E69e, rung 6 phase 2C plan: 3-seed confirmation and final locked test evaluation (issue #69, 02.12.2026)
+- **Pre-registration:** train two additional seeds (`r6_data153_w192_s1` at `seed=1`, `r6_data153_w192_s2` at `seed=2`) with identical hyperparameters to `r6_data153_w192` (`seed=0`), using `eval_every: 6000` so each run keeps the identical 6000-step trajectory and finishes in `< 30 min` on A100.
+- **Evaluation protocol:** calibrate each seed's `(threshold, min_per_parent)` on `dev` (`3` scenes, unchanged grid in `e69e.py`), evaluate all 3 seeds on `val` (`11` scenes) to report 3-seed mean ± SE, and then run **ONE locked evaluation** of all 3 seeds on all `26` untouched `test` scenes (both default `(0.0, 0)` and each seed's `dev`-calibrated `(thr, mpp)`), comparing against `baselines_test.json` (`trivial`, `dv_in_windows`, `dv_in_parents`, `dv_child_means`) and `zero_inputs`.
+- **Pre-registered pass criteria:**
+  1. 3-seed `val` mean ± SE confirms `val/total <= 0.755`, `val` calibrated Chamfer `<= 1.50 cm`, and `zero_inputs` loss increase `>= +8%` with tight seed spread (`SE_seed < 0.005` on `val/total`).
+  2. On locked `test` (`26` scenes), the 3-seed mean beats trivial loss (`0.8783`), beats `dv_in_windows` (`17.57 cm`, median `5.16 cm`) and `dv_in_parents` (`18.94 cm`, median `4.95 cm`), and beats `zero_inputs` on both loss and calibrated Chamfer by more than seed spread.
