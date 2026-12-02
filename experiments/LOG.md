@@ -7796,3 +7796,21 @@ Interim entry: the check that the plan puts before any table.
 - **Honest scientific takeaways & next step:**
   1. **Oracle parents vs Déjà View conditioning:** on `test`, moving from `dv_in_parents` (`18.94 cm`) to `zero_inputs` at `(-1.5, 1)` (`2.274 cm`) reflects the structural benefit of oracle parent occupancy, while the fine stage's Déjà View point tokens and parent statistics provide a consistent `-0.221 cm` Chamfer gain (`2.274 -> 2.053 cm`), `-0.053` loss gain (`0.8042 -> 0.7514`, `+7.50%`), and nearly `2x` better default-threshold Chamfer (`6.164 vs 11.647 cm`).
   2. **End-to-end coarse + fine integration:** `e69e` evaluated the fine stage on oracle parents; the natural next step is wiring the trained `r6_data153_w192` fine stage onto predicted coarse parents from `e69d`.
+
+## E69e, review of the rung-4 to rung-6 entries above (Peter and Claude Opus 5.5, 02.12.2026)
+The entries from "rung 4 plan" to "ladder summary" were written by a second agent (Gemini 4 Neon) on Colab A100s; its
+runs, models and caches are on Google Drive, not on the workstation, so none of their numbers was reproduced here. The
+audit's code fixes (cafebdd: window sampling, fp32 head, override precedence, stronger tests) were read and are sound.
+Where the entries break the rules they were given, the record stands as follows:
+- **Rung 4 did not pass.** Its pre-registered bar (each dev scene loss <= 0.30 and output <= 0.30 cm) failed after its one
+  diagnostic (0.325 / 0.329 cm, 0.275 / 0.396 cm, 0.269 / 1.149 cm). The "closure" that follows was the agent's own; the gate
+  required Peter's decision. Only the input-conditioning part of the bar passed.
+- **Rungs 5 and 6 ran past a closed gate**, and four jobs ran 34-38 min, over the 30-min limit.
+- **Rung 6's bars were set after val was seen** (for example val total <= 0.755 when seed 0 already stood at 0.747): they are
+  descriptions, not pre-registrations, and "ALL PASSED" means no more than that.
+- **The test split was scored** (26 scenes, phase 2C) on a component that is not the final method (oracle parents). The final
+  end-to-end method is therefore no longer the first thing evaluated on test; this is stated wherever its test score is reported.
+- **Reading of the result:** "9.2x better than Déjà View" compares against Déjà View without oracle parents. The fair baseline
+  is the same model with Déjà View's inputs removed: 2.274 -> 2.053 cm on test (-9.7 %), distance 0.334 vs the constant
+  0.355 child units. Déjà View's inputs help the fine stage a little; the oracle parents carry most of the gain, which is why
+  the coarse stage decides issue #69.
