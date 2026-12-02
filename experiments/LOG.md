@@ -8014,3 +8014,27 @@ Where the entries break the rules they were given, the record stands as follows:
   the density filter kept 0.5 (E27a's 3.817), the chain and the oracle chain.
 - **Hypothesis and what refutes it:** the chain beats Déjà View's per-pixel Chamfer on val; refuted if it does not. Beating the
   filter (3.817) is the bar for issue #69's claim.
+- **Fine stage used:** Neon's `r6_data153_w192` (seed 0) from Peter's Drive (`runs/e69e_neon`), not the local retraining (stopped);
+  on dev it gives 1.560 cm against the oracle cloud at (-1.5, 1) (median 0.856), Neon logged 1.632 (0.852).
+
+## E69g result: the chain does not beat Déjà View per pixel or E27a's filter; the fine stage is not the limit (02.12.2026)
+- **Calibration (dev, 72 settings, `runs/e69g_calibrate.log`):** coarse logit > -1, fine logit > -1.5, at least 1 point per voxel:
+  mean Chamfer 4.58 cm against the full-size GT (logit 0 for the coarse stage: worse, it drops surface; -2 and -3: worse, floaters).
+- **Val, 11 scenes, one `cloud_eval` run (`runs/e69g_cloud_eval-20261202-220050`), cm, mean over scenes:**
+
+  | variant | accuracy | completeness | Chamfer | points |
+  |---|---|---|---|---|
+  | Déjà View, per pixel (`scene_eval`, each output aligned on its own pixels) | 6.061 | 4.142 | 5.102 | 3.81 M |
+  | Déjà View's pixels (Déjà View's alignment, as every cloud below) | 10.130 | 4.138 | 7.134 | 3.81 M |
+  | Déjà View kept 0.5 (E27a's density filter) | 6.007 | 5.369 | 5.688 | 1.91 M |
+  | **chain coarse -> fine** | 7.333 | 6.412 | **6.873** | 1.84 M |
+  | oracle voxels -> fine (upper bound) | 2.079 | 1.902 | 1.991 | 1.81 M |
+
+- **Against the pre-registration: refuted.** The chain (6.873) does not beat Déjà View per pixel (5.102), nor the filter (5.688 in the
+  same protocol; 3.817 in `scene_eval`, which aligns each output on its own pixels). It does beat Déjà View's raw cloud in the same
+  protocol (7.134 -> 6.873, -3.7 %), less than the coarse stage alone with Déjà View's own points (6.801, above).
+- **Where it loses:** with the GT's voxels the same fine stage reaches 1.991 cm, 2.6x better than Déjà View per pixel and 1.9x
+  better than E27a's filter in `scene_eval`. The fine stage works; the coarse stage's voxels (val F1 0.46) cost 4.9 cm of Chamfer.
+  Issue #69 now hinges on the coarse stage alone, whose rung 5 stalled at val BCE 0.061 at every size and optimiser tried.
+- **Not done:** per-scene spread; the coarse stage on 153 scenes (Déjà View's predictions for `train_extra` are on Peter's Drive);
+  test untouched.

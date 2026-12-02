@@ -1,6 +1,7 @@
 # E69g (issue #69): the chain coarse (E69f) -> fine (E69e) as one post-hoc generator, `experiments/scripts/e69g.py`.
 fine_cfg: configs/e69e.yaml
-fine_rung: r6_aug_nodrop     # E69e's 40-scene fine stage (symmetries, cosine decay), retrained on the workstation
+fine_rung: r6_data153_w192   # E69e's fine stage on 153 train scenes (symmetries, cosine decay, seed 0), trained by Neon on Colab
+fine_dir: runs/e69e_neon      # Neon's run folder from Peter's Google Drive; dev check: Chamfer vs oracle 1.560 cm (median 0.856) at (-1.5, 1), Neon logged 1.632 (0.852)
 coarse_cfg: configs/e69f.yaml
 coarse_rung: gen_n40_aug     # E69f's 40-scene coarse stage with the symmetries (val F1 0.459 at logit 0)
 gt_sample: 1000000           # GT points per scene for calibration's Chamfer

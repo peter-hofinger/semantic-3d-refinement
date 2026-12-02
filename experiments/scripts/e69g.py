@@ -42,7 +42,7 @@ def load_models(cfg: dict) -> tuple:
     fine_cfg = yaml.safe_load(Path(cfg["fine_cfg"]).read_text())
     fine_cfg |= fine_cfg["rungs"][cfg["fine_rung"]]
     fine = e69e.build_model(fine_cfg, 0.5)
-    out = Path(fine_cfg["output_dir"]) / cfg["fine_rung"]
+    out = Path(cfg.get("fine_dir") or fine_cfg["output_dir"]) / cfg["fine_rung"]
     fine.load_state_dict(torch.load(out / "best_model.pt", map_location=DEVICE))
     coarse_cfg = yaml.safe_load(Path(cfg["coarse_cfg"]).read_text())
     coarse_cfg |= coarse_cfg["rungs"][cfg["coarse_rung"]]
