@@ -324,6 +324,8 @@ def figure(run_dir: Path, arm: str, path: Path) -> None:
                 if r == 0 or c == 0
                 else f"IoU {iou(mask[v], truth, gt_ids[v] != NO_MESH):.2f}"
             )
+            if r == 0 and c and not truth.any():
+                score_txt = "(not visible)"
             ax.set_title(
                 f"{name}, view {v} {score_txt}" if c else f"{name}, source view {v}",
                 fontsize=8,
@@ -331,7 +333,8 @@ def figure(run_dir: Path, arm: str, path: Path) -> None:
             ax.axis("off")
     fig.suptitle(
         "Bedroom ai_006_007, N = 20: the SAM 3 mask of the largest object in the source view "
-        "carried to other views; red = predicted mask, IoU with the GT instance",
+        "(a dressing table) carried to other views;\nred = predicted mask, IoU with the GT "
+        "instance (1 if both are empty); each row's label is above it",
         fontsize=9,
     )
     fig.tight_layout()
