@@ -347,6 +347,7 @@ def view_scores(
     raw: dict, cfg: dict, scene: str, idx: np.ndarray, scored: np.ndarray,
     evaluated: list[str], *, per_view: bool = False, camera: str = "dejaview",
     depth_fit: bool = False, affine: str | None = None,
+    geometry: Geometry | None = None,
 ) -> tuple[dict, np.ndarray]:  # fmt: skip
     """Scores of the views `scored` of subset `idx`'s output, and their error maps (cm).
 
@@ -354,7 +355,8 @@ def view_scores(
     it the pose drops out, so E101c rebuilds each view from depth and pinhole only:
     `camera="gt"` lifts through the GT intrinsics, `depth_fit` refits the depth by
     `inverse_affine` to the GT depth. E101d's `affine` refits it by `affine_depth`
-    per group of `affine_groups` (Déjà View's pinhole).
+    per group of `affine_groups` (Déjà View's pinhole). `geometry` replaces the
+    subset's cached Déjà View output (E104a's fused depth).
     """
     assert camera in {"dejaview", "gt"}, camera
     assert per_view or (camera == "dejaview" and not depth_fit), "E101c is per view"
@@ -363,7 +365,9 @@ def view_scores(
     full = input_paths(raw, scene)
     views, gt = Views.load(full["views"]), GroundTruth.load(full["gt"])
     name = subset_name(raw["views"], len(idx), len(views))
-    geometry = Geometry.load(input_paths(raw | {"views": name}, scene)["geometry"])
+    if geometry is None:
+        geometry = Geometry.load(input_paths(raw | {"views": name}, scene)["geometry"])
+    assert len(geometry.depth) == len(idx), (len(geometry.depth), len(idx))
     scene_t = scene_from_geometry(geometry)
     points = points_from_rays(scene_t.depth.double(), scene_t.rays.double()).numpy()
     at = np.searchsorted(idx, scored)
