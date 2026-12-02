@@ -1,0 +1,32 @@
+dev | Déjà View | accuracy_cm 4.651 | completeness_cm 2.307 | chamfer_cm 3.479 
+dev | E98a head, kept 0.9 | accuracy_cm 4.154 | completeness_cm 3.821 | chamfer_cm 3.988 
+dev | density, kept 0.9, none | accuracy_cm 4.441 | completeness_cm 2.365 | chamfer_cm 3.403 
+dev | density, kept 0.9, SAM 3 | accuracy_cm 4.453 | completeness_cm 2.362 | chamfer_cm 3.408 
+dev | E98a head, kept 0.7 | accuracy_cm 2.866 | completeness_cm 22.602 | chamfer_cm 12.734 
+dev | density, kept 0.7, none | accuracy_cm 3.827 | completeness_cm 2.637 | chamfer_cm 3.232 
+dev | density, kept 0.7, SAM 3 | accuracy_cm 3.866 | completeness_cm 2.620 | chamfer_cm 3.243 
+dev | E98a head, kept 0.5 | accuracy_cm 2.239 | completeness_cm 48.949 | chamfer_cm 25.594 
+dev | density, kept 0.5, none | accuracy_cm 2.948 | completeness_cm 7.342 | chamfer_cm 5.145 
+dev | density, kept 0.5, SAM 3 | accuracy_cm 2.963 | completeness_cm 3.593 | chamfer_cm 3.278 
+dev | E98a head, kept 0.4 | accuracy_cm 1.987 | completeness_cm 67.355 | chamfer_cm 34.671 
+dev | density, kept 0.4, none | accuracy_cm 2.650 | completeness_cm 8.099 | chamfer_cm 5.375 
+dev | density, kept 0.4, SAM 3 | accuracy_cm 2.670 | completeness_cm 8.126 | chamfer_cm 5.398 
+dev | E98a head, kept 0.3 | accuracy_cm 1.553 | completeness_cm 87.591 | chamfer_cm 44.572 
+dev | density, kept 0.3, none | accuracy_cm 2.267 | completeness_cm 13.552 | chamfer_cm 7.910 
+dev | density, kept 0.3, SAM 3 | accuracy_cm 2.287 | completeness_cm 13.730 | chamfer_cm 8.008 
+val | Déjà View | accuracy_cm 6.065 | completeness_cm 4.147 | chamfer_cm 5.106 
+val | E98a head, kept 0.9 | accuracy_cm 4.843 | completeness_cm 3.968 | chamfer_cm 4.405 
+val | density, kept 0.9, none | accuracy_cm 5.699 | completeness_cm 4.142 | chamfer_cm 4.920 
+val | density, kept 0.9, SAM 3 | accuracy_cm 5.729 | completeness_cm 4.146 | chamfer_cm 4.938 
+val | E98a head, kept 0.7 | accuracy_cm 3.020 | completeness_cm 6.345 | chamfer_cm 4.682 
+val | density, kept 0.7, none | accuracy_cm 4.615 | completeness_cm 4.093 | chamfer_cm 4.354 
+val | density, kept 0.7, SAM 3 | accuracy_cm 4.737 | completeness_cm 4.108 | chamfer_cm 4.422 
+val | E98a head, kept 0.5 | accuracy_cm 1.930 | completeness_cm 15.693 | chamfer_cm 8.812 
+val | density, kept 0.5, none | accuracy_cm 2.815 | completeness_cm 4.697 | chamfer_cm 3.756 
+val | density, kept 0.5, SAM 3 | accuracy_cm 3.013 | completeness_cm 4.609 | chamfer_cm 3.811 
+val | E98a head, kept 0.4 | accuracy_cm 1.577 | completeness_cm 29.841 | chamfer_cm 15.709 
+val | density, kept 0.4, none | accuracy_cm 2.264 | completeness_cm 7.467 | chamfer_cm 4.866 
+val | density, kept 0.4, SAM 3 | accuracy_cm 2.291 | completeness_cm 7.310 | chamfer_cm 4.800 
+val | E98a head, kept 0.3 | accuracy_cm 1.354 | completeness_cm 55.906 | chamfer_cm 28.630 
+val | density, kept 0.3, none | accuracy_cm 2.118 | completeness_cm 13.125 | chamfer_cm 7.622 
+val | density, kept 0.3, SAM 3 | accuracy_cm 2.153 | completeness_cm 10.523 | chamfer_cm 6.338 

@@ -9162,3 +9162,52 @@ Interim entry: the check that the plan puts before any table.
 - **Commands:** `sbatch slurm/e98a.sbatch` (`pytest tests/test_keep_chamfer.py`, then
   `uv run python experiments/scripts/e98a_train.py --cfg configs/e98a.yaml`, then
   `uv run python -m src.analysis.scene_eval --cfg experiments/configs/e98a_eval.yaml --splits dev val`).
+
+## E98a: E84q's keep head on unseen scenes -> on val it beats Déjà View on 11 of 11 scenes at its dev-chosen q 0.9 (4.405 against 5.106 cm), but the mean gain is under twice its standard error, and it ties plain density; below q 0.9 it tears out whole regions (issue #98, 02.12.2026)
+- **Run:** job 5071 (RTX 5090 VC18, 39 min: 8.6 min to capture features and probes for train and dev, 3 000 steps
+  at a median 0.32 s, 1.9 min to load val, 12 min of scoring), commits 89e2029 and e4be1ef; `runs/e98a-20261202-154843`
+  (head, `run.yaml`), `runs/e98a_eval-20261202-161526`; aggregates in `results/e98a_scores.txt`, figure
+  `figures/e98a_cut_curves.jpg` (looked at).
+- **Deviations from the plan:**
+  - **39 train scenes, not 40.** Job 5062 stopped on ai_003_001, whose Déjà View rays are 10 px or more off a pinhole on
+    19 of 20 views, so `fit_pinhole` refuses it. A check of all 54 scenes found no other; it is excluded in the config.
+  - Nothing else changed.
+- **Training:**
+  - The dev expected loss (soft, fixed alignment) fell from 3.613 at step 0 to 3.342 at step 250, then sat at
+    3.27-3.35. The kept step is 1250 (3.268).
+  - The share at the natural cut x >= 0 is 0.40-0.91 per scene (val median 0.66).
+- **Results, `scene_eval` Chamfer cm (the evaluation's protocol), q chosen on dev, reported on val:**
+
+  | method (its dev-chosen q) | dev mean (3) | val mean (11) | val gain over Déjà View, mean ± SE (median), scenes better |
+  |---|---|---|---|
+  | Déjà View, uncut | 3.479 | 5.106 | |
+  | E98a head (q 0.9; dev's best, worse than uncut on dev) | 3.988 | **4.405** | +0.701 ± 0.406 (+0.228), **11 / 11** |
+  | plain voxel density (q 0.7) | 3.232 | 4.354 | +0.752 ± 0.272 (+0.452), 11 / 11 |
+  | density, SAM 3 ids (q 0.7) | 3.243 | 4.422 | +0.684 ± 0.243 (+0.436), 11 / 11 |
+
+  - **Head against plain density, val:** -0.052 ± 0.292, better on 4 / 11 scenes. Against density with SAM 3 ids:
+    +0.017 ± 0.298, 4 / 11.
+  - **At equal q 0.9:** the head (4.405) beats both densities (4.920, 4.938).
+  - **Below q 0.9:** the head collapses on val, to 4.682 / 8.812 / 15.709 / 28.630 at q 0.7 / 0.5 / 0.4 / 0.3.
+    Accuracy improves (3.02 -> 1.35) while completeness explodes (6.3 -> 55.9). On dev it is worse than uncut at every q.
+  - **Per dev scene at q 0.9:** the living room 3.047 against 1.606 uncut (completeness 4.34 against Déjà View's).
+  - **Per val scene:** the largest gain is ai_004_003 (9.108 -> 4.394, accuracy 1.41); the others gain 0.08-0.60.
+- **Against the hypothesis:**
+  - **Refuted by the written rule.** The head beats Déjà View on all 11 val scenes, but its mean gain of 0.701 is under
+    twice its standard error (0.812), because one scene carries the mean. Density passes the same rule (0.752 > 0.544).
+  - **Prediction "beats Déjà View, about 4.0 cm":** half right. The mean is 4.405 and the gain is not significant by
+    the rule.
+  - **Prediction "ties or loses to density":** right, a tie, 4 of 11 scenes.
+  - **Prediction "a third of E84q's in-sample gain at most":** right. 14% on val at the dev-chosen q, against 21-41%
+    in sample.
+- **Reading:**
+  - The head learned to rank floaters below surface: at q 0.9 it removes 10% of the pixels and gains more accuracy
+    than density does at 0.9.
+  - Its ranking does not spread the removals over the scene. Past the first 10%, its top-q keeps whole regions and
+    drops others, which is E84's dither problem at scene scale: the expected loss rewards random thinning, not a
+    deterministic cut.
+  - Density keeps coverage by construction and so wins every q below 0.9.
+  - A cut that uses the head only for the first 10% and density after (E84's `keep_with`-style product, untested
+    here) is the next measurement, not a claim.
+- **Status:** not a ladder result (deviation in the plan). "Not yet working". Missing: rung 4 passed by this head,
+  more than one seed, and a cut that matches the loss (Bernoulli or a coverage-aware cut). Test untouched.
