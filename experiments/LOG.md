@@ -10701,3 +10701,22 @@ Where the entries break the rules they were given, the record stands as follows:
 - **Latency (same GPU, median of 3 after warm-up, bedroom and attic):** Déjà View K=16 1.08-1.09 s for 20 views at 504 px; the
   chain 21.2-21.5 s: voxel statistics 7.4 s and child tokens 7.9 s (CPU numpy, including the GT targets the cache builders also
   compute), coarse U-Net 0.02 s, fine transformer 5.9-6.1 s. DINOv2 would add 0.4 s and the projection 0.1 s.
+
+## Archived, not merged: the all-frames ground truth and the O-Voxel ladder, branch `peter/e69d-all-frames-gt` (issue #69, 25.-26.11.2026)
+- **Why not merged:** the branch forks from `peter/e69c-ovoxel` like this log's E69d-h, and names its own, different
+  experiments E69d to E69j, with its own `configs/e69f.yaml` and `experiments/scripts/e69g.py`. Merging both would give one name
+  two meanings. Peter chose (03.12.2026) to keep it as an archive branch at tip `8c2b58d`; its 43 commits, plans and figures
+  stay there. Below its experiments are called Y69d-Y69j to keep them apart from this log's E69d-h.
+- **Y69d, the 20 input views against all 99 frames (bedroom):** the 20 views miss 8 % of the surface; that 8 % lies 30 cm from
+  Déjà View on average and adds 1.18 cm to its Chamfer.
+- **Y69e-f, rung 0 of the O-Voxel generator:** Déjà View's own grid does not reach the unseen surface (in-box coverage median
+  71 %, min 48.5 % at reach 4 on six scenes); two-level candidates (coarse reach 6) close it (median 96.8 %, min 86.5 %), and a
+  padded 0.1-99.9 % box stops the clipping.
+- **Y69g-i, rungs 1-3b:** rung 1 passes; rung 3a fits the bedroom to 0.57 cm in-box but misses its child gate (0.85 / 0.83
+  against 0.95); every escalation of rung 3b fails (in-box 10.7-13.0 cm against a gate of 1.88; best threshold sweep 2.94 against
+  Déjà View's 3.365); the learning rate is not the limit; unseen children rank at chance (ROC-AUC 0.56, seen 0.84). The ladder
+  stopped at rung 3: not yet working.
+- **Y69j, regular cloud evaluation:** the child-vertex head's oracle is 0.60 cm on dev (Déjà View 3.50), 3.74 with 99-frame
+  targets; the bedroom-trained model is at 27.70.
+- **Correction carried over:** the `ovoxel` head is not TRELLIS.2's O-Voxel; it takes two of its ideas (checked against the
+  paper's text on that branch).
