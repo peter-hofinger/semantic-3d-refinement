@@ -1,0 +1,65 @@
+# E69f (issue #69): the coarse stage (`src/refinement/voxel_parents.py`), climbed through the ladder of
+# docs/experiments.md; a rung overrides the shared settings and names its scenes.
+# `uv run python -m experiments.scripts.e69f <command> configs/e69f.yaml ...`
+root: data/processed/hypersim
+views: views_n20_uniform_504
+backbone: dejaview_k16
+split_file: configs/hypersim.yaml
+output_dir: runs/e69f
+cache: e69f_r192   # <root>/<scene>/<cache>.npz: voxel inputs and occupied voxels in Deja View's frame
+
+resolution: 192   # E69e's grid: voxels along the longest side of the min-max box of the input points
+
+# rung 0: under 1 M parameters, no normalisation or dropout, Adam at a constant rate, no weight decay,
+# bf16 autocast
+width: 8          # first level; widths 8, 16, 32 (97,785 parameters; width 4: 25,581)
+levels: 2         # downsamplings (E69e's dims are multiples of 4)
+lr: 1.0e-3
+betas: [0.9, 0.999]   # Adam's defaults
+weight_decay: 0.0     # AdamW's decoupled decay (Loshchilov & Hutter 2019); 0 is Adam
+lr_schedule: constant   # or cosine: lr (1 + cos(pi step / steps)) / 2, to 0 at the end (Loshchilov & Hutter 2017)
+batch: 1          # scenes per step; their gradients are averaged
+seed: 0
+recompute: false  # gradient checkpointing per block: same gradients, less memory
+eval_every: 100   # steps between full-grid scores
+val_every: 10     # steps between val BCEs of one random val scene (rung 5)
+augment: false    # train on one of the cube's 48 symmetries per step (`octahedral`)
+dino: 0           # E69h: DINOv2 PCA channels projected to every voxel (+1 visibility), 0: none
+dino_spread: false   # E69h: also each channel's std over the views (their agreement)
+dino_pca: 32      # the PCA file's channels; `dino` keeps its leading ones (a truncated PCA is the PCA)
+dino_cache: dinov2b   # `backbone/dinov2.py`'s cache and PCA (configs/e69c.yaml's `dinov2`)
+
+rungs:
+  # rung 0: the bedroom end to end, a few steps
+  setup: {train: [ai_006_007_cam_00], steps: 20, eval_every: 10}
+  # rung 3: the bedroom's full grid every step (54 ms per step, rung 2)
+  overfit1: {train: [ai_006_007_cam_00], steps: 5000, eval_every: 250}
+  # rung-3 diagnostic 1: a third of the rate against the spikes of overfit1
+  overfit1_lr3e4: {train: [ai_006_007_cam_00], steps: 10000, eval_every: 500, lr: 3.0e-4}
+  # rung-3 diagnostic 2: overfit1 with a faster second-moment estimate against its spikes
+  overfit1_b095: {train: [ai_006_007_cam_00], steps: 5000, eval_every: 250, betas: [0.9, 0.95]}
+  # rung-3 diagnostic 3: overfit1_b095 run three times as long
+  overfit1_b095_long: {train: [ai_006_007_cam_00], steps: 15000, eval_every: 500, betas: [0.9, 0.95]}
+  # rung 4: the dev scenes, rung 3's settings, 15,000 steps per scene (Peter allowed the ~40-min job, 02.12.)
+  overfit_dev: {train: [dev], steps: 45000, eval_every: 2500, betas: [0.9, 0.95]}
+  # rung 5: the first 5, 10 and 40 train scenes, every val scene scored (about 25 min each)
+  gen_n5: {train: [train], count: 5, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95]}
+  gen_n10: {train: [train], count: 10, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95]}
+  gen_n40: {train: [train], count: 40, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95]}
+  # rung-5 diagnostics against gen_n40's overfitting, in docs/experiments.md's order (one change each)
+  gen_n40_w4: {train: [train], count: 40, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95], width: 4}
+  gen_n40_wd: {train: [train], count: 40, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95], weight_decay: 0.1}
+  # rung-5 diagnostic 3: gen_n40 with the cube's 48 symmetries (Deja View's frame has no common orientation)
+  gen_n40_aug: {train: [train], count: 40, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95], augment: true}
+  # why gen_n40_aug stalls: rung 3 under the 48 symmetries, and the 40 scenes at width 16 (382 k parameters)
+  overfit1_aug: {train: [ai_006_007_cam_00], steps: 15000, eval_every: 500, betas: [0.9, 0.95], augment: true}
+  gen_n40_aug_w16: {train: [train], count: 40, val: [val], steps: 15000, eval_every: 1500, betas: [0.9, 0.95], augment: true, width: 16}
+  # optimiser diagnostic: gen_n40_aug with 8 scenes per step and a cosine decay (Peter, 02.12.); 0.5 s per step, 3000 steps
+  gen_n40_aug_b8: {train: [train], count: 40, val: [val], steps: 3000, eval_every: 300, betas: [0.9, 0.95], augment: true, batch: 8, lr_schedule: cosine}
+  # rung 5, data: gen_n40_aug on all 153 centred train scenes (train + train_extra), one change
+  gen_n153_aug: {train: [train, train_extra], val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95], augment: true}
+  # E69h: gen_n40_aug with DINOv2 features projected to every voxel (Peter, 03.12.: straight to rung 5, ~33 min allowed);
+  # the mean over views alone is the ablation, run if the spread helps. The spread run keeps 16 PCA channels so its
+  # inputs (16 mean + 16 std + 1) cost what the 32-channel mean's do: 47 min at 32 + 32 + 1 was over budget
+  gen_n40_aug_dino: {train: [train], count: 40, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95], augment: true, dino: 32}
+  gen_n40_aug_dino_spread: {train: [train], count: 40, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95], augment: true, dino: 16, dino_spread: true}
