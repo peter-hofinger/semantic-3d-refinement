@@ -7,8 +7,9 @@ time; the oracle chain (fine stage on the GT's voxels) is its upper bound.
 
 `calibrate <cfg> <split>`  sweeps both thresholds and `min_per_parent` on a split (dev):
                            mean Chamfer (cm) against the 20 views' full-size GT
-`clouds <cfg> <split>`     writes the chain's and the oracle chain's clouds per scene
-                           (`cloud_eval`'s `cloud` files) at the calibrated setting
+`clouds <cfg> <split>`     writes the chain's (named after the coarse rung) and the oracle
+                           chain's clouds per scene (`cloud_eval`'s `cloud` files) at the
+                           calibrated setting
 """
 
 import itertools
@@ -134,7 +135,9 @@ def clouds(cfg: dict, names: list[str]) -> None:
         arrays = e69e.scene_arrays(fine_cfg, name)
         logit = coarse_logits(coarse, coarse_cfg, name)
         scenes = {
-            "chain": chain_scene(arrays, logit, ct, fine_cfg["resolution"]),
+            f"chain-{cfg['coarse_rung']}": chain_scene(
+                arrays, logit, ct, fine_cfg["resolution"]
+            ),
             "oracle": build_scene(**arrays, resolution=fine_cfg["resolution"]),
         }
         row = {"scene": name}

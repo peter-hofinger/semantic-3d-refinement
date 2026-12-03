@@ -8038,3 +8038,14 @@ Where the entries break the rules they were given, the record stands as follows:
   Issue #69 now hinges on the coarse stage alone, whose rung 5 stalled at val BCE 0.061 at every size and optimiser tried.
 - **Not done:** per-scene spread; the coarse stage on 153 scenes (Déjà View's predictions for `train_extra` are on Peter's Drive);
   test untouched.
+
+## E69f rung 5 on 153 scenes, then E69g again (issue #69, 03.12.2026)
+- **Why:** every size and optimiser tried on 40 scenes stalls at val BCE 0.061 (above); the one lever left untested is data. Peter
+  chose it (03.12.). Déjà View's predictions, the views and the raw GT of the 113 `train_extra` scenes come from Pouya's checkout
+  (byte-identical to ours on the bedroom), copied into `data/`.
+- **Change, one:** `gen_n153_aug` = `gen_n40_aug` (width 8, the 48 symmetries, 20,000 steps, constant 1e-3, betas 0.9/0.95) on
+  `train` + `train_extra`, 153 scenes; about 25 min. Then the chain exactly as E69g (calibrate on dev, `cloud_eval` on val), with
+  both coarse stages in one run.
+- **Hypothesis and what refutes it:** the plateau is the 40 scenes' data: best val BCE falls below 0.058 and the chain below
+  the 40-scene chain's 6.873 cm. Refuted if best val BCE stays >= 0.058: then data at this scale is not the limit either, and the
+  inputs at this resolution are. The bar for issue #69 stays Déjà View per pixel (5.102) and the filter (5.688, same protocol).

@@ -52,3 +52,5 @@ rungs:
   gen_n40_aug_w16: {train: [train], count: 40, val: [val], steps: 15000, eval_every: 1500, betas: [0.9, 0.95], augment: true, width: 16}
   # optimiser diagnostic: gen_n40_aug with 8 scenes per step and a cosine decay (Peter, 02.12.); 0.5 s per step, 3000 steps
   gen_n40_aug_b8: {train: [train], count: 40, val: [val], steps: 3000, eval_every: 300, betas: [0.9, 0.95], augment: true, batch: 8, lr_schedule: cosine}
+  # rung 5, data: gen_n40_aug on all 153 centred train scenes (train + train_extra), one change
+  gen_n153_aug: {train: [train, train_extra], val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95], augment: true}
