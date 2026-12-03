@@ -8076,3 +8076,5 @@ Where the entries break the rules they were given, the record stands as follows:
   (`runs/e69g_cloud_eval-20261203-083433`, every other row identical to the run above), the confidence cut: accuracy 3.134,
   completeness 32.988, Chamfer 18.061 cm (this scene 17.42); like E57c on dev (completeness 48.5 cm), a global cut drops whole
   low-confidence regions (the far wall, the ceiling). On the slide's scene: Déjà View 3.07, ours 3.42, oracle chain 2.04 cm.
+- **Slide, leaner (03.12.2026, Peter):** the confidence column is dropped from the figure (it stays scored above), the chain's
+  title reads "Coarse → fine", numbers are bare "cm".

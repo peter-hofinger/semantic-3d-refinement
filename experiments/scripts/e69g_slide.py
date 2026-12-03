@@ -1,11 +1,10 @@
-"""E69g's slide: one val scene as ground truth, Déjà View, its confidence cut, our chain and its oracle.
+"""E69g's slide: one val scene as ground truth, Déjà View, the chain and its oracle.
 
-Columns: the ground truth; Déjà View's pixels; their top half by Déjà View's confidence
-(E57c's "confidence only"); the chain coarse (153 scenes) -> fine; the fine stage on the
-ground truth's voxels (the chain's upper bound, grey). Rows: from above and from the
-scene's debug views 0 and 10, pulled back (`render_cameras`); from above, points within
-`CEILING_CUT` of the ceiling are left out, as in `render_figure`. Every cloud is put into the
-ground truth's frame by Déjà View's own Umeyama fit, as `cloud_eval` scores it, and takes
+Columns: the ground truth; Déjà View's pixels; the chain coarse (153 scenes) -> fine
+(orange); the fine stage on the ground truth's voxels (the chain's upper bound, grey).
+Rows: from above and from the scene's debug views 0 and 10, pulled back
+(`render_cameras`); from above, points within `CEILING_CUT` of the ceiling are left out,
+as in `render_figure`. Every cloud is put into the ground truth's frame by Déjà View's own Umeyama fit, as `cloud_eval` scores it, and takes
 the colour of its nearest Déjà View pixel (the ground truth its own). The grey number
 under a title is that column's Chamfer on this scene from the given `cloud_eval` run.
 
@@ -38,9 +37,7 @@ ORANGE, GREY = "#d9761c", "#8a8a8a"
 COLUMNS = (  # title, cloud file (None: the pixels, cut or not), cloud_eval variant, colour
     ("Ground truth", "truth", None, "black"),
     ("Déjà View", None, "Déjà View", "black"),
-    ("Déjà View,\ntop ½ by confidence", "dv-confidence-q0.5",
-     "Déjà View, top 0.5 by confidence", "black"),
-    ("Ours: coarse → fine", "e69g-chain-gen_n153_aug",
+    ("Coarse → fine", "e69g-chain-gen_n153_aug",
      "chain coarse (153 scenes) -> fine", ORANGE),
     ("Oracle voxels → fine", "e69g-oracle", "oracle parents -> fine", GREY),
 )  # fmt: skip
@@ -89,7 +86,7 @@ def main() -> None:
                (c.size[0] * SCALE, c.size[1] * SCALE))
         for c, _ in render_cameras(inputs, DEBUG_VIEWS).values()
     ]  # fmt: skip
-    iw, gap, head = 3.0, 0.12, 0.85
+    iw, gap, head = 3.0, 0.12, 0.62
     ih = iw * cameras[0].size[0] / cameras[0].size[1]
     width = len(COLUMNS) * iw + (len(COLUMNS) - 1) * gap
     height = head + len(cameras) * ih + (len(cameras) - 1) * gap
@@ -112,11 +109,10 @@ def main() -> None:
             )
             ax.axis("off")
         x = left + 0.5 * iw / width
-        weight = "bold" if colour == ORANGE else "normal"
-        fig.text(x, 1 - 0.44 / height, title, ha="center", va="bottom", fontsize=13,
-                 color=colour, weight=weight, linespacing=1.0)  # fmt: skip
-        number = "" if variant is None else f"{chamfer[variant]:.2f} cm Chamfer"
-        fig.text(x, 1 - 0.48 / height, number, ha="center", va="top", fontsize=11,
+        fig.text(x, 1 - 0.30 / height, title, ha="center", va="bottom", fontsize=13,
+                 color=colour)  # fmt: skip
+        number = "" if variant is None else f"{chamfer[variant]:.2f} cm"
+        fig.text(x, 1 - 0.34 / height, number, ha="center", va="top", fontsize=11,
                  color=GREY)  # fmt: skip
     fig.savefig(OUT / f"e69g_slide_{scene}.png", dpi=150, facecolor="white")
     plt.close(fig)
