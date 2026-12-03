@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import yaml
+from scipy.ndimage import binary_dilation, binary_erosion
 
 from experiments.scripts.e106a_propagate import best_match, iou, objects
 from src.analysis.scene_eval import git_hash, input_paths, split_scenes
@@ -139,11 +140,11 @@ def batch(
             torch.from_numpy(np.stack(vs)))  # fmt: skip
 
 
-def dataset(raw: dict, scenes: list[str], cfg: dict, seed: int) -> tuple[list, list]:
-    """Scene arrays and samples of the scenes."""
+def dataset(scenes: list[tuple[dict, str]], cfg: dict, seed: int) -> tuple[list, list]:
+    """Scene arrays and samples of (eval config, scene) pairs."""
     rng = np.random.default_rng(seed)
     data, items = [], []
-    for i, scene in enumerate(scenes):
+    for i, (raw, scene) in enumerate(scenes):
         views, gt, geometry, masks = load(raw, scene)
         data.append(arrays(views, gt, geometry, masks, cfg))
         items += samples(i, gt, geometry, cfg, rng)
@@ -164,12 +165,18 @@ def mean_loss(
     return float(np.mean(out))
 
 
-def train(cfg: dict, raw: dict, train: list[str], held: list[str], out: Path) -> Path:
+def train_scenes(raw: dict, splits: list[str]) -> list[tuple[dict, str]]:
+    """(eval config, scene) of the splits; no DSINE needed, unlike `split_scenes`."""
+    names = scene_folders(Path(raw["dataset"]), splits)
+    return [(raw, s) for split in splits for s in names[split]]
+
+
+def train(cfg: dict, train: list[tuple], held: list[tuple], out: Path) -> Path:
     """Train on `train`, keep the step with the lowest held-out loss; the weights."""
     device = best_device()
     torch.manual_seed(cfg["seed"])
-    data, items = dataset(raw, train, cfg, cfg["seed"])
-    hdata, hitems = dataset(raw, held, cfg, cfg["seed"] + 1)
+    data, items = dataset(train, cfg, cfg["seed"])
+    hdata, hitems = dataset(held, cfg, cfg["seed"] + 1)
     print(f"{len(items)} train samples from {len(train)} scenes, {len(hitems)} held out",
           flush=True)  # fmt: skip
     net = PropagationNet(cfg["width"], sam3=cfg.get("sam3_input", False)).to(device)
@@ -198,6 +205,31 @@ def train(cfg: dict, raw: dict, train: list[str], held: list[str], out: Path) ->
     return out / "net.pt"
 
 
+def prompt_mask(
+    kind: str, truth: np.ndarray, sam3: np.ndarray, cfg: dict
+) -> np.ndarray:
+    """Make the source view's prompt: GT, SAM 3's best mask, or a rough GT mask.
+
+    Rough: `dilate<px>` / `erode<px>` grow or shrink it, `box` fills its bounding box.
+    """
+    if kind == "gt":
+        return truth
+    if kind == "sam3":
+        m = best_match(sam3, truth, cfg["match_iou"])
+        return np.zeros_like(truth) if m is None else sam3 == m
+    if kind.startswith("dilate"):
+        return binary_dilation(truth, iterations=int(kind.removeprefix("dilate")))
+    if kind.startswith("erode"):
+        return binary_erosion(truth, iterations=int(kind.removeprefix("erode")))
+    if kind == "box":
+        rows, cols = np.nonzero(truth)
+        out = np.zeros_like(truth)
+        out[rows.min() : rows.max() + 1, cols.min() : cols.max() + 1] = True
+        return out
+    msg = f"unknown prompt {kind}"
+    raise ValueError(msg)
+
+
 @torch.no_grad()
 def evaluate(raw: dict, scene: str, cfg: dict, net: PropagationNet,
              device: torch.device) -> dict:  # fmt: skip
@@ -208,17 +240,12 @@ def evaluate(raw: dict, scene: str, cfg: dict, net: PropagationNet,
     num, h, w = gt.instance_ids.shape
     found = objects(gt, cfg["min_share"])
     rec = {}
-    for kind in PROMPTS:
+    for kind in cfg.get("prompts", PROMPTS):
         rows = {arm: {"all": [], "visible": [], "absent_fp": []} for arm in ARMS}
         for s, obj in found:
-            truth_s = gt.instance_ids[s] == obj
-            if kind == "gt":
-                prompt = truth_s
-            else:
-                m = best_match(masks.instance_ids[s], truth_s, cfg["match_iou"])
-                prompt = (
-                    np.zeros_like(truth_s) if m is None else masks.instance_ids[s] == m
-                )
+            prompt = prompt_mask(
+                kind, gt.instance_ids[s] == obj, masks.instance_ids[s], cfg
+            )
             if not prompt.any():
                 continue
             lid = best_match(linked.instance_ids[s], prompt, cfg["match_iou"])
@@ -259,24 +286,31 @@ def main() -> None:
     parser.add_argument("--train", action="store_true")
     parser.add_argument("--eval", nargs="*", default=[])
     parser.add_argument("--net", type=Path, help="weights to evaluate")
+    parser.add_argument("--root", help="scene folder of the evaluated scenes")
+    parser.add_argument("--views", help="views name, e.g. views_n4of20_uniform_504")
+    parser.add_argument("--prompts", nargs="+", help="prompt kinds, see `prompt_mask`")
     args = parser.parse_args()
     cfg = yaml.safe_load(args.cfg.read_text(encoding="utf-8"))
     raw = yaml.safe_load(Path(cfg["eval"]).read_text(encoding="utf-8"))
+    train_raw = dict(raw)
+    cfg |= {"prompts": args.prompts} if args.prompts else {}
+    raw |= {k: v for k, v in (("root", args.root), ("views", args.views)) if v}
     out = Path(raw["output_dir"]) / f"{args.cfg.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
     out.mkdir(parents=True)
     (out / "run.yaml").write_text(yaml.safe_dump({"config": cfg, "git": git_hash()}))
     net_path = args.net
     if args.rung == "overfit":
         scene = cfg["overfit_scene"]
-        net_path = train(cfg | cfg["overfit"], raw, [scene], [scene], out)
+        net_path = train(cfg | cfg["overfit"], [(raw, scene)], [(raw, scene)], out)
         args.eval = args.eval or ["overfit"]
     elif args.train:
-        names = scene_folders(
-            Path(raw["dataset"]), cfg["train_splits"]
-        )  # no DSINE needed
-        scenes = [s for split in cfg["train_splits"] for s in names[split]]
+        scenes = train_scenes(train_raw, cfg["train_splits"])
         held = scenes[-cfg["held_out"] :]
-        net_path = train(cfg, raw, scenes[: -cfg["held_out"]], held, out)
+        extra = []
+        for more in cfg.get("extra_train", []):
+            extra_raw = yaml.safe_load(Path(more["eval"]).read_text(encoding="utf-8"))
+            extra += train_scenes(extra_raw, more["splits"])
+        net_path = train(cfg, scenes[: -cfg["held_out"]] + extra, held, out)
     device = best_device()
     net = (
         PropagationNet(cfg["width"], sam3=cfg.get("sam3_input", False))
