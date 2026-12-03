@@ -9265,3 +9265,85 @@ Interim entry: the check that the plan puts before any table.
   majority rarely corrects it.
 - **Conclusion:** refuted by the plan's rule (PQ does not rise; boundary F rises less than its scene spread). Borders
   stay a 0.06 PQ headroom, but relabelling SAM 3's own masks across views does not reach it. Test not touched.
+## Plan: E110a = learned propagation of one view's object mask into every view (issue #110, 02.12.2026)
+- **Why:** E106a carried a mask through Deja View's depth and lost to SAM 3 + linking (dev IoU 0.67-0.74 against
+  0.80-0.89), mostly at borders and thin parts where the 5% depth check fails. A network that sees the target image
+  can re-cut the carried mask where the geometry is unsure.
+- **Setting:** `PropagationNet` (`src/segmentation/propagation_net.py`), a three-level U-Net (width 16, about 0.47 M
+  parameters) on the target's RGB, carried and conflict masks, log relative depth and log confidence; logit > 0 is
+  the object. It starts as the carried mask exactly (zero head plus the carried mask as a prior), so the untrained
+  net reproduces arm b. Trained on GT-prompted pairs (`configs/e110a.yaml`: 20 pairs x 4 targets per scene,
+  192 x 256 crops, batch 16, AdamW 1e-3, 6000 steps, the best held-out step kept), scored as E106a at N = 20 with GT
+  and SAM 3 prompts against a (linked) and b (carried). `experiments/scripts/e110a_learned_propagation.py`.
+- **Ladder:** rung 1 overfits the bedroom (trained and scored on itself); then Hypersim train + train_extra (8
+  held out), dev, the dev choice once on val; SAGE rooms (#108) added to training once rendered.
+- **Smoke** (Mac, bedroom, 20 steps): reproduces E106a's bedroom numbers with SAM 3 prompts (a 0.871, b 0.705).
+- **Refuted if:** on val, l does not beat a (linked) by more than the scene spread with SAM 3 prompts.
+## E110a, rung 1: the bedroom fits only with SAM 3's target masks as input (issue #110, 02.12.2026)
+- **Setting:** trained and scored on the bedroom (`overfit`), scores as E106a at N = 20 (a linked, b carried, l
+  learned), 3080 and Mac MPS.
+- **Results** (mean IoU over all scored (object, source, target), GT / SAM 3 prompts):
+
+  | run | pairs x targets, steps | full-room loss | l | a | b |
+  |---|---|---|---|---|---|
+  | width 16 (16a91cd) | 60 x 6, 1500 | 0.326 | 0.730 / 0.748 | 0.815 / 0.871 | 0.685 / 0.705 |
+  | width 16, every pair (16a91cd) | 113 x 19, 5000 | 0.321 | 0.742 / 0.760 | | |
+  | width 32, every pair (Mac) | 113 x 19, 5000 | 0.328 | 0.737 / 0.757 | | |
+  | + SAM 3's target masks (78bc86e) | 113 x 19, 5000 | 0.209 | 0.848 / 0.864 | | |
+
+- Without SAM 3's masks the loss plateaus at 0.32-0.35 whatever the width: where the carried mask is empty or off,
+  the target image alone does not tell the net where the object ends. With the carried share per SAM 3 segment and
+  SAM 3's borders it passes the linked masks with GT prompts (0.848 vs 0.815) and reaches them with SAM 3 prompts
+  (0.864 vs 0.871). The untrained net reproduces b exactly in every run (the built-in check).
+- **Next:** rung 2, Hypersim train + train_extra (8 held out), dev.
+## E110a, rung 2: trained on Hypersim's train rooms -> refuted with SAM 3 prompts (val 0.822 vs linked 0.836), but with GT prompts it beats linking on 9 of 11 val scenes (0.805 vs 0.717) (issue #110, 02.12.2026)
+- **Setting:** `configs/e110a.yaml` at 8053689 (SAM 3 input, width 16), 10,484 samples from 145 train + train_extra
+  scenes, 640 from the 8 held out; held-out loss 0.847 (step 0) -> 0.405 (step 5000, kept). 3080, 21 min of
+  training after 23 min of loading; dev and val scored once with the kept net, nothing chosen on dev.
+  `experiments/results/e110a_rung2.txt`.
+- **Results** (mean over scenes of the mean IoU per scene; per-scene l - a with range):
+
+  | prompt | split | a: linked | b: carried | l: learned | l - a | l better |
+  |---|---|---|---|---|---|---|
+  | SAM 3 mask | dev | 0.855 | 0.703 | 0.846 | -0.009 (-0.056 to +0.050) | 1 of 3 |
+  | SAM 3 mask | val | 0.836 | 0.654 | 0.822 | -0.015 (-0.077 to +0.040) | 3 of 11 |
+  | GT mask | dev | 0.801 | 0.710 | 0.847 | +0.046 (-0.012 to +0.133) | 2 of 3 |
+  | GT mask | val | 0.717 | 0.659 | 0.805 | +0.088 (-0.012 to +0.254) | 9 of 11 |
+
+- The net always beats the carried mask alone (+0.15 to +0.17 on val). With SAM 3's own mask as the prompt it does
+  not beat linking: the linked masks are built from the same SAM 3 masks in every view, so propagation adds
+  nothing they lack. With a correct prompt (GT) the linked masks lose wherever SAM 3 splits or merges the object
+  (ai_009_007: 0.499 -> 0.753, ai_044_003: 0.508 -> 0.740), and the net does not inherit those errors.
+- **Conclusion:** refuted by the plan's rule (SAM 3 prompts). The positive half answers the 26 Nov feedback's case,
+  propagating one user-given mask to every view: there the learned propagation beats SAM 3 + linking by 0.09 IoU on
+  val. Next: SAGE rooms (#108) in training, and rough prompts (a dilated or eroded GT mask) to test how much prompt
+  quality it needs. Test not touched.
+## E110a, follow-ups: rough prompts, 4 views, SAGE in training -> a prompt inside the object is enough (+0.14 IoU over linking on all 11 val scenes); spilling prompts and SAGE data do not help (issue #110, 03.12.2026)
+- **Setting:** rung 2's net (Hypersim-trained, SAM 3 input) scored on val with rough GT prompts (`--prompts`:
+  grown 10 px, shrunk 5 px, filled bounding box) and at N = 4 (E101a's caches, Deja View rerun on 4 views; net
+  trained at N = 20); rung 3 retrains with SAGE's 91 usable train rooms added (`configs/e110a_sage.yaml`, 17,764
+  samples from 236 scenes, same 8 Hypersim rooms held out, best held-out loss 0.425 vs 0.405). 3080; nothing chosen
+  on these runs. `experiments/results/e110a_followups.txt`.
+- **Results** (val, mean over 11 scenes; l - a per scene with range):
+
+  | run | a: linked | l: learned | l - a | l better |
+  |---|---|---|---|---|
+  | prompt shrunk 5 px | 0.634 | 0.775 | +0.140 (+0.008 to +0.373) | 11 of 11 |
+  | prompt grown 10 px | 0.579 | 0.592 | +0.013 (-0.197 to +0.167) | 5 of 11 |
+  | prompt = bounding box | 0.588 | 0.587 | -0.002 (-0.147 to +0.124) | 5 of 11 |
+  | N = 4, GT prompt | 0.690 | 0.792 | +0.102 (-0.028 to +0.228) | 10 of 11 |
+  | N = 4, SAM 3 prompt | 0.777 | 0.791 | +0.014 (-0.127 to +0.195) | 6 of 11 |
+  | + SAGE in training, GT prompt | 0.717 | 0.798 (rung 2: 0.805) | +0.081 | 9 of 11 |
+  | + SAGE in training, SAM 3 prompt | 0.836 | 0.820 (rung 2: 0.822) | -0.017 | 3 of 11 |
+
+  N = 4 on dev: GT +0.072, SAM 3 +0.058, both 3 of 3.
+- **Reading:** a prompt that stays inside the object (shrunk) is carried and re-cut well, better than with the exact
+  mask against linking, because linking needs the prompt to match one linked instance (IoU 0.5) and loses it when
+  the prompt is partial. A prompt that spills onto neighbours (grown, box) is carried onto them too; the net was
+  trained on exact masks only and does not cut the spill away. With 4 views Deja View's depth is worse and the
+  linked masks degrade more than the net does. SAGE's rooms do not help on Hypersim (held-out loss and val both a
+  little worse): its look and its close-up views differ from Hypersim's.
+- **Conclusion:** for the 26 Nov feedback's case (one user mark per object, propagated to every view) the learned
+  propagation beats SAM 3 + linking when the mark lies inside the object, by 0.14 IoU on every val scene, and holds
+  at 4 views. Not yet: spilling marks (train with them), SAM 3's own masks as prompts (refuted, rung 2). Test not
+  touched.

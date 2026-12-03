@@ -1,0 +1,23 @@
+# E110a rung 3 (issue #110): configs/e110a.yaml plus SAGE-10k's 91 usable train rooms (E108a) in training;
+# held out and scored on Hypersim as before.
+eval: configs/eval_hypersim.yaml
+extra_train:
+  - {eval: configs/eval_sage.yaml, splits: [train]}
+min_share: 0.01
+match_iou: 0.5
+min_pixels: 50
+tolerance: 0.05
+train_splits: [train, train_extra]
+held_out: 8
+pairs: 20
+targets: 4
+width: 16
+sam3_input: true
+crop: [192, 256]
+batch: 16
+lr: 1.0e-3
+steps: 6000
+every: 500
+seed: 0
+overfit_scene: ai_006_007_cam_00
+overfit: {pairs: 1000, targets: 19, steps: 5000, every: 500}
