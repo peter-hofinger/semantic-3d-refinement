@@ -12,7 +12,7 @@ Each fit is least squares on the pixels valid in both, refitted once without the
 residual exceeds 10 % of d. A segment with fewer than `MIN_PIXELS` such pixels, a degenerate
 fit or a <= 0 takes its view's fit. A pixel keeps Deja View's depth where MoGe-3 marks it
 invalid, or where the fitted inverse depth departs from d by more than the same 10 % (the
-fit's own inlier band): without that guard a fit that lands just above zero inverse depth
+fit's own inlier band; `guard`, E104a varies it): without that guard a fit that lands just above zero inverse depth
 put single pixels hundreds of metres away (E20a's first run). Cameras, rays and confidence stay Deja
 View's, so `scene_eval` scores the result as a backbone: `e20a-<variant>_<views>.npz`.
 
@@ -61,9 +61,18 @@ def robust_fit(
 
 
 def fuse_view(
-    depth: np.ndarray, moge: np.ndarray, valid: np.ndarray, segments: np.ndarray
+    depth: np.ndarray,
+    moge: np.ndarray,
+    valid: np.ndarray,
+    segments: np.ndarray,
+    guard: float | None = TRIM,
 ) -> tuple[np.ndarray, dict]:
-    """Fused depth (H, W) of one view and its counts; segments: (H, W) ids, -1 none."""
+    """Fused depth (H, W) of one view and its counts; segments: (H, W) ids, -1 none.
+
+    `guard`: largest relative change of inverse depth a pixel may take (E20a: TRIM);
+    None replaces every valid pixel (E104a).
+    """
+    assert guard is None or guard > 0, guard
     assert depth.shape == moge.shape == valid.shape == segments.shape, (
         depth.shape,
         segments.shape,
@@ -82,7 +91,9 @@ def fuse_view(
     a, b = np.where(ok, a, a0[0]), np.where(ok, b, b0[0])
     inv = np.full(depth.shape, np.nan)
     inv[valid] = a[labels[valid]] * m + b[labels[valid]]
-    use = valid & (np.abs(np.where(valid, inv, 0) - 1 / depth) <= TRIM / depth)
+    use = valid & (np.where(valid, inv, 0) > 0)
+    if guard is not None:
+        use &= np.abs(np.where(valid, inv, 0) - 1 / depth) <= guard / depth
     out = np.where(use, 1 / np.where(use, inv, 1), depth).astype(np.float32)
     assert out.shape == depth.shape, out.shape
     assert np.all(np.isfinite(out))

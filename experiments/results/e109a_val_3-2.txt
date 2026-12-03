@@ -1,0 +1,8 @@
+E109a (issue #109), git fdeaacab59ab554c49b508b678a12332ae63ce73-dirty
+
+val (11 scenes), mean
+| arm | PQ | AP | mIoU | boundary P / R / F | changed % |
+|---|---|---|---|---|---|
+| labels | 0.349 | 0.326 | 0.412 | 0.641 / 0.780 / 0.698 | 0.00 |
+| vote 3:2 | 0.348 | 0.317 | 0.411 | 0.668 / 0.771 / 0.707 | 2.81 |
+| oracle: 2 px borders void | 0.411 | 0.403 | 0.448 | - | - |

@@ -1,0 +1,97 @@
+E110a (issue #110), follow-ups of rung 2 (net runs/e110a-20261202-224112, Hypersim-trained) and rung 3 (configs/e110a_sage.yaml, + SAGE train rooms), 3080.
+Mean IoU per scene over all scored (object, source, target); a linked, b carried, l learned.
+
+Rough prompts (val, N = 20; git 2aa06fa):
+val ai_003_010_cam_00 dilate10: a 0.700  b 0.581  l 0.709
+val ai_003_010_cam_00 erode5: a 0.752  b 0.607  l 0.866
+val ai_003_010_cam_00 box: a 0.627  b 0.563  l 0.676
+val ai_004_003_cam_00 dilate10: a 0.772  b 0.456  l 0.575
+val ai_004_003_cam_00 erode5: a 0.854  b 0.578  l 0.862
+val ai_004_003_cam_00 box: a 0.731  b 0.489  l 0.604
+val ai_004_004_cam_00 dilate10: a 0.670  b 0.517  l 0.598
+val ai_004_004_cam_00 erode5: a 0.713  b 0.527  l 0.724
+val ai_004_004_cam_00 box: a 0.643  b 0.508  l 0.584
+val ai_004_010_cam_00 dilate10: a 0.687  b 0.481  l 0.661
+val ai_004_010_cam_00 erode5: a 0.773  b 0.492  l 0.886
+val ai_004_010_cam_00 box: a 0.807  b 0.495  l 0.660
+val ai_005_005_cam_00 dilate10: a 0.421  b 0.506  l 0.543
+val ai_005_005_cam_00 erode5: a 0.507  b 0.518  l 0.683
+val ai_005_005_cam_00 box: a 0.436  b 0.493  l 0.526
+val ai_007_001_cam_00 dilate10: a 0.602  b 0.537  l 0.602
+val ai_007_001_cam_00 erode5: a 0.673  b 0.602  l 0.806
+val ai_007_001_cam_00 box: a 0.634  b 0.557  l 0.622
+val ai_009_007_cam_00 dilate10: a 0.438  b 0.485  l 0.605
+val ai_009_007_cam_00 erode5: a 0.479  b 0.489  l 0.682
+val ai_009_007_cam_00 box: a 0.427  b 0.455  l 0.550
+val ai_009_009_cam_00 dilate10: a 0.468  b 0.486  l 0.585
+val ai_009_009_cam_00 erode5: a 0.504  b 0.510  l 0.760
+val ai_009_009_cam_00 box: a 0.526  b 0.492  l 0.580
+val ai_031_004_cam_00 dilate10: a 0.710  b 0.564  l 0.643
+val ai_031_004_cam_00 erode5: a 0.749  b 0.677  l 0.855
+val ai_031_004_cam_00 box: a 0.698  b 0.543  l 0.609
+val ai_044_003_cam_01 dilate10: a 0.262  b 0.418  l 0.410
+val ai_044_003_cam_01 erode5: a 0.276  b 0.384  l 0.649
+val ai_044_003_cam_01 box: a 0.335  b 0.461  l 0.459
+val ai_050_002_cam_00 dilate10: a 0.642  b 0.509  l 0.585
+val ai_050_002_cam_00 erode5: a 0.697  b 0.590  l 0.747
+val ai_050_002_cam_00 box: a 0.606  b 0.511  l 0.583
+
+N = 4 (E101a's subsets, /home/student/mircea/hypersim_e101a, read only; git 18ac2db):
+dev ai_010_007_cam_00 gt: a 0.873  b 0.678  l 0.901
+dev ai_010_007_cam_00 sam3: a 0.873  b 0.665  l 0.899
+dev ai_006_007_cam_00 gt: a 0.825  b 0.693  l 0.873
+dev ai_006_007_cam_00 sam3: a 0.830  b 0.678  l 0.864
+dev ai_044_001_cam_00 gt: a 0.756  b 0.776  l 0.895
+dev ai_044_001_cam_00 sam3: a 0.757  b 0.729  l 0.870
+val ai_003_010_cam_00 gt: a 0.797  b 0.547  l 0.835
+val ai_003_010_cam_00 sam3: a 0.808  b 0.535  l 0.861
+val ai_004_003_cam_00 gt: a 0.888  b 0.685  l 0.891
+val ai_004_003_cam_00 sam3: a 0.919  b 0.682  l 0.886
+val ai_004_004_cam_00 gt: a 0.494  b 0.549  l 0.722
+val ai_004_004_cam_00 sam3: a 0.576  b 0.555  l 0.771
+val ai_004_010_cam_00 gt: a 0.941  b 0.600  l 0.913
+val ai_004_010_cam_00 sam3: a 0.941  b 0.600  l 0.914
+val ai_005_005_cam_00 gt: a 0.475  b 0.601  l 0.684
+val ai_005_005_cam_00 sam3: a 0.645  b 0.547  l 0.675
+val ai_007_001_cam_00 gt: a 0.688  b 0.649  l 0.815
+val ai_007_001_cam_00 sam3: a 0.813  b 0.655  l 0.822
+val ai_009_007_cam_00 gt: a 0.505  b 0.500  l 0.677
+val ai_009_007_cam_00 sam3: a 0.865  b 0.636  l 0.738
+val ai_009_009_cam_00 gt: a 0.678  b 0.716  l 0.854
+val ai_009_009_cam_00 sam3: a 0.757  b 0.655  l 0.850
+val ai_031_004_cam_00 gt: a 0.774  b 0.787  l 0.884
+val ai_031_004_cam_00 sam3: a 0.833  b 0.734  l 0.813
+val ai_044_003_cam_01 gt: a 0.609  b 0.634  l 0.664
+val ai_044_003_cam_01 sam3: a 0.664  b 0.552  l 0.639
+val ai_050_002_cam_00 gt: a 0.741  b 0.631  l 0.769
+val ai_050_002_cam_00 sam3: a 0.727  b 0.584  l 0.728
+
+Rung 3, Hypersim + SAGE training (17,764 samples from 236 scenes; git 18ac2db):
+dev ai_010_007_cam_00 gt: a 0.858  b 0.690  l 0.840
+dev ai_010_007_cam_00 sam3: a 0.893  b 0.670  l 0.835
+dev ai_006_007_cam_00 gt: a 0.815  b 0.685  l 0.811
+dev ai_006_007_cam_00 sam3: a 0.871  b 0.705  l 0.837
+dev ai_044_001_cam_00 gt: a 0.730  b 0.756  l 0.857
+dev ai_044_001_cam_00 sam3: a 0.800  b 0.735  l 0.845
+val ai_003_010_cam_00 gt: a 0.881  b 0.693  l 0.876
+val ai_003_010_cam_00 sam3: a 0.906  b 0.679  l 0.880
+val ai_004_003_cam_00 gt: a 0.880  b 0.682  l 0.866
+val ai_004_003_cam_00 sam3: a 0.916  b 0.678  l 0.869
+val ai_004_004_cam_00 gt: a 0.718  b 0.599  l 0.747
+val ai_004_004_cam_00 sam3: a 0.867  b 0.611  l 0.799
+val ai_004_010_cam_00 gt: a 0.846  b 0.652  l 0.877
+val ai_004_010_cam_00 sam3: a 0.912  b 0.639  l 0.896
+val ai_005_005_cam_00 gt: a 0.607  b 0.658  l 0.706
+val ai_005_005_cam_00 sam3: a 0.714  b 0.607  l 0.716
+val ai_007_001_cam_00 gt: a 0.707  b 0.713  l 0.827
+val ai_007_001_cam_00 sam3: a 0.854  b 0.713  l 0.846
+val ai_009_007_cam_00 gt: a 0.499  b 0.590  l 0.769
+val ai_009_007_cam_00 sam3: a 0.840  b 0.716  l 0.886
+val ai_009_009_cam_00 gt: a 0.661  b 0.607  l 0.758
+val ai_009_009_cam_00 sam3: a 0.790  b 0.597  l 0.779
+val ai_031_004_cam_00 gt: a 0.825  b 0.749  l 0.854
+val ai_031_004_cam_00 sam3: a 0.872  b 0.749  l 0.850
+val ai_044_003_cam_01 gt: a 0.508  b 0.667  l 0.733
+val ai_044_003_cam_01 sam3: a 0.734  b 0.583  l 0.735
+val ai_050_002_cam_00 gt: a 0.755  b 0.644  l 0.765
+val ai_050_002_cam_00 sam3: a 0.796  b 0.618  l 0.760

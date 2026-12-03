@@ -1,0 +1,12 @@
+# E104a (issue #104): MoGe-3's depth fitted onto Déjà View's per image region at N = 2 to 20,
+# experiments/scripts/e104a_mono.py. Subsets, scoring and the oracle are E101a-f's.
+eval: configs/eval_hypersim.yaml
+ladder: [2, 4, 7, 13, 20]          # E101a's nested subsets of the 20 cached views
+core: [0, 19]                      # the scored views, in every subset
+edge_radius: 2                     # px the GT depth edges are dilated by (interior pixels)
+structure: [wall, floor, ceiling]  # GT classes of the structure region
+figure: {scene: ai_006_007_cam_00, view: 0}  # bedroom, a presentation view in the core
+regions: [1x1, 2x2, 4x4, 100px]    # one fit per view, per K x K tile, per 100 px square tile
+guards: [0.1, 0.3, null]           # largest relative change of inverse depth; 0.1 = E20a, null = off
+score_align: [all, interior]       # all = E101d/e's protocol (the issue's numbers), interior = E101f's
+affine: {rounds: 5, min_pixels: 100, fit: interior}  # the oracle per-tile refit, as E101e/f

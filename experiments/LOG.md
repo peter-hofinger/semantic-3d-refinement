@@ -6775,6 +6775,2579 @@ Interim entry: the check that the plan puts before any table.
   `e57c_voxel_conf`, `e57c_gt_rays`), the summary with the stage times (`e57c_summary`), the figures of the report on issue #76 (`e57c_style`, `e57c_figures_issue76`, six JPEGs) and the text of that report (`results/e57c_issue76_comment.md`); tests for the cost of a point, the greedy and its incremental version, the straight-run rule and the seeds.
 - **Not committed:** the debug renders and the one-off scripts of the entries above (the first clouds, the clouds of the hybrids, fills and gradients, the four-color view, the band gate, the view maps, `e57c_dev_methods`, `e57c_clouds`): superseded by `e57c_summary` and the report's figures, their numbers stay in the entries as recorded; the figures they wrote are not in git.
   Result files of versions of scripts that have changed since (`e57c_gradients.txt`, `e57c_two_fills_band08.txt`) are not committed either; `results/e57c_summary_dev.txt` reproduces every dev row of `e57c_dev_methods` and of the earlier runs (rerun after the cleanup: all Chamfers identical, stage times within 0.2 s). `e57c_oracles_dev.txt` and `e57c_oracle_curve_dev_val.txt` come from earlier revisions of `e57c_oracle_curve` (`--rankings accuracy completeness chamfer marginal` reproduces them).
+## Plan: E52c = the E52b control's LoRA trained with a cross-view point-to-plane loss whose partners lie in one GT instance, against the same loss with any partner (issue #52, 18.11.2026)
+- **Goal:** E52a's segment adapters gained no more with GT instances than with grid tiles, and the
+  E52b control (LoRA, no segments) set the bar at 3.154 cm dev Chamfer. Can instances help when
+  they only shape the training loss, with no segments at test time? E52c asks the LoRA to make each
+  point lie on its own instance's surface as the other views predict it. The same loss with any
+  partner, ignoring instances, is the control: the CLAUDE.md rule's "same method without semantics".
+- **Loss** (`cross_view_distance`, `map_normals` in `src/backbone/adapters.py`, module docstring):
+  loss = GT ratio (as the control) + λ c / c_DV, with c_DV Déjà View's c on the same draw (one
+  extra no-grad pass, as the GT ratio), floored at 1e-3. c = mean over 6000 random GT-valid pixels
+  of the step's views (the Sim(3)-aligned points of the exact alignment) of
+  min(|n_q · (x_p - x_q)| / z_p, 0.05). q is the nearest point of another view and of the same GT
+  instance (`cons_gate: instance`) or any (`none`). n_q is the predicted map's normal (central
+  differences 2 px apart, detached as ICP's target normals), and z_p is the GT depth. Partners and
+  normals come from the prediction and the instance id alone. GT correspondences would make the
+  term the GT loss reweighted. Both arms average over the same points (instances seen in 2+ views).
+- **Probe before any run** (`experiments/scripts/e52c_probe.py`, figure `e52c_probe.jpg`, raw
+  `results/e52c_probe.yaml`; laptop, Déjà View on each dev scene's 12 fixed views; c capped at 0.05):
+
+  | | living room | bedroom | lobby |
+  |---|---|---|---|
+  | point to point, GT points | 0.0172 | 0.0246 | 0.0238 |
+  | point to point, Déjà View | 0.0181 | 0.0268 | 0.0256 |
+  | point to plane, GT points, gate / any | 0.0013 / 0.0014 | 0.0048 / 0.0054 | 0.0047 / 0.0055 |
+  | point to plane, Déjà View, gate / any | 0.0040 / 0.0038 | 0.0104 / 0.0103 | 0.0086 / 0.0091 |
+
+  The first draft (point to point) scored perfect geometry within 10% of Déjà View. It measures
+  how far apart 6000 samples lie, and its gradient would pull points together, so it was dropped
+  before any run. Point to plane scores Déjà View 2-3x above GT on all three scenes; normals 7 px
+  apart change it by at most 0.0012. The gate changes Déjà View's c by at most 6% (lobby
+  0.0086 vs 0.0091). On GT it lowers the floor by up to 15%, as it drops partners across instance
+  boundaries.
+- **Hypothesis and the numbers that would refute it:** the gated arm beats Déjà View, the control
+  and the any-partner arm on dev mean Chamfer, each by more than the larger of 0.05 cm and the
+  control's seed range (max - min over seeds 0-2, running now on the 3080), and on 2 of 3 scenes.
+  Gated within that margin of any-partner refutes "instances add to this loss". Any-partner within
+  it of the control refutes "a cross-view term adds to GT supervision" (no verdict on instances
+  then). **Prediction from the probe:** the gate changes what the loss asks of Déjà View by under
+  6%, so the two arms end within the spread of each other.
+- **Training:** as the control (LoRA r16 on qkv and proj of both attentions of the loop block, lr
+  1e-4, 3000 steps, 8-12 views, `align=exact`, bf16, state kept on val, probe every 10 steps).
+  Only `cons_weight` and `cons_gate` change. `train_loss` keeps the GT ratio alone, and
+  `train_cons_ratio` logs c / c_DV. Laptop smoke (bedroom + living room, 4 views, 4 steps, both
+  gates, `runs/e52c_smoke_<gate>`, not of record): runs end to end at 1.43 GB and 3.5 s per step.
+  c / c_DV is 1.01-1.02 at step 1 with a zero LoRA: the known gap between the grad (checkpointed)
+  and the no-grad path, larger on c than on the GT ratio (~0.999) because c is small.
+- **Ladder** (`docs/experiments.md`; 3080, after the control seeds), λ = 1 in rungs 3/4, both arms:
+  - Rung 3, bedroom, 200 steps. **Pass:** last-50 GT ratio below 0.90 (the control: 0.843) and
+    last-50 c / c_DV below 0.90.
+  - Rung 4, dev, 300 steps. **Pass:** last-100 GT ratio below 0.95 on each scene, and c / c_DV
+    falling.
+  - Sweep λ in {0.1, 0.3, 1} for both arms (500 steps, `--splits` none; least val ratio at step 500).
+    The control's lr was swept the same way. Ask before (6 runs, ~2 h).
+  - Rung 5, 3000 steps per arm at its λ, dev scored. The seeds per arm are set from the control's
+    seed range before these runs (asked; ~2 h per run).
+- **Reading:** dev Chamfer (cm) per scene and mean against Déjà View 3.500, the control (mean over
+  its seeds) and the other arm; val curves; stability by the probe rule. With rungs 3/4 passed and
+  both arms swept alike, a gated arm within the margin of any-partner is "fails for this loss",
+  stated for this term only, with the budget and spread logged.
+- **Commands** (3080): rung 3
+  `uv run python experiments/scripts/e52a_segment_adapters.py --cfg configs/e52a_adapters.yaml --splits --set "models={lora: [false, false, true]}" "segments=[none]" "train_scenes=[ai_006_007_cam_00]" held_out=0 select=val "view_subset=[8, 8]" steps=200 eval_every=200 align=exact cons_weight=1.0 cons_gate=<instance|none> --out runs/e52c_rung3_<gate>`;
+  rung 4 as rung 3 with the 3 dev scenes and `steps=300 eval_every=300` (as E52b's rungs); rung 5 as the control's command plus
+  `cons_weight=<λ> cons_gate=<gate> seed=<s>`. Probe: `uv run python experiments/scripts/e52c_probe.py`.
+
+## E52c, before the sweep: the control's three seeds span 0.080 cm dev mean, the bar becomes 3.155 cm; both arms pass the GT-ratio rungs at λ = 1, the cross-view ratio falls but misses rung 3's 0.90, and the arms are indistinguishable (issue #52, 18.11.2026)
+- **Setting:** the plan entry above. 3080. Control seeds 1, 2 at 813c3e1 (clean), the E52b control's
+  command plus `seed=<s>`, `--out runs/e52b_control_s<s>`, 18.11 14:31-18:33 (~2.37 s per step).
+  Rungs at bd10710 (clean), 18:33-19:04, λ = 1, `runs/e52c_rung{3,4}_{instance,none}`. Figure
+  `e52c_rungs.jpg`, raw `results/e52c_rungs.yaml`.
+- **Control seeds, dev Chamfer (cm, 20 views, same Déjà View run):**
+
+  | | living room | bedroom | lobby | mean | kept step |
+  |---|---|---|---|---|---|
+  | Déjà View | 1.601 | 1.846 | 7.053 | 3.500 | |
+  | seed 0 (E52b) | 1.580 | 1.693 | 6.189 | 3.154 | 2500 |
+  | seed 1 | 1.470 | 1.678 | 6.438 | 3.195 | 1500 |
+  | seed 2 | 1.517 | 1.571 | 6.257 | 3.115 | 3000 |
+  | range | 0.110 | 0.122 | 0.249 | 0.080 | |
+
+  Every seed beats Déjà View on every scene, so the control's gain holds across seeds. The bar is
+  the seed mean, 3.155 cm. By the plan's rule, E52c's margin is max(0.05, 0.080) = 0.080 cm. The
+  per-scene ranges (0.11-0.25 cm) are larger than most per-scene gaps so far, so "2 of 3 scenes" is
+  only readable from seed means. The kept step varies from 1500 to 3000: the choice on val is noisy.
+- **Rungs, λ = 1:**
+
+  | | gate: same instance | any partner | bar |
+  |---|---|---|---|
+  | rung 3 GT ratio, last 50 | 0.842 | 0.843 | < 0.90: pass |
+  | rung 3 c / c_DV, first 50 -> last 50 | 0.984 -> 0.943 | 0.990 -> 0.940 | < 0.90: missed |
+  | rung 4 GT ratio, last 100 (living / bed / lobby) | 0.776 / 0.905 / 0.710 | 0.779 / 0.905 / 0.709 | < 0.95: pass |
+  | rung 4 c / c_DV, first -> last 100, lobby | 0.942 -> 0.910 | 0.948 -> 0.907 | falling: pass |
+
+  The GT ratio matches the control's rungs (0.843; 0.910 / 0.775 / 0.706). The cross-view ratio
+  falls on every scene in both arms but, on the bedroom, flattens at ~0.94 after step 150. That
+  misses rung 3's bar, so the term is not shown to reach a known answer yet. Part of c cannot go:
+  GT points score 0.46 of Déjà View's c on the bedroom (probe), so c / c_DV has a floor near 0.46,
+  plus normal noise. At λ = 1 the GT ratio may set the gradient. The two arms differ by at most
+  0.006 on any number above, as the probe predicted.
+- **Reading:** not yet a pass for the term: rung 3 of the cross-view loss is open. Next, before the
+  sweep: rung 3 on the bedroom at λ = 10, both arms (~6 min each). If c / c_DV then falls well below
+  0.90, the term trains as intended and the sweep should cover larger λ than {0.1, 0.3, 1}.
+  Otherwise, check the gradient path (detached normals, partner choice, the cap's share of points).
+- **Commands:** as in the plan; figure and raw:
+  `uv run python experiments/scripts/e52c_rungs_figures.py`.
+
+## E52c, rung 3 at λ = 10: ten times the weight moves the cross-view ratio from 0.94 to 0.91 and costs the GT ratio 0.84 -> 0.92; neither bar is met, the arms stay indistinguishable (issue #52, 18.11.2026)
+- **Setting:** rung 3 of the E52c plan (bedroom, 200 steps, both arms) with `cons_weight=10.0`, at
+  bd10710 (clean), 3080, 18.11 22:17-22:29 (~350 s per arm), `runs/e52c_rung3_{instance,none}_l10`.
+  Hypothesis (entry above): if the term trains as intended, c / c_DV falls well below 0.90 at
+  λ = 10. Refuted if it stays near 0.90 or above.
+- **Result (bedroom, 20 views drawn as 8 per step, ratios to Déjà View on the same draw):**
+
+  | | λ = 1, same instance | λ = 1, any partner | λ = 10, same instance | λ = 10, any partner | bar |
+  |---|---|---|---|---|---|
+  | GT ratio, last 50 | 0.842 | 0.843 | 0.918 | 0.931 | < 0.90 |
+  | c / c_DV, first 50 -> last 50 | 0.984 -> 0.943 | 0.990 -> 0.940 | 0.981 -> 0.909 | 0.988 -> 0.907 | < 0.90 |
+
+  Ten times the weight buys 0.03 of c / c_DV and gives back 0.08-0.09 of the GT ratio. At λ = 10
+  the two ratios fall together and dip at the same step (180, the seeded draw, also seen at
+  λ = 1), so c behaves like a second, weaker copy of the GT error rather than a term the model
+  can drive down on its own. The probe's floor (GT scores 0.46 of Déjà View's c) is far below
+  0.91. The gate again changes nothing (<= 0.013 on any number). No step was clipped in any of
+  the four runs. The median LoRA-up gradient norm grows 2.3 -> 8.2 (λ = 1 -> 10), 3.5x for 10x
+  the weight, so the term's gradient is small next to the GT ratio's; since Adam normalises the
+  step size, λ only shifts the update's direction towards c, and c still barely moves.
+- **Reading:** rung 3 of the cross-view term is still open; the hypothesis is refuted, so the λ
+  sweep is not run yet. The term is "not yet working", not failed: what is missing is a check
+  of its gradient path. Candidates: the normals are detached and taken from the prediction, so
+  moving a point along its partner's normal is the only free direction; nearest partners are
+  re-chosen every step, so the target moves with the prediction; the 0.05 cap may silence the
+  points that carry most of c. Next: log the capped share and the per-step gradient norm of the
+  term against the GT ratio's, and run rung 3 with c alone (needs a GT-ratio weight key, which
+  the script lacks), which must reach c / c_DV well below 0.90 if the term can be minimised at
+  all.
+- **Commands:** as the rung-3 command of the plan with `cons_weight=10.0` and
+  `--out runs/e52c_rung3_<gate>_l10`; figure (fourth panel added) and raw:
+  `uv run python experiments/scripts/e52c_rungs_figures.py`.
+
+## E52c, plan: rung 3 with the cross-view term alone, the check that it can be minimised at all (issue #52, 18.11.2026)
+- **Why:** at λ = 10 c / c_DV stopped at 0.91 while the GT ratio got worse (entry above). Either
+  the GT ratio holds c up, or the term cannot be driven down by the LoRA at all.
+- **Change:** `gt_weight` (default 1.0, earlier runs unchanged) scales the GT ratio in the loss;
+  `gt_weight=0` trains on c / c_DV alone. `train_loss` still records the GT ratio.
+- **Hypothesis:** with the term alone, c / c_DV on the bedroom falls well below 0.90 within 200
+  steps (last 50 < 0.80). Refuted if it stays >= 0.90: then the term's gradient path is the
+  problem (detached normals, partners re-chosen every step, the cap), not its weight. The GT
+  ratio is expected to rise; how far shows how much c alone conflicts with the GT.
+- **Command** (3080, both gates, ~6 min each): the plan's rung-3 command with
+  `cons_weight=1.0 gt_weight=0.0`, `--out runs/e52c_rung3_<gate>_conly`.
+
+## E52c, rung 3 with the cross-view term alone: c / c_DV stops at 0.89-0.90 while the GT ratio climbs to 1.13-1.23, so the term itself cannot be driven down by the LoRA; the λ sweep is dropped until its gradient path is understood (issue #52, 18.11.2026)
+- **Setting:** the plan entry above, at 34f1183 (clean), 3080, 18.11 22:43-22:56 (~347 s per arm),
+  `runs/e52c_rung3_{instance,none}_conly`.
+- **Result (bedroom, 200 steps, ratios to Déjà View on the same draw; λ = 1 and λ = 10 from the
+  entries above):**
+
+  | | λ = 1 | λ = 10 | term alone | bar |
+  |---|---|---|---|---|
+  | c / c_DV, last 50, same instance | 0.943 | 0.909 | 0.902 | < 0.80 (term alone) |
+  | c / c_DV, last 50, any partner | 0.940 | 0.907 | 0.890 | |
+  | GT ratio, last 50, same instance | 0.842 | 0.918 | 1.133 | |
+  | GT ratio, last 50, any partner | 0.843 | 0.931 | 1.228 | |
+  | median LoRA-up gradient norm, same instance | 2.32 | 8.19 | 0.80 | |
+  | val ratio at step 200, same instance / any partner | 1.002 / 0.999 | 1.002 / 1.001 | 1.086 / 1.134 | |
+
+  Without the GT ratio, c / c_DV ends where it ended at λ = 10 (0.89-0.90; the 20-step means
+  flatten from step 160), so the GT ratio was not what held it at 0.91. Meanwhile the geometry
+  moves away from the GT: the GT ratio passes 1.0 at step ~90 and keeps rising (20-step peak
+  1.22 / 1.33), and val worsens by 9-13%. The term's own gradient is small: its median norm
+  alone is 0.80, about a third of the GT ratio's (2.3 at λ = 1), and 10 x 0.80 matches the 8.2
+  of λ = 10. The probe's floor (GT scores 0.46 of Déjà View's c) is far away, so the LoRA lowers
+  c by distorting the scene, not by moving it towards the GT. The gate changes c by 0.012.
+- **Reading:** refuted: the term alone does not reach a known answer (rung 3), so a λ sweep or
+  seeds would only measure a term that does not work as intended. The term is "not yet
+  working": what is missing is a solver-level check that removes the network. Next, on cached
+  Déjà View output: minimise c directly over per-pixel depth (or a per-view affine) of the
+  bedroom's 20 views and see whether it reaches the GT's c (0.46) and moves the points towards
+  the GT. If it does, the LoRA's parameterisation limits the term; if not, the term (detached
+  prediction normals, partners re-chosen every step, the 0.05 cap) has minima away from the GT.
+- **Commands:** the plan's command; figure (rung-3 panel for the term alone added) and raw:
+  `uv run python experiments/scripts/e52c_rungs_figures.py`.
+
+## E52c, plan: solver check of the cross-view term without the network (issue #52, 19.11.2026)
+- **Why:** trained alone, the term stopped at c / c_DV 0.89-0.90 while the GT error grew past
+  Déjà View's (entry above). Either the LoRA cannot express the change the term asks for, or the
+  term's minima lie away from the GT.
+- **Setting:** `experiments/scripts/e52c_solver.py`. Déjà View's cached depth of the bedroom's 12
+  probe views (pinhole rays), Adam on a log-scale per 14 px patch (bilinear) or a scale and
+  offset per view, 1000 steps, lr 1e-3, the exact Sim(3) re-fit every step, 6000 drawn pixels.
+  Loss: c gated by instance, c with any partner, or the GT error (the solver's known answer).
+  lr 1e-2 raised c in every arm within 4 steps (depth steps of 1% are twice Déjà View's c), so
+  1e-3 was set on a 50-step laptop smoke test before this entry (patch arms: c 0.75, GT ratio
+  1.14 at step 50; GT arm: GT ratio 0.71, c 0.86).
+- **Hypothesis:** the term's minimum lies near the GT: minimising c on patches reaches c / c_DV
+  near GT's (0.49 gated on this draw) and the GT ratio ends below 1. Refuted if the GT ratio
+  ends above 1 while c falls (the term's minima lie away from the GT; then a different term,
+  not a different λ or network, is needed). The GT arm must reach a GT ratio well below 1 for
+  the check to count.
+- **Command** (3080, ~1-2 min per arm): `uv run python experiments/scripts/e52c_solver.py`.
+
+## E52c, solver check: minimising the cross-view term on Déjà View's own depth moves away from the GT, first directly, then by shrinking the alignment; the term's minima lie away from the GT (issue #52, 19.11.2026)
+- **Setting:** the plan entry above. Run of record at b91def6 (clean), 3080, 19.11 00:50-00:54
+  (~40 s per arm). Two earlier runs at 95adc6d and 3076a05 gave the same ratios to the third
+  decimal; b91def6 only adds the Sim(3) scale and wider depth quantiles to the record. The
+  figure's labels were redrawn from the yaml with `--plot` (no new numbers). GT's own c / c_DV on
+  the fixed draw: 0.492 (same instance), 0.550 (any partner).
+- **Result (bedroom, 12 views, ratios to Déjà View; scale = the Sim(3)'s scale over Déjà View's;
+  depth = final over start depth, 0.1 / 5 / 50 / 95 / 99.9% quantiles):**
+
+  | free variables, loss | GT ratio | c / c_DV (own rule) | scale | depth quantiles |
+  |---|---|---|---|---|
+  | patch, c same instance, step 100 | 1.43 | 0.696 | 0.985 | |
+  | patch, c same instance, step 1000 | 17.26 | 0.378 | 0.466 | 0.89 / 0.97 / 1.00 / 1.05 / 4.17 |
+  | patch, c any partner, step 1000 | 17.24 | 0.368 | 0.467 | 0.89 / 0.96 / 1.00 / 1.05 / 4.17 |
+  | patch, GT error (known answer) | 0.679 | 0.854 | 0.996 | 0.90 / 0.98 / 1.00 / 1.02 / 1.08 |
+  | view, c same instance | 0.983 | 0.937 | 0.998 | 0.95 / 0.99 / 1.00 / 1.01 / 1.01 |
+  | view, c any partner | 0.983 | 0.938 | 0.999 | 0.95 / 0.99 / 1.00 / 1.01 / 1.01 |
+  | view, GT error (known answer) | 0.929 | 0.971 | 0.996 | 0.97 / 0.99 / 1.00 / 1.01 / 1.01 |
+
+  The solver passes its own check: fitting the GT on patches lowers the GT ratio to 0.68. Two
+  ways c is lowered away from the GT:
+  1. Directly: in the first 100 steps c falls 30% while the GT error rises 43%, with the fit's
+     scale still at 0.985. Déjà View's depth is not near a minimum of c that is near the GT:
+     c's descent direction from there moves the points off the GT.
+  2. Through the alignment: afterwards 0.1% of the pixels are pushed to ~4x their depth, the
+     least-squares Sim(3) shrinks the cloud to 0.47 of its size, and c, divided by the fixed GT
+     depth, shrinks with it, to 0.38, below GT's own 0.49. 90% of the depth moves by under 5%.
+  Fitting the GT lowers c only to 0.85, far from GT's 0.49: most of the c that separates Déjà
+  View from GT lies below the 14 px patch scale. Per-view scale and offset barely move either
+  number. The gate again makes no difference (0.011).
+- **Reading:** the hypothesis is refuted: the cross-view term's minima lie away from the GT on
+  the bedroom, so no λ, network or seed can make it a proxy for GT error. This explains rung 3
+  with the term alone (c 0.89-0.90, GT ratio 1.13-1.23); whether the LoRA also used the scale
+  route was not recorded there. Limits: one scene, 12 views, patch-scale freedom. A term that
+  could work has to (a) be invariant to the alignment's scale, e.g. divided by the predicted
+  depth or computed before the Sim(3), which removes route 2 only, and (b) descend towards the
+  GT from Déjà View's output; the cheap test for (b) is the cosine between the gradients of c
+  and of the GT error at Déjà View's depth, before any training.
+- **Commands:** `uv run python experiments/scripts/e52c_solver.py` (3080, ~4 min);
+  `--plot` redraws the figure from the yaml. Figure `e52c_solver.jpg`, raw
+  `results/e52c_solver.yaml`.
+
+## E52c closed: segments in the training loss are not yet working; the cross-view term has to be replaced, not tuned (issue #52, 19.11.2026)
+- **What was tested:** LoRA on frozen Déjà View with the GT ratio plus a cross-view
+  point-to-plane term whose partners lie in the same GT instance, against the same term with
+  any partner (the semantics-free twin). Bar: the LoRA control's seed mean, dev 3.155 cm,
+  margin 0.080 cm (entries above).
+- **Where it stopped:** before the λ sweep and before rung 5, so no dev score of E52c exists.
+  The term never reached a known answer: c / c_DV on the bedroom stayed at 0.94 (λ = 1),
+  0.91 (λ = 10) and 0.89-0.90 (term alone), and the solver check showed its minima lie away
+  from the GT (c falls while the GT error rises, then by shrinking the alignment). The instance
+  gate changed no number by more than 0.013, as the probe predicted (<= 6%).
+- **Status:** "not yet working", not "fails": missing are a term whose descent agrees with the
+  GT error at Déjà View's output (test: gradient cosine, scale-invariant c) and then the sweep,
+  seeds and ablations. The E52b control (LoRA without segments, dev 3.500 -> 3.155 cm over 3
+  seeds) stays the bar for any segment method in #52.
+
+## E52e, plan: does a scale-invariant cross-view term point towards the GT at Déjà View's output; gradient cosine before any training (issue #52, 19.11.2026)
+- **Why:** E52c closed with the cross-view term's minima away from the GT, by two routes: c fell
+  while the GT error rose in the first 100 solver steps, then fell further by shrinking the
+  Sim(3) (c was divided by the fixed GT depth after the fit). E52c's reading named the cheap
+  test for a replacement: the cosine between the gradients of the term and of the GT error at
+  Déjà View's depth. A positive cosine is the first-order condition for the term to lower the
+  GT error; without it no λ, network or seed can help.
+- **Setting:** `experiments/scripts/e52e_gradient_cosine.py`, the solver check's problem
+  (bedroom, 12 probe views, pinhole rays, log-scale per 14 px patch at zero = Déjà View's
+  depth). Terms: E52c's c as built (after the exact Sim(3), over GT depth), and an invariant c:
+  the same point-to-plane distance on the raw points before any alignment, over the predicted
+  depth, so a similarity leaves it unchanged (asserted at run time, drift < 1e-3) and route 2
+  is gone. Each gated by GT instance and with any partner. Target: the GT error's gradient
+  over all GT-valid pixels. A term's gradient is the mean over 20 draws of 6000 px; the GT
+  error on the same draws is the ceiling, 200 random directions the floor; per-draw cosines
+  are recorded as one training step would see them. Added after a first run had
+  shown a positive cosine (cosines unchanged by the addition): the cosine of sign(gradient), the
+  direction of Adam's first steps, and the GT error after steps along each direction with an
+  rms of 0.1%, 1% and 3% of log-depth, against a random direction of the same size.
+- **Hypothesis:** the invariant c descends towards the GT: its mean-gradient cosine with the
+  GT error's is above 0.3. Refuted if it is at or below 0.1 (or within 2 std of the random
+  floor): then the term's direction at Déjà View's output is not the GT's, and route 1 is a
+  property of cross-view agreement itself, not of the normalisation. Expected from E52c's
+  route 1 (c down 30%, GT error up 43% at scale 0.985): the built c's cosine is near zero or
+  negative; the gate again changes nothing (<= 0.05).
+- **Command** (laptop 3050, ~20 s, no training):
+  `uv run python experiments/scripts/e52e_gradient_cosine.py`.
+
+## E52e: the cross-view term points slightly towards the GT at Déjà View's output (cosine 0.19, with or without scale invariance), but a step of 1% of depth along it already raises the GT error almost as much as a random step; not a usable objective (issue #52, 19.11.2026)
+- **Setting:** the plan entry above. Run of record at 677f81a (clean), laptop 3050, 17 s. A first
+  run before the commit gave the same numbers to the third decimal. 11664 patch log-scales;
+  random-direction cosine std 0.0097; the invariant term changed by 3.6e-7 under a random
+  similarity.
+- **Result (bedroom, 12 views; cosine with the GT error's gradient over all GT pixels; GT ratio =
+  GT error after a step along minus the direction / before, step rms in log-depth):**
+
+  | direction | cosine, 20-draw mean gradient | cosine, one draw | cosine of sign | GT ratio, step 0.1% | 1% | 3% |
+  |---|---|---|---|---|---|---|
+  | GT error, same 20 draws (ceiling) | 0.974 | 0.697 +- 0.005 | 0.858 | 0.964 | 0.850 | 1.532 |
+  | E52c's c, same instance | 0.193 | 0.108 +- 0.011 | 0.203 | 0.995 | 1.047 | 1.472 |
+  | E52c's c, any partner | 0.193 | 0.107 +- 0.011 | 0.194 | 0.995 | 1.047 | 1.470 |
+  | invariant c, same instance | 0.191 | 0.107 +- 0.011 | 0.227 | 0.995 | 1.048 | 1.471 |
+  | invariant c, any partner | 0.191 | 0.106 +- 0.011 | 0.217 | 0.995 | 1.048 | 1.469 |
+  | random direction | 0 +- 0.010 | | | 1.001 | 1.059 | 1.397 |
+
+  1. The cosine is positive, about 20 random-direction stds above zero: at Déjà View's output
+     the term's descent does point towards the GT, and so does its sign (Adam's direction).
+     The plan's expectation for E52c's term (near zero or negative) was wrong.
+  2. It is weak: 0.19 means 98% of a step's length is orthogonal to the GT error's descent.
+     A step of 0.1% of depth lowers the GT error by 0.5% (the GT's own step: 3.6%); at 1% it
+     raises it by 4.8%, against 5.9% for a random step and -15% for the GT's. One 6000-px draw,
+     what one training step sees, gives 0.11.
+  3. Scale invariance changes nothing at first order (0.191 vs 0.193): E52c's route 2 (shrinking
+     the alignment) is what many steps do, not the starting direction. The gate changes no
+     cosine by more than 0.003, a fourth time.
+- **Reading:** by the plan's numbers the hypothesis is neither supported (0.19 < 0.3) nor refuted
+  (> 0.1). The step check settles what the cosine left open: the useful component is real but
+  is lost by a step of 1% of depth, so the term cannot drive refinement on its own (as in E52c's
+  term-alone rung and solver), and with the GT loss it would mostly add an orthogonal push.
+  This is consistent with the team's reprojection refiner on val this week (cross-view votes vs
+  error r ~ 0.15): Déjà View's views agree with each other, so cross-view disagreement carries
+  little of its error, whatever the normalisation or the gate. Limits: one scene, 12 views,
+  first order at Déjà View's output, patch log-scales, not the LoRA's weight space. Status of
+  segments in the training loss (#52): "not yet working"; missing is a signal whose direction
+  is substantially the GT's, which cross-view agreement within an instance is not here.
+- **Commands:** `uv run python experiments/scripts/e52e_gradient_cosine.py` (laptop, 17 s);
+  `--plot` redraws the figure from the yaml. Figure `e52e_gradient_cosine.jpg`, raw
+  `results/e52e_gradient_cosine.yaml`.
+- **Code removed after E52e:** `cross_view_distance` and `map_normals` (src/backbone/adapters.py,
+  with their tests) and the `cons_*` / `gt_weight` keys of `e52a_segment_adapters.py` served only
+  E52c and E52e, so they left src once both were answered; the E52a/E52b training script and
+  config are back to their state on main. To rerun E52c's rungs, probe and solver check or E52e,
+  check out 33bca5f.
+
+## Plan: E52b, main arms = the control's LoRA plus the pooling adapter, fed GT instances or grid tiles: do segment inputs gain over plain fine-tuning when trained jointly with it (issue #52, 19.11.2026)
+- **Goal:** E52b's plan named two parts: the control (LoRA, no segments) and the main arms (LoRA +
+  segment pooling, GT vs grid). Only the control ran. It set the bar at dev Chamfer 3.155 cm (mean of
+  seeds 0-2, range 0.080 cm; Déjà View 3.500). E52a's pooling adapter alone gained the same with GT
+  instances as with grid tiles (3.330 / 3.326 cm), and E52c/E52e found segments in the loss not yet
+  working. The main arms are #52's done condition: LoRA with segment inputs against the same LoRA
+  without them, at the same training.
+- **Model:** the control's LoRA (rank 16 on `qkv` and `proj` of both attentions of the shared loop
+  block, U zero) plus E52a's pooling adapter between loop steps, x += B_k A (m_s - x): m_s is the
+  mean token of the token's segment over all views, A (768 -> 16) random, B_k zero per step. Both
+  start at zero, so step 0 is Déjà View bit for bit (test `test_zero_adapter_is_dejaview_bit_for_bit`).
+  Gradients reach both and no frozen weight (`test_gradients_reach_only_the_adapter`, pool and LoRA
+  together). ~0.35 M parameters. No code change: the script's model flags are (bias, pool, lora) ->
+  (false, true, true).
+- **Arms:** lora_pool-gt (GT instances per 14 px patch) and lora_pool-grid (3 x 3 even tiles per
+  view: the same parameters with no semantics). LoRA alone is the E52b control (3 seeds, already run,
+  same 3080).
+- **Hypothesis and the numbers that would refute it:** lora_pool-gt beats Déjà View, the control
+  and lora_pool-grid on dev mean Chamfer (mean over seeds 0-2 per arm), each by more than the
+  control's seed range 0.080 cm, and on 2 of 3 scenes. (E52b's first rule said 0.05 cm; the seed
+  range measured since, E52c's entry, is larger, so it replaces it.) gt within 0.080 cm of grid
+  refutes "segment inputs add to LoRA". grid within 0.080 cm of the control means the pooling adapter
+  adds no capacity on top of LoRA. **Prediction:** gt ends within the margin of grid, as without
+  LoRA (E52a, fourth run). A gain would need LoRA to make the segment means usable, which nothing
+  so far shows.
+- **Training:** as the control (120 train scenes, 16 held out, val every 250 steps, 3000 steps,
+  8-12 views per step, ratio to Déjà View's error, `align=exact`, bf16, state kept on val, probe
+  every 10 steps). lr_lora 1e-4 (control's sweep), lr_pool from the sweep below.
+- **Ladder** (`docs/experiments.md`; 3080):
+  - Rungs 0-2: the tests above. Smoke on the 3080 (bedroom, 4 views, 4 steps, not of record) checks
+    the joint model runs end to end.
+  - Rung 3, overfit the bedroom `ai_006_007` (8 views, 200 steps), both arms. **Pass:** last-50
+    training ratio below 0.90 and no rise over the last 100 steps (control 0.843; pool alone
+    0.834 / 0.820).
+  - Rung 4, dev (3 scenes, 300 steps). **Pass:** last-100 ratio below 0.95 on each scene.
+  - Sweep lr_pool in {1e-6, 3e-6, 1e-5} at lr_lora 1e-4, both arms alike (500 steps, `--splits`
+    none, least val ratio at step 500; pool alone used 3e-6). The control's lr was swept the same way.
+    Each arm takes its own best lr.
+  - Rung 5, 3000 steps, seeds 0, 1, 2 per arm, dev scored. Only rung 5's scores are reported.
+- **Reading:** dev Chamfer (cm) per scene and mean, seed mean and range per arm, against Déjà View
+  3.500, the control 3.155 and the other arm; val and held-out curves; stability by the probe's rule.
+  Rerun noise on one GPU (val up to 0.007 between bf16 reruns) is below the margin. If gt and grid
+  tie with rungs 3/4 passed and both arms swept alike, the verdict is "segment inputs give LoRA no
+  gain here", stated for this adapter, with the budget and spread logged.
+- **Not in this experiment:** gating (presentation feedback, 19.11), a learned scalar
+  tanh(α_k) or per-token gate sigmoid(w · x) on the pooling branch, which lets the model learn where
+  to trust a segment. One change at a time: it follows only once the ungated arms are read. Init
+  note for it: a gate at 0 together with B_k = 0 never trains (each gradient is proportional to the
+  other), so one of the two starts nonzero.
+- **Commands** (3080): rung 3
+  `uv run python experiments/scripts/e52a_segment_adapters.py --cfg configs/e52a_adapters.yaml --splits --set "models={lora_pool: [false, true, true]}" "segments=[gt, grid]" lr_pool=3e-6 lr_lora=1e-4 "train_scenes=[ai_006_007_cam_00]" held_out=0 select=val "view_subset=[8, 8]" steps=200 eval_every=200 align=exact --out runs/e52b_rung3`;
+  rung 4 as rung 3 with the 3 dev scenes and `steps=300 eval_every=300`; sweep as the control's with
+  this model, `lr_pool=<lr>`, `steps=500`, `--out runs/e52b_pool_sweep_<lr>`; rung 5
+  `uv run python experiments/scripts/e52a_segment_adapters.py --cfg configs/e52a_adapters.yaml --splits dev --set "models={lora_pool: [false, true, true]}" "segments=[gt, grid]" lr_pool=<lr> lr_lora=1e-4 align=exact select=val probe_every=10 seed=<s> --out runs/e52b_main_s<s>`.
+- **Cost** (2.3 s per step on the 3080): rungs 3/4 ~30 min; sweep 6 x 500 steps ~2 h; rung 5 two arms
+  x 3 seeds x ~2 h ~12 h plus dev scoring. Ask before the sweep and before rung 5.
+
+## E52b, main arms, rungs 3 and 4: LoRA + pooling passes both with GT instances and with grid tiles, and neither arm differs from LoRA alone by more than 0.006 in any rung ratio (issue #52, 19.11.2026)
+- **Setting:** the plan entry above, at e4f7943 (clean), 3080, lr_pool 3e-6, lr_lora 1e-4, seed 0,
+  both arms in one run. Smoke (4 views, 4 steps, `runs/e52b_smoke`, not of record): end to end,
+  2.22 GB peak, step-1 ratio 0.99996 in both arms (zero adapter = Déjà View on the same draw),
+  gradients reach B_k, A, U and D (A and D 0 at step 1 as B_k and U are 0, nonzero after), no
+  segment dropped. Rung 3 17:09-17:21 (349 s per arm, `runs/e52b_rung3`); rung 4's first try was
+  stopped from outside after 7 min (tmux session gone, no error or exit line in the log, shared
+  account; partial run kept as `runs/e52b_rung4_killed` on the 3080), rerun 17:29-17:47 (525 s per
+  arm, `runs/e52b_rung4`). Peak 2.22 GB, 1.75 s per step at 8 views, 0 segments dropped.
+- **Result** (training ratio to Déjà View's error; control = E52b's rungs at lr_lora 1e-4, same
+  seed, so the same scene and view draws in all three):
+
+  | | rung 3 last 50 (prev. 50) | rung 4 living room | bedroom | lobby |
+  |---|---|---|---|---|
+  | LoRA alone (control) | 0.843 (0.891) | 0.775 | 0.910 | 0.706 |
+  | LoRA + pool, GT instances | 0.841 (0.886) | 0.769 | 0.912 | 0.706 |
+  | LoRA + pool, grid tiles | 0.841 (0.886) | 0.770 | 0.908 | 0.704 |
+
+  Both arms pass: rung 3 below 0.90 and falling from the previous 50 steps; rung 4 below 0.95 on
+  every scene. The last 20-step window of rung 3 rises (0.80 -> 0.87) in all three models together,
+  the control included; with the same draws that is a harder draw, not divergence.
+- **Reading:** rungs are diagnostics, no score is reported. While overfitting, the pooling adapter
+  adds nothing on top of LoRA, with GT instances or grid tiles: the three curves lie on each other
+  (figure). This matches the plan's prediction, but it does not decide the main arms: rung 5 measures
+  generalisation on dev, where E52a's pooling alone gained over Déjà View. Next: the lr_pool sweep
+  (both arms, 6 x 500 steps, ~2 h).
+- **Commands:** rungs as in the plan with `view_subset=[8,8]` (3080 job
+  `/home/student/mircea/jobs_e52b_rungs.sh`, rung 4 alone in `jobs_e52b_rung4.sh`); figure and raw:
+  `uv run python experiments/scripts/e52b_rungs_figures.py` -> `figures/e52b_rungs.jpg`,
+  `results/e52b_rungs.yaml`.
+
+## E52b, main arms, lr_pool sweep: every lr and both arms end within the rerun noise of each other and of LoRA alone; by the rule GT takes 3e-6, grid 1e-5 (issue #52, 20.11.2026)
+- **Setting:** the plan's sweep at e4f7943 (clean), 3080, bf16, lr_lora 1e-4, 500 steps, `--splits`
+  none, both arms per run, seed 0; 19.11 23:45 - 20.11 01:47 (~19.5 min per arm). Runs
+  `runs/e52b_pool_sweep_<lr>`; job `/home/student/mircea/jobs_e52b_pool_sweep.sh`.
+- **Ratio to Déjà View's error at step 250 / 500** (held-out 16 train scenes, val 11 scenes):
+
+  | lr_pool | gt held-out | gt val | grid held-out | grid val |
+  |---|---|---|---|---|
+  | 1e-6 | 0.9818 / 0.9754 | 0.9658 / 0.9638 | 0.9787 / 0.9743 | 0.9745 / 0.9640 |
+  | 3e-6 | 0.9795 / 0.9762 | 0.9675 / **0.9568** | 0.9792 / 0.9748 | 0.9707 / 0.9636 |
+  | 1e-5 | 0.9801 / 0.9781 | 0.9700 / 0.9583 | 0.9768 / 0.9719 | 0.9682 / **0.9597** |
+
+- **Reading:** the rule (least val ratio at 500) picks 3e-6 for gt and 1e-5 for grid. Every gap is
+  0.0015-0.007, inside the rerun spread at step 500 (0.007, E52b control), so the sweep separates
+  neither the lrs nor the arms. LoRA alone at its chosen lr: val 0.9627 at step 500 (control sweep).
+
+## Plan: E52f, data-scaling curve: does the GT-over-grid gain appear when the adapters train on few scenes (issues #52, #81, 20.11.2026)
+- **Question (presentation feedback, 19.11, issue #13):** a semantic advantage should be largest when
+  the model or the data is small and vanish as either grows, because a foundation model learns
+  semantics implicitly. Every E52 test so far trained on 120 scenes, where that hypothesis predicts a
+  tie, so a tie there does not refute it. Here the data axis is varied; the model axis is not.
+- **Relation to #81:** #81 tests the same hypothesis on the 3D refiner (`volume.py`, classes none /
+  SAM 3 / GT, 9-133 rooms, two widths, 3 seeds). E52f adds the large-model end: adapters inside
+  frozen Déjà View. #81 predicts a gap at few rooms for the small refiner; for DV, the largest
+  model, it predicts the smallest gap. Both report the gap as with minus without semantics on val
+  (here grid stands for without, and the val ratio for Chamfer: the training script scores val by
+  the ratio only), so the two curves can share one plot against the number of train scenes.
+- **Arms:** E52b's main arms, lora_pool-gt (lr_pool 3e-6) and lora_pool-grid (lr_pool 1e-5), each
+  with its sweep lr, lr_lora 1e-4. One change against the sweep: the number of train scenes.
+- **Train sizes:** 3, 10, 30 and 120 scenes, nested: the first n of a seeded permutation
+  (`numpy.random.default_rng(0).permutation(120)`) of the 120 train scenes, so a larger set contains
+  every smaller one and no family of scene ids is favoured (the sorted list is grouped by id). 120 =
+  the default split with its 16 held-out scenes; the smaller sizes `held_out=0` and named
+  `train_scenes`. Lists in the job script.
+- **Training:** as the sweep, 500 steps at every size (same compute, not the same epochs), val (11
+  scenes) every 100 steps, state kept on val, probe every 10 steps, seed 0. At 3 scenes 500 steps
+  overfit; val selection picks the state before.
+- **Hypothesis and the numbers that would refute it:** gap = grid's kept val ratio - gt's. The
+  hypothesis predicts a gap that grows as the train set shrinks: above 0.014 (the largest move of val
+  between two evals, E52a/b) at 3 or 10 scenes, and larger than at 120. Gap within +-0.007 (rerun
+  spread) at every size refutes it for this model on Hypersim. **Prediction:** within the spread at
+  every size, as rungs 3 and 4 (1 and 3 scenes) tied on the training scenes; but rungs measure fit,
+  not generalisation, which is what this run measures.
+- **Scope:** one seed and one subset per size; a gap above the bar at small n is a first positive, to
+  be repeated with two more subset draws before it counts. Not dev-scored (val only): a choice of
+  direction, not a reported result.
+- **Cost:** 8 runs x ~20 min = ~2.7 h on the 3080.
+- **Command** (per size and arm; job `/home/student/mircea/jobs_e52f_scaling.sh`):
+  `uv run python experiments/scripts/e52a_segment_adapters.py --cfg configs/e52a_adapters.yaml --splits --set steps=500 eval_every=100 align=exact select=val probe_every=10 "models={lora_pool: [false, true, true]}" "segments=[<arm>]" lr_pool=<lr> lr_lora=1e-4 held_out=0 "train_scenes=[<first n>]" --out runs/e52f_n<n>_<arm>`
+  (at 120 without `held_out` and `train_scenes`).
+
+## E52f: GT instances gain nothing over grid tiles at any number of train scenes from 3 to 120; the data half of #81's hypothesis is refuted for adapters inside Déjà View (issues #52, #81, 21.11.2026)
+- **Setting, commit, machine:** the plan above at e4f7943 (clean; the plan commit only adds LOG
+  text), 3080, bf16, seed 0, one subset per size; 8 runs, 20.11 13:47-16:32 (~20 min each). Job
+  `/home/student/mircea/jobs_e52f_scaling.sh`, runs `runs/e52f_n<n>_<arm>`.
+- **Kept val ratio to Déjà View's 3D error** (11 val scenes; state of least val over evals at
+  100-500 steps) and gap = grid - GT (> 0 favours GT):
+
+  | train scenes | GT (step) | grid (step) | gap | gap, scene quartiles | GT better on |
+  |---|---|---|---|---|---|
+  | 3 | 0.9678 (200) | 0.9674 (100) | -0.0003 | -0.022 .. +0.017 | 7 / 11 |
+  | 10 | 0.9746 (200) | 0.9716 (400) | -0.0030 | -0.017 .. +0.029 | 6 / 11 |
+  | 30 | 0.9986 (100) | 0.9965 (100) | -0.0021 | -0.005 .. +0.003 | 4 / 11 |
+  | 120 | 0.9577 (400) | 0.9558 (400) | -0.0019 | -0.012 .. +0.005 | 5 / 11 |
+
+- **Reading:** the gap is inside the rerun spread (+-0.007) at every size, and slightly negative at
+  every size; the plan's refutation bar is met. The hypothesis needed above +0.014 at 3 or 10 scenes.
+  So for LoRA + pooling inside Déjà View on Hypersim, few training scenes do not make GT instances
+  useful: the data half of #81's hypothesis is refuted in this model. Its model half (a small
+  refiner) is #81's own test on the 3D refiner.
+- **Other observations, not part of the test:**
+  - Both arms move together at every size (same draws per step): at 3 and 10 scenes they overfit
+    after step 200-400 (val rises above 1.0 by step 500 at 3 scenes), which val selection catches.
+  - The 30-scene subset is the worst size for both arms (kept 0.997-0.999, val above 1.0 from step
+    200), worse than 3 or 10 scenes. One subset and one seed per size cannot say whether this is the
+    draw or the size; it does not change the gap, which both arms share.
+  - At 120 scenes GT's held-out ratio jumps to 1.048 at step 500 (grid 0.972) while its val stays at
+    0.964; a single-eval excursion of the kind E52a/b saw (val up to 0.014 between evals).
+  - Each arm used its own sweep lr (gt 3e-6, grid 1e-5); the sweep did not separate them.
+- **Limits:** one seed and one subset per size; val ratio, not dev Chamfer; Déjà View only (the
+  model-size axis is #81's). A positive would have needed repeats; a gap inside the spread at all
+  four sizes with GT ahead on at most 7 of 11 scenes does not.
+- **Figure, raw:** `uv run python experiments/scripts/e52f_figures.py` -> `figures/e52f_scaling.jpg`
+  (val curves, kept val per size, gap per size with the rerun band), `results/e52f_scaling.yaml`.
+
+## E52b, main arms, rung 5: segment pooling on top of LoRA gains nothing; GT instances tie grid tiles and neither beats LoRA alone (issue #52, 22.11.2026)
+- **Setting:** the plan entry above, rung 5, at e4f7943 (clean; later commits on the branch only add
+  LOG text, figures and figure scripts), 3080, bf16, lr_lora 1e-4, lr_pool from the sweep (GT 3e-6,
+  grid 1e-5), 3000 steps, seeds 0-2 per arm, state kept on val, dev scored on 20 views. One arm and
+  seed per run, 21.11 16:02 - 22.11 04:02 (~7080 s training per run, 2.36 s per step), peak 2.22 GB,
+  0 segments dropped. Job `/home/student/mircea/jobs_e52b_main.sh`, runs `runs/e52b_main_<arm>_s<s>`.
+  One CUDA allocator OOM warning per run during dev scoring, as in the control; every score was
+  written. Control = the E52b control's three seeds (same script, same 3080).
+- **Dev Chamfer (cm, seed mean per arm; Déjà View the same run in all nine):**
+
+  | | living room | bedroom | lobby | mean | seed range | kept steps |
+  |---|---|---|---|---|---|---|
+  | Déjà View | 1.601 | 1.846 | 7.053 | 3.500 | | |
+  | LoRA alone (control) | 1.522 | 1.647 | 6.295 | **3.155** | 0.081 | 2500 / 1500 / 3000 |
+  | LoRA + pool, GT instances | 1.604 | 1.688 | 6.443 | 3.245 | 0.101 | 2500 / 2500 / 750 |
+  | LoRA + pool, grid tiles | 1.578 | 1.644 | 6.450 | 3.224 | 0.171 | 2250 / 2500 / 3000 |
+  | GT - grid | +0.025 | +0.044 | -0.007 | +0.021 | | |
+  | GT - LoRA alone | +0.081 | +0.041 | +0.149 | +0.090 | | |
+  | grid - LoRA alone | +0.056 | -0.003 | +0.156 | +0.069 | | |
+
+  Per seed (dev mean, cm): GT 3.195 / 3.244 / 3.296, grid 3.282 / 3.280 / 3.111, LoRA alone
+  3.154 / 3.195 / 3.115. With the same seed (same draws), GT is ahead on seeds 0 and 1 and grid on
+  seed 2; the sign of GT - grid follows the seed.
+- **Reading (the plan's rule):** refuted. GT would have needed to beat Déjà View, LoRA alone and
+  grid by more than 0.080 cm each, on 2 of 3 scenes. It beats Déjà View (-0.255 cm), but is within
+  the margin of grid (+0.021 cm, on the wrong side) and behind LoRA alone on all three scenes
+  (+0.090 cm mean). The prediction (GT ties grid, as E52a's fourth run without LoRA) holds. Grid
+  is within the margin of LoRA alone (+0.069 cm), so the pooling adapter adds no capacity either.
+  Both pooling arms sit 0.07-0.09 cm behind LoRA alone, at the edge of the seed ranges
+  (0.08-0.17 cm); with three seeds that is a trend, not a measured harm.
+- **Other observations:**
+  - The val curves of the three arms interleave at every eval (figure): no arm stays below the
+    others during training, and seeds of one arm differ as much as the arms do.
+  - The kept step is a noisy choice: GT seed 2 keeps step 750 (val 0.9588) and scores the worst
+    GT dev mean (3.296); val moves by up to 0.014 between evals, as before.
+  - Grid's seed range (0.171 cm) is twice the control's; the margin taken from the control is the
+    smaller of the measured ranges.
+- **Conclusion, for #52:** its done condition (LoRA with vs without segment inputs, at the same
+  training) is met with a negative: on Hypersim dev, feeding GT instances into a pooling adapter
+  inside Déjà View gives no gain over grid tiles or over plain LoRA fine-tuning, with 3 seeds per
+  arm and both arms swept alike. Together with E52a (pooling alone), E52c/E52e (instances in the
+  loss) and E52f (3-120 train scenes), segment inputs have not helped any trained adapter inside
+  Déjà View; scoped to these adapters, Hypersim and this budget. Not tested: gating the pooling
+  branch (presentation feedback, 19.11), the planned follow-up; val not scored on Chamfer.
+- **Figure, raw:** `uv run python experiments/scripts/e52b_main_figures.py` ->
+  `figures/e52b_main.jpg` (dev Chamfer ratio per scene with seeds, val curves of all nine runs),
+  `results/e52b_main.yaml`.
+
+## Plan: E86a = ablate the semantics in the instance voxel density filter: none, SAM 3, GT, permuted ids (issue #86, 22.11.2026)
+- **Goal:** the instance voxel density filter (E45, third arm) and E27a's flag-refine-filter built on it are our
+  best working methods on Déjà View's output (dev Chamfer 3.500 -> 3.298 and 3.209 cm), and the only working ones
+  with an unmeasured semantic part. E45 measured it once, dev only, against plain voxel density at the refiner's
+  completeness: -0.045 cm Chamfer, beyond the floor only on the lobby (-0.241; living room and bedroom tie), and the
+  variant was the best of seven on those same three scenes, which flatters it. E8a found per-view permuted ids beat
+  SAM 3's in the refiner, so a permuted control is needed. Does the semantic part beat the same filter without it
+  on val, and if so, is it the cross-view identity or the boundaries within a view?
+- **Setting:** `experiments/configs/e86a.yaml`, one `scene_eval` run, dev (3) then val (11), RTX 3080; protocol
+  as E27a. Code: `keep_segments` picks the cut's instance ids as `segments` picks the refiner's
+  (`segment_ids`, `keep_ids`); until now the cut always took SAM 3's, whatever the variant. Arms for the ids:
+  **none** (every pixel one instance: plain voxel density), **SAM 3** (linked masks, E27a's filter), **GT**
+  (Hypersim's instances, no-mesh and unlabeled pixels as none; upper bound), **permuted** (SAM 3's ids permuted per
+  view, seed 0: each view's grouping and boundaries kept, cross-view identity scrambled). Each on Déjà View's output
+  and with E27a's recipe (E_t 4e-2, E_n off, refine every pixel, then cut), at E27a's q = 0.5; without refinement
+  also q = 0.3, 0.7, 0.9 for a curve per arm. Every arm keeps the same number of pixels at a q, so accuracy is
+  compared at equal pixel count; completeness is reported next to it.
+- **Checks:** `Déjà View, kept 0.5, SAM 3` and `tangent 4e-2, kept 0.5, SAM 3` reproduce E27a's (dev Chamfer
+  3.298 / 3.209, val 3.817 / 3.669 cm); Déjà View and tangent 4e-2 reproduce E27a's rows. Tests: `none` makes
+  instance voxel density equal plain voxel density, `gt` maps no-mesh pixels to none, `permuted` keeps each view's
+  grouping (tests/test_segment_ids.py).
+- **Rule (val decides, Déjà View kept 0.5; floor 0.033 / 0.036 cm accuracy / Chamfer, E40/E45):** SAM 3 - none
+  < -0.036 cm mean Chamfer on val and better on at least 7 of 11 val scenes means the semantic part carries a gain;
+  |SAM 3 - none| <= 0.036 cm refutes it: the filter works as plain voxel density, and the write-up says so. If it
+  holds, permuted ~ none says the cross-view identity carries it, permuted ~ SAM 3 says the boundaries within a view
+  do. GT - SAM 3 is the headroom of better masks. The E27a recipe rows say whether the reading changes after
+  refinement.
+- **Prediction:** a tie on val (|SAM 3 - none| within the floor): E45's gap was one scene's, and the curves
+  coincide except at high completeness. Then plain voxel density is the baseline any semantic filter must beat.
+- **Budget:** ~20 min on the 3080 (E27a took 8 min for 6 variants, 3 of them refined; here 22 variants, 5 refined).
+
+## E86a: ablate the semantics in the instance voxel density filter -> on val SAM 3's ids lose to none, GT gains within noise, per-view permuted ids lose badly (issue #86, 22.11.2026)
+- **Goal, setting, rule:** as in the plan above; run as planned.
+- **Commits:** 8a46c8b (plan, `keep_segments`, `segment_ids`, tests, config), this commit (`e86a_figures.py`, results,
+  figure, README).
+- **Commands** (RTX 3080, clean tree at 8a46c8b): `scene_eval --cfg experiments/configs/e86a.yaml --splits dev val`
+  (`e86a-20261122-113632`, 33 min, beyond the 20 estimated); `e86a_figures.py runs/e86a-20261122-113632` ->
+  `results/e86a_figures.txt`, `figures/e86a_density.jpg`.
+- **Checks:** the SAM 3 rows reproduce E27a to the third decimal (Déjà View kept 0.5: dev 3.298, val 3.817; tangent
+  4e-2 kept 0.5: dev 3.209, val 3.669 cm Chamfer), and so do Déjà View and tangent 4e-2 unfiltered.
+- **Results at q 0.5, cm, mean / median over the split's scenes** (accuracy | completeness | Chamfer; all rows in
+  `results/e86a_figures.txt`):
+
+  | cut's ids | dev, Déjà View | val, Déjà View | val, E_t 4e-2 refined |
+  |---|---|---|---|
+  | none (plain voxel density) | 2.980 / 1.854 \| 7.224 / 2.784 \| 5.102 / 2.004 | **2.819** / 2.451 \| 4.706 / 3.271 \| 3.762 / 2.962 | 2.782 / 2.413 \| 4.433 / 3.042 \| 3.607 / 2.876 |
+  | SAM 3 (E27a's filter) | 2.998 / 1.897 \| **3.597** / 2.223 \| **3.298** / **1.727** | 3.013 / 2.466 \| 4.621 / 3.357 \| 3.817 / 2.948 | 2.971 / 2.424 \| 4.367 / 3.045 \| 3.669 / 2.889 |
+  | GT | **2.750** / 1.856 \| 7.156 / 2.796 \| 4.953 / 2.009 | 2.776 / **2.447** \| 4.629 / 3.276 \| **3.702** / **2.916** | **2.735** / **2.407** \| 4.363 / 3.046 \| **3.549** / **2.837** |
+  | permuted per view | 3.840 / 2.100 \| 2.822 / 1.414 \| 3.331 / 1.757 | 4.309 / 3.267 \| **4.312** / **2.714** \| 4.310 / 3.759 | 4.248 / 3.195 \| **3.940** / **2.722** \| 4.094 / 3.699 |
+
+  Each arm minus none at the same cut, val (11 scenes), mean | median of the differences | scenes on which the arm
+  is better (accuracy / completeness / Chamfer):
+
+  | arm | Déjà View, q 0.5 | E_t 4e-2 refined, q 0.5 |
+  |---|---|---|
+  | SAM 3 | +0.194 / -0.084 / **+0.055** \| +0.080 / -0.013 / +0.045 \| 1 / 7 / **3 of 11** | +0.189 / -0.066 / +0.062 \| +0.073 / -0.011 / +0.044 \| 1 / 6 / 2 of 11 |
+  | GT | -0.043 / -0.076 / -0.060 \| +0.017 / -0.016 / -0.004 \| 4 / 7 / 6 of 11 | -0.047 / -0.070 / -0.059 \| +0.015 / -0.014 / -0.001 \| 4 / 7 / 7 of 11 |
+  | permuted | +1.490 / -0.394 / +0.548 \| +0.816 / -0.195 / +0.272 \| 0 / 10 / 1 of 11 | +1.467 / -0.493 / +0.487 \| +0.782 / -0.331 / +0.265 \| 0 / 10 / 1 of 11 |
+
+  Over the q sweep (no refinement, val), SAM 3 has the lower Chamfer than none on 6 / 3 / 0 / 0 of 11 scenes at
+  q 0.3 / 0.5 / 0.7 / 0.9; GT on 7 / 6 / 3 / 4.
+- **Reading (the plan's rule):** refuted, beyond the prediction. On val SAM 3's ids do not beat the same filter
+  without them: Chamfer +0.055 cm (median +0.045), better on 3 of 11 scenes, accuracy worse on 10 of 11. That is past
+  the floor on the wrong side; the filter is better as plain voxel density, on Déjà View's output and after E27a's
+  refinement alike. GT ids gain -0.060 cm mean but -0.004 median, on 6 of 11 scenes: within the noise on the
+  median and the scene count, so better masks have at most a small headroom here. Ids permuted per view are far
+  worse (+0.548 cm, accuracy worse on all 11): a pixel then counts only its own view's points, so the count stops
+  measuring what the filter rests on, the agreement between views. SAM 3's ids sit between none and permuted,
+  as if each place SAM 3's linking splits one surface across views were a small permutation.
+- **Why dev said the opposite:** dev's -1.804 cm mean for SAM 3 is the lobby (`ai_044_001`): at q 0.5 the plain cut
+  drops a whole region there (completeness 17.33 against SAM 3's 7.08 cm); at q 0.7 the two tie (5.27 / 5.21). The
+  cut ranks every pixel of a scene by one quantile, and where a scene's curve has such a cliff, a slight shift in
+  the ranking moves the cut across it (val's `ai_009_009` at q 0.3: 67.17 against 40.44 cm). E45's instance gain
+  was the same lobby, and E27a's q = 0.5 was chosen on dev with SAM 3's ids, right past the plain cut's cliff. The
+  median curves (figure, top) put none, SAM 3 and GT on one curve on val.
+- **Figure** (`figures/e86a_density.jpg`): top, median accuracy against median completeness over q per arm, dev and
+  val; bottom, each scene's Chamfer of the arm minus none at q 0.5, without and with the refinement (symlog).
+- **Conclusion, for #86:** no semantic gain survives in the instance voxel density filter on val: its working part
+  is the cross-view voxel count, and SAM 3's ids make it slightly worse. The semantics-free filter, plain voxel
+  density, is the baseline any semantic filter has to beat (#84). Its dev number at E27a's q is set by one cliff,
+  so q = 0.5 is not a safe setting for it; how to cut without a cliff (per scene or per region) is open and not
+  part of this experiment. The rule compared at equal q (equal pixel count), not at equal completeness as E45 did.
+
+## Plan: E86b = E86a's four id arms at equal completeness instead of equal q (issue #86, 22.11.2026)
+- **Goal:** E86a compared the arms at equal q (equal pixel count). There SAM 3's ids lost to none on val (Chamfer
+  +0.055 cm), but they also kept a little more completeness (4.621 against 4.706 cm), and on dev the comparison was
+  set by one cliff (the lobby). E45 compared filters at equal completeness, where they differ by accuracy alone. Does
+  E86a's reading hold there?
+- **Setting:** `experiments/scripts/e86b_equal_completeness.py` on E86a's run `e86a-20261122-113632`, dev and val,
+  no refinement. Per scene and arm (none, SAM 3, GT, permuted per view with seed 0, exactly E86a's ids), Déjà View's
+  pixels are ranked by instance voxel density, scored on the grid q = 1, 0.95, ..., 0.2 and solved by bisection to a
+  target completeness (`e45_filters.sweep`, to 0.0005 cm). Two targets per scene, read from the run: SAM 3's
+  completeness at q 0.5 (the filter as E27a uses it) and none's. Runs on the 3080 (CPU scoring, 6 workers).
+- **Checks:** every arm's q 1 and q 0.5 reproduce the run's Déjà View and `Déjà View, kept 0.5, <arm>` rows within
+  0.001 cm (asserted). A scene where an arm's curve does not bracket the target (a cliff) is reported as unmatched
+  and left out of that mean.
+- **Rule (val decides; floor 0.033 cm accuracy, E40):** at both targets, SAM 3 - none accuracy < -0.033 cm mean and
+  better on at least 7 of 11 val scenes overturns E86a (a semantic gain at equal completeness); within ±0.033 cm,
+  or on fewer than 7 scenes, E86a's conclusion stands (no semantic gain survives in the filter). GT and permuted
+  are read the same way.
+- **Prediction:** a tie; the median curves of E86a's figure lie on top of each other on val.
+- **Budget:** ~20-30 min on the 3080's CPU, timed on one dev scene first.
+
+## E86b: E86a's id arms at equal completeness -> unchanged: SAM 3's ids lose to none on val; GT gains on 3 scenes only (issue #86, 22.11.2026)
+- **Goal, setting, rule:** as in the plan above; run as planned.
+- **Commits:** dae5b05 (plan, `e86b_equal_completeness.py`), this commit (results, figure; the figure's noise band
+  moved behind the dots and redrawn from the run's JSON, no rescoring).
+- **Command** (RTX 3080's CPU, 32 min): `e86b_equal_completeness.py runs/e86a-20261122-113632 --splits dev val` ->
+  `results/e86b_equal_completeness.txt`, `figures/e86b_equal_completeness.jpg`, `runs/.../e86b_{dev,val}.json`. The
+  stamp reads dae5b05-dirty only because the redirected output file existed when the script started.
+- **Checks:** every arm's q 1 and q 0.5 reproduce E86a's run within 0.001 cm (asserted, dev and val). Every arm
+  reached both targets on all 14 scenes; the match is within 0.008 cm of the target except where a cliff leaves a
+  one-pixel bracket: the lobby (SAM 3 at none's target, +0.234 cm), `ai_004_003` (SAM 3 +0.056, GT +0.031),
+  `ai_009_009` (up to 0.015).
+- **Results, accuracy cm at equal completeness, arm minus none:** mean | median | scenes better, at SAM 3's / at
+  none's completeness at q 0.5 (per scene in the results file):
+
+  | arm | dev (3) | val (11) |
+  |---|---|---|
+  | SAM 3 | -0.076 / -0.051 \| -0.008 / -0.011 \| 3 / 3 of 3 | **+0.058 / +0.040 \| +0.053 / +0.069 \| 2 / 2 of 11** |
+  | GT | -0.247 / -0.317 \| -0.019 / -0.017 \| 3 / 2 of 3 | -0.122 / -0.135 \| -0.010 / -0.014 \| 6 / 6 of 11 |
+  | permuted | +0.187 / +0.048 \| +0.090 / +0.038 \| 0 / 0 of 3 | +0.566 / +0.487 \| +0.537 / +0.489 \| 2 / 2 of 11 |
+
+- **Reading (the plan's rule):** E86a's conclusion stands. At equal completeness SAM 3's ids are still worse than
+  none on val, by more than the floor (+0.058 / +0.040 cm mean, medians +0.053 / +0.069), better on 2 of 11 scenes at
+  both targets. The prediction (a tie) was again too kind to SAM 3.
+- **Dev without the cliff:** matched to SAM 3's completeness, the lobby's plain cut is 0.211 cm less accurate (6.078
+  against 5.867), so dev's -1.804 cm Chamfer at equal q shrinks to -0.076 cm accuracy, carried by the lobby; the
+  living room and bedroom tie (-0.008, -0.008).
+- **GT:** -0.122 / -0.135 cm mean but a median within the floor and 6 of 11 scenes, so it fails the rule. Its gain is
+  three scenes, the same at both targets: `ai_044_003` (-0.605 / -0.604), `ai_009_009` (-0.491 / -0.611), `ai_004_003`
+  (-0.208 / -0.235); on the other eight it ties none. SAM 3's ids gain nothing on those three (+0.053 to +0.133). So
+  better instances have a headroom confined to a few scenes, which SAM 3's linked masks do not reach.
+- **Permuted:** worse by ~0.5 cm, as at equal q; its two better scenes (`ai_004_003`, `ai_007_001`) are cut at q 0.28
+  to 0.34, far from the others' 0.5, i.e. on the far side of a cliff.
+- **Figure** (`figures/e86b_equal_completeness.jpg`): per split, each scene's accuracy of the arm minus none at both
+  targets (symlog, linear within ±0.5 cm).
+- **Conclusion, for #86:** at equal q (E86a) and at equal completeness (E86b), no semantic gain survives in the
+  instance voxel density filter on val: plain voxel density is the filter, SAM 3's ids cost ~0.05 cm. Open: what
+  GT's instances get right on three scenes (likely objects that SAM 3 misses or merges), not pursued here.
+## Plan: E81a = does the semantic gain shrink as data or model grows (issue #81, 19.11.2026)
+- **Hypothesis** (19 Nov feedback): classes help a small model or a small training set most, and the gain vanishes
+  as either grows, because a large model learns them implicitly. E41b, at full size only, found the classes within
+  seed noise.
+- **Setting:** E41b's 3D refiner (`volume.py`, 128-cell grid, 20k steps, 8-20 views per step, held-out selection on
+  the same 8 scenes), trained on the first 9, 35 and all 145 fitting scenes (train + train_extra in E41b's order),
+  U-Net small (16 / 32 / 64, head 64) and default (32 / 64 / 128, head 128), classes none vs GT (the best case:
+  SAM 3 is run only if GT shows a gap), seeds 0, 1, 2: 36 models, `configs/e81a/`.
+- **Measure:** per size and width, val Chamfer of none minus GT (mean of 3 seeds) against the seed spread (max - min
+  over seeds of each), and dev as a second look.
+- **Prediction:** the gap is largest at 9 scenes with the small U-Net and shrinks towards 0 at 145 scenes.
+- **Refuted if:** at 9 scenes with the small U-Net the gap is within the seed spread.
+- **Compute:** the whole sweep on one machine, never mixed: queued on the 3d-cluster (one 5090 per model) and run
+  on the 3080 meanwhile; the first machine to finish all 36 is the one reported.
+
+## E81a: semantic gain by data and model size -> GT classes never help; they hurt at 35 and 145 scenes, and at 9 the refiner learns nothing that transfers (issue #81, 23.11.2026)
+- **Commits:** 800fe22 (plan, configs), dfc3aaf (open3d imported only by the fused score: the cluster has no
+  libGL, so every task died at import; found by a smoke run of the job script before queueing). 3d-cluster,
+  one RTX 5090 per model, 20-26 min each; `experiments/results/e81a.txt`.
+- **Results** (val Chamfer, cm, mean of 3 seeds with range; Deja View 5.102; gap = none - GT, > 0 would mean the
+  classes help):
+
+  | scenes | width | no classes | GT classes | gap | seed spread | kept the untrained state (none / GT) |
+  |---|---|---|---|---|---|---|
+  | 9 | small | 5.10 | 5.10 | 0.00 | 0.00 | 3/3 / 3/3 |
+  | 9 | default | 5.19 (5.10-5.36) | 5.38 (5.10-5.92) | -0.19 | 0.82 | 2/3 / 2/3 |
+  | 35 | small | 5.17 (5.10-5.29) | 5.41 (5.33-5.45) | -0.24 | 0.19 | 2/3 / 0/3 |
+  | 35 | default | 5.29 (5.21-5.33) | 5.58 (5.47-5.79) | -0.30 | 0.32 | 0/3 / 0/3 |
+  | 145 | small | 5.27 (5.24-5.33) | 5.72 (5.59-5.87) | -0.45 | 0.27 | 0/3 / 0/3 |
+  | 145 | default | 5.18 (5.15-5.21) | 5.32 (5.24-5.44) | -0.14 | 0.20 | 0/2 / 0/3 |
+
+- One model has 2 seeds (145 default, no classes: seed 2 was killed at step 9000 and not rerun).
+- **Kept state:** a model whose held-out error never fell below the untrained one returns the identity (Deja View
+  exactly). At 9 scenes 10 of 12 models did: the refiner fits 9 scenes but nothing it learns carries to the
+  held-out ones, with or without classes. So the smallest size cannot show a semantic gain either way.
+- **Conclusion:** where the refiner learns at all (35 and 145 scenes), GT classes never help: the gap is negative in
+  all four cells, beyond the seed spread at 35 small and 145 small. The plan's refutation criterion (no gap at 9
+  scenes, small U-Net) is met, but only because nothing trains there. The hypothesis "semantics help when model or
+  data is small" finds no support in this refiner; no model beats Deja View on val.
+## Plan: E83a = unlabelled regions in 3D as catch-all objects (issue #83, 19.11.2026)
+- **Why:** after E59c/E59d (val PQ 0.336), the largest missed share is the catch-all classes SAM 3 is never
+  prompted for: E59a's val split has 187 of 317 missed GT segments there, 142 of them otherprop. Generic prompt
+  words found parts, not objects (E59b).
+- **Setting:** `associate.claim_unclaimed` after merge 0.3 and absorb 0.5:0.1 into things: pixels with no mask
+  within `rim` pixels in their view, put into E59c's cubes, and each 26-connected set of at least `least` cubes
+  becomes one otherprop object with score 0 (ranked last for AP). Opt-in (`e59a_pq_loss.py --claim rim:least`),
+  labels only. `--regrouped-causes` splits the missed segments of the regrouped labels instead of the linked.
+- **Dev sweep:** rim 2 and 5 x least 20, 100, 500; the best on dev runs once on val. 3080 CPU.
+- **Prediction / refuted if:** dev PQ above merge + absorb (0.373) by more than 0.01; refuted if no setting gets
+  there.
+
+## E83a: claiming unlabelled regions -> dev PQ 0.373 -> 0.378 at best, under the +0.01 bar; regions too coarse (19.11.2026)
+- **Commit:** 64398fe, 3080 CPU. `experiments/results/e83a_dev_sweep.txt`.
+- **Dev PQ** (merge 0.3 + absorb 0.5:0.1 into things: 0.373): claimed rim:least 2:20 0.375, 2:100 0.377, 2:500 0.377,
+  5:20 0.376, 5:100 0.377, 5:500 0.378. Refuted by the plan's bar; val not run.
+- **Regrouped causes, dev:** of 175 GT segments 121 unmatched, 56 not prompted (catch-alls), 38 merged, 19 missed.
+- **Checks** (one-off, val): 147 of the 187 catch-all GT segments are mostly unlabelled (no mask), not under a
+  wrong class; the rest sit under shelves, chair, wall, lamp. The claimed regions do reach them (4 of 147 get
+  nothing at rim 2, 20 cubes) but are far larger: median IoU 0.08, 16 above 0.5. Neighbouring unlabelled
+  objects chain into one region through cubes of 4 pixel footprints.
+- **Next (E83b):** finer claim cubes (1 and 2 footprints), and claiming on top of the fallback catch-all prompts
+  (E59b) now that merge and absorb glue their parts.
+
+## Plan and result: E83b = fallback catch-all prompts with merge and absorb -> val PQ 0.336 -> 0.349, mIoU 0.381 -> 0.412 (issue #83, 23.11.2026)
+- Planned after E83a, before running (its "Next"): finer claim cubes (1 and 2 footprints), and claiming on top of
+  E59b's fallback catch-all prompts, whose part masks merge and absorb may now glue into whole objects.
+- **Setting:** commit dccc94f (`--claim rim:least:side`), 3080 CPU. Dev: NYU40 prompts with claims at rim 1-2, 5-100
+  cubes, side 1-2 footprints; fallback prompts (`sam3image-nyu40+fb-catchall-t0.3`) with merge 0.3, absorb 0.5:0.1
+  into things, with and without claims. The best on dev run once on val. `experiments/results/e83b_*.txt`.
+- **Dev PQ** (merge + absorb, NYU40 prompts: 0.373): finer claims 0.373-0.378; fallback prompts 0.399, with claims
+  on top 0.388-0.394. So the fallback prompts without claims are chosen.
+- **Results** (PQ / AP / mIoU):
+
+  | labels | dev | val |
+  |---|---|---|
+  | SAM 3 + linking (E59a) | 0.292 / 0.216 / 0.405 | 0.258 / 0.345 / 0.349 |
+  | merge + absorb (E59d) | 0.373 / 0.230 / 0.418 | 0.336 / 0.325 / 0.381 |
+  | fallback prompts + merge + absorb | 0.399 / 0.293 / 0.466 | 0.349 / 0.326 / 0.412 |
+  | perfect grouping, fallback prompts (oracle) | 0.463 / 0.376 / 0.517 | 0.474 / 0.420 / 0.497 |
+
+- **Conclusion:** with merge and absorb, the fallback catch-all prompts help (val PQ +0.013, mIoU +0.031, AP flat),
+  where alone they only added fragments (E59b). The dev gain (+0.026) halves on val. From SAM 3 + linking the val
+  PQ rises 0.258 -> 0.349 in total. Still open: in the cause split of the linked labels, 160 of 471 val GT
+  segments have no prediction at all (missed).
+
+## Plan: E84a, a keep head trained on the expected Chamfer of the kept cloud itself, not on the oracle's mask (issue #84, 20.11.2026)
+- **Why:** #84 asks for a model that predicts the greedy oracle's keep set. Imitating a mask hides the real
+  objective, the minimal Chamfer of the kept cloud, and the greedy is only a heuristic (K = 5 / 20 rounds: 2.048 /
+  1.993 on dev, not a lower bound). E84a trains on the objective itself: one head, one loss, the expected Chamfer of
+  the cloud that keeps prediction i with probability s_i.
+- **Head:** a copy of the confidence branch of Déjà View's convolutional depth head (`dvlt.model.dvlt.heads.DecoderHead`,
+  `output_block`: Conv 3 x 3 (64 + 2 UV -> 32), ReLU, Conv 1 x 1 -> out), one output, fed with the features that
+  `output_block` reads in the frozen model (66 channels per pixel, 378 x 504). s = sigmoid(logit). Fresh initialisation
+  (logit 0, s about 0.5), not DV's confidence weights, so DV's confidence is not a starting point. Only the head
+  trains. Cached per scene as fp16; the backbone never reruns after the cache.
+- **Loss** (per scene, N = pixels with GT depth, prediction i and GT point j share a pixel; cm; the predictions
+  aligned once by Umeyama on all N, scene_eval's own path):
+  A(s) = sum_i s_i a_i / (sum_i s_i + eps), C(s) = 1/N sum_j [sum_{r <= R} d_jr s_pi_j(r) prod_{r' < r} (1 - s_pi_j(r')) +
+  d_j,R+1 prod_r (1 - s_pi_j(r))], L = (A + C) / 2, R = 8 in the config, eps = 1e-6. a_i: distance to the nearest GT
+  point; d_jr: the r-th nearest prediction of GT point j. C is the exact expectation of the completeness when every
+  prediction is kept independently with probability s, if one of the R probes is kept; where all R are dropped it
+  charges d_j,R+1, a lower bound of the true distance. A is a ratio of expectations, not the expectation of the ratio.
+  No other term.
+- **Minibatches:** none of the loss. A and C are whole-scene sums, so a step is one scene, whole: s of all pixels is
+  computed without grad in chunks of views, L and dL/ds are computed on the full s, and the chunks are re-run with
+  grad and backpropagated with their slice of dL/ds (gradient caching). The gradient equals the full-batch one
+  (tested), no sub-sampling, no rescaling; a step over several scenes averages the scenes' L, as the dev mean does.
+- **Evaluation** (dev, never test): per scene and mean, A, C, Chamfer of (a) the exact Chamfer of the kept cloud in the
+  loss's fixed alignment (KD-tree, not the loss's probe lists), next to the loss value L and the kept share, for s >= t
+  (thresholded) and for Bernoulli(s) draws (seeds 0-4, mean and spread); (b) scene_eval's protocol, one Umeyama per
+  output on the kept pixels, for the same cuts, Déjà View uncut, and Déjà View's confidence at the thresholded kept
+  share. The cut t is picked on dev only. Completeness is against the depth of the same 20 views. A falling L with a
+  rising exact completeness means the loss is gamed.
+- **Rungs** (docs/experiments.md): 3 overfits `ai_006_007_cam_00` (20 views, one step = the scene), 4 the three dev
+  scenes. Adam, lr 1e-3 constant, no weight decay, no scheduler, seed 0, bf16 off. Rung 5 (train scenes, val) is not
+  part of E84a: it exceeds 30 min and needs the train scenes, so a result here is a diagnostic, not a score.
+- **Hypothesis, written before running:** the head's thresholded (t = 0.5) exact Chamfer on the bedroom ends below the
+  accuracy oracle's 1.41 cm (a pointwise ranking by a_i with the GT, E57c) and at best near the greedy's 1.04 (uncut
+  1.846); the head sees only 3 x 3 pixels of DV's features, so I expect 1.1 to 1.4, and exceeding 1.04 is possible
+  because the greedy is not a bound and E84a optimises soft keep. **Refuted** if the bedroom's exact thresholded
+  Chamfer is above 1.41 after the step budget: then a pixelwise head on this objective cannot even match the accuracy
+  oracle, and #84's premise of needing all views at once stands. Rung 4: refuted if the dev mean (scene_eval) is above
+  the accuracy oracle's 2.479 (greedy 2.048, density 3.188, uncut 3.500). Gaming: refuted if exact completeness at
+  the threshold exceeds the uncut cloud's while L falls. Bernoulli: its mean exact Chamfer within 10 % of L when s is
+  near binary; DV's confidence at the same share far worse (E57c: 25.4 at q 0.5 on dev).
+- **Ablation, if the main run works:** the sigmoid replaced by clamp(logit, 0, 1) (same bias-free head, logit
+  initialised at 0.5 by the bias); not run before the main result is in.
+- **Commands:** `uv run python -m experiments.scripts.e84a_train --cfg configs/e84a_overfit_bedroom.yaml`, then
+  `configs/e84a_overfit_dev.yaml`; evaluation `uv run python -m experiments.scripts.e84a_eval --run runs/<run>`
+  and `scene_eval` with `configs/e84a_eval.yaml`.
+
+## E84a: not yet working; the expected-Chamfer loss as specified has a spurious basin at the empty cloud, and rung 3 trains straight into it [the 'global minimum' of the first title is WRONG, corrected in the entry at the end] (bedroom, 20.11.2026)
+- **Code:** `src/refinement/keep_chamfer.py` (head, loss, probes, exact Chamfer, gradient caching), `tests/test_keep_chamfer.py`,
+  `experiments/scripts/e84a_{train,loss_profile,figures}.py`, `configs/e84a_overfit_{bedroom,dev}.yaml`. The head is
+  a copy of `DecoderHead.output_block` (checked against the installed dvlt in a test) on the 66 channels it reads, 19.3 k
+  parameters; features cached as fp16 (503 MB per scene), the backbone re-run once per scene (its depth asserted to
+  stay within 1e-2 median relative of the cached geometry). Whole-scene sums, no minibatch bias: s of all pixels without
+  grad, L and dL/ds on the full s, then the head re-run per chunk of views with grad and backpropagated with its slice
+  of dL/ds; equals the full-batch gradient (test, chunks 1, 2, 5). Tests (CPU, seconds): at binary s with every GT point
+  keeping a probe L equals the brute-force Chamfer; C equals the enumerated expectation over all 2^7 draws (R = n - 1);
+  `exact_chamfer` equals brute force with R = 2 where the fallback query runs. The all-kept loss is 1.8458 cm,
+  scene_eval's Déjà View bedroom 1.846.
+- **Commands** (RTX 3080, tree dirty = the new files, base 5012dda): `uv run python experiments/scripts/e84a_train.py
+  --cfg configs/e84a_overfit_bedroom.yaml` -> `runs/e84a_overfit_bedroom-20261120-084816` (R = 8, eps 1e-6, Adam 1e-3
+  constant, 1000 steps, seed 0; one step = the scene's 3.81 M pixels, 0.22 s median, 3.0 GB peak, 2.2 s to load the cached
+  scene, the first-run caches (re-run backbone, KD-tree probes) took about 15 s); `e84a_loss_profile.py` ->
+  `results/e84a_loss_profile.txt`; `e84a_figures.py` -> `figures/e84a_{curves,s_views}.jpg`. The same trajectory came
+  out in three runs; the first two crashed at step 225 in my own evaluation, which asserted a non-empty cloud, and
+  were rerun with the evaluation fixed.
+- **Result, rung 3** (bedroom ai_006_007; cm, fixed alignment; "exact" = KD-tree Chamfer of one Bernoulli(s) draw,
+  seed = step; Déjà View uncut 1.846 = A 2.520 / C 1.172):
+
+  | step | L (loss) | A / C of the loss | mean s | exact Chamfer, Bernoulli | exact completeness, Bernoulli | exact Chamfer, s >= 0.5 |
+  |---|---|---|---|---|---|---|
+  | 0 | 1.926 | 2.559 / 1.293 | 0.538 | 1.877 | 1.283 | 1.831 (everything kept) |
+  | 25 | 1.566 | 1.324 / 1.809 | 0.195 | 2.782 | 4.247 | 51.5 |
+  | 100 | 1.490 | 1.164 / 1.815 | 0.180 | 7.090 | 13.015 | 47.6 |
+  | 200 | 1.455 | 1.056 / 1.855 | 0.088 | 14.218 | 27.403 | 53.8 |
+  | 225 | 1.190 | 0.455 / 1.926 | 0.000 | 152.99 | 305.58 | nothing kept |
+  | 600-1000 | 0.963 | 0.000 / 1.926 | 0.000 | nothing kept | - | nothing kept |
+
+  The loss ends at 0.963 cm, below the greedy oracle's 1.04 and the uncut 1.846, with an empty cloud.
+- **Why** (`results/e84a_loss_profile.txt`, uniform s = c): for c >= 0.5 the loss equals the exact Bernoulli Chamfer to 0.1 %
+  (c = 0.5: 1.917 against 1.918; the share of GT points without a kept probe is 0.4 %), so the loss is right where its R
+  probes suffice. As c falls the share rises (0.17 at c = 0.2, 0.92 at c = 0.01) and the loss charges those points
+  d_j,R+1, a lower bound, so it undershoots (c = 0.01: 2.21 against 3.06). The empty cloud is the limit: A -> 0
+  (sum s -> 0 with eps = 1e-6 in the denominator) and C = mean d_j,R+1 = 1.927 cm, L(0) = 0.964 cm; R = 16, 32, 64 give
+  L(0) = 1.14, 1.38, 1.70 cm, all below the uncut cloud. So no finite R fixes it: switching points off is always
+  cheaper than the truncation charge, and the accurate-points-only A term pulls the same way. `figures/e84a_s_views.jpg`
+  (views 18, 0, 12, 6): at step 50 the head keeps the near floor and bed, where a_i is small, and switches off the
+  walls, where a_i is 3-5+ cm and where a dropped list is charged only d_9; by step 200 almost nothing is above 0.5.
+- **Against what was expected (written before running):** the bedroom's thresholded exact Chamfer below the accuracy
+  oracle's 1.41: **refuted** (51 cm at step 25, then an empty cloud; the only value near the uncut one is step 0's, where
+  every s is above 0.5). The gaming criterion (L falls while the exact completeness rises) fired from step 25 on: L
+  1.926 -> 0.963 while the Bernoulli completeness goes 1.28 -> 4.2 -> 305 cm. Bernoulli within 10 % of L: true only where
+  s >= 0.5 holds almost everywhere (step 0: 1.877 against 1.926), false after step 25.
+- **Reading:** not yet working, and not a failure of the head, the optimizer or the data: the objective is wrong where
+  it is cheapest to be wrong. The expected completeness is exact only while every GT point keeps a probe among its R
+  nearest; the loss gives the optimizer a way out of that regime that pays. This is a loss defect in rung 3's sense
+  (docs/experiments.md: targets, loss or optimizer), so the ladder stops here: rung 4 (dev) and the dev evaluation against
+  Déjà View, its confidence at the same kept share and the oracle were not run, since the head keeps nothing. The next
+  step is a change at this rung, one change: E84b charges a GT point whose R probes are all dropped an upper bound of
+  its distance instead of the lower bound d_j,R+1, so leaving the covered regime costs more than the point is worth.
+- **Limits:** one scene, one seed, R = 8 (R = 16-64 only through L(0), not trained), one learning rate; the sigmoid-vs-clamp
+  ablation not run (the sigmoid is not what fails). The exact Chamfer is at the loss's fixed alignment, scene_eval's
+  per-cut Umeyama was not used since no cut survived. The profile's Bernoulli numbers are means of 3 draws.
+
+## Plan: E84b, E84a's loss with an upper-bound charge for a GT point whose R probes are all dropped (issue #84, 20.11.2026)
+- **Why:** E84a trained into the empty cloud because a miss (all R probes of a GT point dropped) is charged d_j,R+1, a
+  lower bound of the true distance, so the loss undershoots exactly where the head switches points off, and
+  L(0) = mean d_R+1 / 2 = 0.96 cm lies below every real cloud. One change, nothing else: the miss is charged an upper
+  bound U of the distance from any GT point to any prediction, U = 100 (max_j |t_j - c| + max_i |p_i - c|) cm with c the
+  GT mean (triangle inequality; a scene constant, no tuned value). The loss is then an upper bound of the
+  expected Chamfer that is exact where every GT point keeps a probe, and L(0) = U / 2 (empty cloud: all points miss).
+  Config key `miss: next` (E84a) or `bound` (E84b); R = 8, eps, head, optimizer, seed, steps as in E84a rung 3.
+- **Hypothesis, written before running:** the head no longer collapses: mean s stays above 0.05 for all 1000 steps and the
+  Bernoulli exact Chamfer stays within 10 % of L after step 100, because a binary-ish s covers every GT point's probe list
+  (the oracle's structure) and the loss is then exact. The bedroom's thresholded (t = 0.5) exact Chamfer falls below the
+  accuracy oracle's 1.41 cm (uncut 1.846, greedy 1.04). **Refuted** if (a) it collapses again (nothing kept), (b) it stays
+  at s -> 1, the uncut cloud's 1.846 (the loss then has a local minimum at keeping everything), or (c) the thresholded
+  exact Chamfer ends above 1.41. A different outcome, e.g. a fractional s everywhere with Bernoulli far from the
+  threshold, is reported as such. If (c) fails but the others hold, the pixelwise head's 3 x 3 field is the limit, E84a's
+  question.
+- **Command:** `uv run python experiments/scripts/e84a_train.py --cfg configs/e84b_overfit_bedroom.yaml`; rung 4 and the dev
+  evaluation only if rung 3 passes.
+
+## E84b: charging a miss an upper bound removes the collapse, and the head is stable and honest but stays at 97.5 % kept; bedroom thresholded Chamfer 1.747 against the uncut 1.846, still falling at step 1000 (bedroom, 20.11.2026)
+- **Command** (RTX 3080, tree dirty = the new files, base 25868a7): `uv run python experiments/scripts/e84a_train.py
+  --cfg configs/e84b_overfit_bedroom.yaml` -> `runs/e84b_overfit_bedroom-20261120-085532`: E84a's rung 3 with
+  `miss: bound` (U = 100 (max |t - c| + max |p - c|) cm), nothing else. Figures `figures/e84b_{curves,s_views}.jpg`,
+  looked at. A test shows the loss with this charge is an upper bound of the brute-force completeness and equal to it
+  when every GT point keeps a probe.
+- **Result** (cm, fixed alignment; Déjà View uncut 1.846 = A 2.520 / C 1.172; exact = KD-tree on the cloud):
+
+  | step | L | mean s | s in (0.05, 0.95) | exact Chamfer, Bernoulli draw (A / C, kept) | exact Chamfer, s >= 0.5 (A / C, kept) |
+  |---|---|---|---|---|---|
+  | 0 | 3.099 | 0.538 | 1.00 | 1.902 (2.554 / 1.250, 0.66) | 1.846 (all kept) |
+  | 25 | 1.843 | 0.973 | 0.05 | 1.842 (2.508 / 1.177, 0.97) | 1.846 |
+  | 100 | 1.793 | 0.919 | 0.56 | 1.784 (2.368 / 1.201, 0.92) | 1.795 (2.410 / 1.179, 0.99) |
+  | 500 | 1.753 | 0.904 | 0.41 | 1.745 (2.285 / 1.204, 0.90) | 1.770 (2.358 / 1.181, 0.985) |
+  | 1000 | 1.733 | 0.901 | 0.36 | 1.723 (2.246 / 1.201, 0.90) | **1.747** (2.311 / 1.183, 0.975) |
+
+  The loss tracks the exact Chamfer of its own cloud within 0.6 % from step 25 on (1.733 against 1.723 at step 1000), the
+  gaming of E84a is gone, and the exact completeness never leaves 1.17-1.23 cm. 0.34 s per step (E84a 0.22: the
+  GPU was shared).
+- **Against what was expected (written before running):** (a) collapse: no; the head keeps 97.5 % at s >= 0.5. (b) stays
+  at the uncut cloud: nearly; step 25 is the all-keep state (mean s 0.973, 1.842) and the loss then falls only 0.1 cm in
+  975 steps, 1.747 thresholded and 1.723 Bernoulli, 5.4 % and 6.7 % below the uncut cloud, and it is still falling at
+  the end (-0.006 cm per 125 steps). (c) thresholded Chamfer below the accuracy oracle's 1.41: **refuted** at this
+  budget (1.747). Bernoulli within 10 % of L: yes (0.6 %). The loss and the exact Chamfer agree, so what fails is the
+  descent, not the objective.
+- **Reading** (hypotheses, not tested): the first 25 steps push every s to 1 to remove the miss charge (U P(miss) is 1000
+  times a centimetre), and from there a fractional s costs: at s = 0.6 a GT point misses with 0.4^8 = 7e-4, times U
+  of about 10 m. Dropping a point is cheap only when its GT neighbours' other probes sit at s = 1, a structured
+  (binary) state the gradient at a uniform s = 0.9 does not point to. Figure: after 1000 steps s is low (0.4-0.6) on
+  the far walls of views 12 and 6, where a_i is largest, and dips on depth edges, so the head learned the
+  accuracy ordering, but nowhere low enough to pay. The sigmoid saturating near 1 (s = 0.97 has a gradient factor of 0.03)
+  also slows it. Whether 10 times the learning rate escapes this (optimization) or not (landscape, or the 3 x 3 field) is
+  the next, single change: E84c.
+- **Limits:** one scene, one seed, one learning rate, 1000 steps; rung 3 not passed, so no dev rung and no dev evaluation.
+
+## Plan: E84c, E84b with ten times the learning rate (issue #84, 20.11.2026)
+- **Change:** `lr: 1.0e-2` (E84b: 1.0e-3), `configs/e84c_overfit_bedroom.yaml`, 1000 steps, all else as E84b; one change.
+- **Hypothesis, written before running:** E84b is optimization-limited, not landscape-limited: with 10 times the step the
+  bedroom's thresholded exact Chamfer falls below 1.41 cm within 1000 steps and the kept share below 80 %.
+  **Refuted** if it ends above 1.41 (then the descent stalls in the landscape or the 3 x 3 field and a larger lr does not
+  help; I expect then 1.6-1.75), or if it collapses or diverges (nothing kept, NaN). If it reaches 1.41 only at a
+  fractional s with Bernoulli far from the threshold, reported as such.
+
+## E84c: ten times the learning rate makes the head keep everything: s = 1.000 from step 25, the sigmoid saturates and the loss sits at the uncut 1.846 cm (bedroom, 20.11.2026)
+- **Command** (RTX 3080, tree dirty = the new config, base 75f2d76): `uv run python experiments/scripts/e84a_train.py
+  --cfg configs/e84c_overfit_bedroom.yaml` -> `runs/e84c_overfit_bedroom-20261120-090351`: E84b with `lr: 1.0e-2`.
+- **Result:** step 0: L 3.099 (the miss charge at s = 0.54), exact Chamfer of the s >= 0.5 cloud 1.846. From step 25 to
+  1000 L = 1.846 to three decimals (A 2.520 / C 1.172, the uncut cloud's), mean s 1.000, 0 % of the pixels in
+  (0.05, 0.95), thresholded and Bernoulli exact Chamfer 1.846. No figure: s is 1 everywhere.
+- **Against what was expected (written before running):** thresholded Chamfer below 1.41 and kept share below 80 %:
+  **refuted** (1.846, 100 %); no collapse, no divergence. I had expected 1.6-1.75 if the lr did not help; it is worse than
+  E84b's lr, which reached 1.747. The head does not stall in a basin of the landscape, it leaves the gradient's reach:
+  the first steps drive every logit far above 0 to remove the miss charge, and a saturated sigmoid (s(1 - s) < 1e-3) passes
+  no gradient back, so the all-keep cloud is a trap the optimizer cannot leave. A mechanism read off the numbers, not
+  yet tested (no logit histogram was logged).
+- **Status of E84 (rung 3, bedroom):** as specified (E84a) the loss is minimal at the empty cloud; with the upper-bound
+  miss charge (E84b) it is honest and the head learns the accuracy ordering slowly, 1.747 cm thresholded at lr 1e-3 after
+  1000 steps (uncut 1.846, accuracy oracle 1.41, greedy 1.04); at lr 1e-2 (E84c) it sticks at the uncut cloud. None passes
+  rung 3, so there is no dev rung, no dev evaluation and no claim against Déjà View's confidence, density or the oracle:
+  **not yet working**, the missing rung is rung 3. Not tried: a smaller lr or more steps, a logit initialised so that
+  s starts near 1 without the miss charge's first push, the clamp(logit, 0, 1) of the issue's ablation (it has zero
+  gradient outside [0, 1] too), annealing U, larger R, or all views at once (E41b's volume features), which #84's own
+  premise asks for.
+
+## E84a, correction: the empty cloud is not the loss's global minimum; the loss is U-shaped along the oracle's path with a lower minimum, and rung 3 falls into a worse basin (bedroom, 20.11.2026)
+- **What was wrong:** the E84a entry says the loss has its global minimum at the empty cloud, "below every real cloud",
+  "below the greedy oracle's 1.04". That compared the loss at the empty cloud (0.963, fixed alignment on all pixels) with
+  1.04, the greedy oracle's Chamfer under E57c's protocol (one Umeyama per cut, on the kept pixels). Not the same number.
+- **Check** (`experiments/scripts/e84a_oracle_path.py` -> `results/e84a_oracle_path.txt`): the greedy oracle's masks
+  at q = 0.9 ... 0.01 on the bedroom, scored in the loss's fixed alignment (cm; R = 8, miss: next):
+
+  | q | exact Chamfer (A / C) | loss L (A / C) | GT points with no kept probe |
+  |---|---|---|---|
+  | 0.9 | 1.520 (1.838 / 1.202) | 1.506 (1.838 / 1.174) | 0.006 |
+  | 0.5 | 1.092 (0.894 / 1.291) | 1.043 (0.894 / 1.192) | 0.035 |
+  | 0.2 | **0.950** (0.456 / 1.443) | **0.858** (0.456 / 1.260) | 0.108 |
+  | 0.1 | 0.985 (0.387 / 1.584) | 0.866 (0.387 / 1.345) | 0.184 |
+  | 0.02 | 1.284 (0.495 / 2.074) | 1.051 (0.495 / 1.606) | 0.484 |
+  | 0.01 | 1.532 (0.470 / 2.594) | 1.099 (0.470 / 1.728) | 0.671 |
+
+  Both the exact Chamfer and the loss are U-shaped over the kept share with their minimum at q = 0.2 (uncut 1.846, so
+  -49 % exact), as the premise of the experiment assumes. The loss undershoots increasingly (0.23 cm at q = 0.02, 0.43 at
+  q = 0.01) because of the misses, but it does not lose the minimum. The empty cloud's loss, 0.963, is above the minimum
+  of this path, 0.858: it is not the global minimum.
+- **Corrected reading of E84a:** the objective contains the oracle-like optimum; rung 3 did not find it. From s about 0.5 the
+  steepest descent concentrates s on the accurate near surfaces and switches off whole far walls (figure `e84a_s_views.jpg`,
+  step 50). There the R = 8 nearest predictions of a GT point are all neighbours in the same dropped region, so the loss
+  charges d_(R+1) of 1-2 cm where the true distance is tens of cm (Bernoulli completeness 4 -> 27 cm at steps 25 -> 200):
+  the loss undershoots most for spatially coherent drops, not for uniform thinning (uniform c = 0.01: 2.21 against 3.06).
+  The descent ends on a plateau with logits -40 to -200 and sum s = 1e-15 below eps, where A = 3e-9 (A is a weighted
+  mean of a only while sum s >> eps; at the end it is the eps artefact) and L = 0.963. So E84a's failure is an
+  optimization path into a region where the loss is wrong, not a minimum of the loss at the empty cloud. The statements
+  "no finite R fixes it" and "L(0) below every real cloud" are withdrawn; L(0) = mean d_(R+1) / 2 stays true as a value.
+- **Also:** the refutation thresholds I wrote for E84a-c (1.41 and 1.04) come from E57c's re-aligned protocol; the exact
+  Chamfer in the loss's alignment of the oracle is lower (0.950, loss 0.858). The refutations stand because the runs'
+  own scores (E84b 1.747, E84c 1.846) are above even the uncut cloud's 1.846 minus a margin, in both protocols (the
+  uncut cloud is the same in both). A rung-3 bar in the loss's own alignment is the oracle path's 0.950.
+
+## E84a, follow-ups: where the probes come from, what a larger R costs, and a Poisson-tail charge for a missed GT point (bedroom, 20.11.2026)
+- **Correction of wording:** the R probes of a GT point are its R nearest predictions in 3D over all 20 views (one KD-tree), not
+  the neighbours of a pixel or of a 14 px patch; "neighbours in the same dropped region" meant 3D proximity.
+- **Probe origin** (`experiments/scripts/e84a_probe_scaling.py` -> `results/e84a_probe_scaling.txt`, R = 8): only 28-31 %
+  of each rank's probes lie in the view of the GT point's own pixel; the 8 probes span 2.08 views on average, 28 % of GT points
+  have all 8 in one view, 28 % in three or more; the rank-1 probe is the GT point's own pixel for 1.2 % of them (the prediction
+  does not sit on its GT pixel's point). So a probe list mixes views, and whether a point is covered depends on other views' s.
+- **Cost of a larger R** (same script; C term only, over chunks of 250 k GT points, index int32, 3 passes, RTX 3080 10 GB;
+  head pass and A not included): R = 8 / 32 / 64 / 128: KD probes 2.1 / 3.2 / 4.6 / 7.2 s; C fwd+bwd 0.16 / 0.22 / 0.32 /
+  0.52 s; peak GPU 0.47 / 1.64 / 3.19 / 6.29 GB; probes 0.26 / 0.99 / 1.97 / 3.92 GB per scene (cache file the same).
+  The unchunked loss in `keep_chamfer.py` (int64 index, whole scene) peaks at 2.6 GB for R = 8 and 5.0 GB for R = 16 and ran
+  out of memory at R = 32 (measured before the chunked version; R = 16, 32 caches deleted again).
+- **Poisson-tail charge** (`e84a_tail_model.py` -> `results/e84a_tail_model.txt`; a diagnostic, nothing trained; suggested by
+  Peter): model the nearest kept prediction beyond the probes as the nearest point of a planar Poisson process thinned by
+  the local keep rate; its distance is Rayleigh, the radial marginal of an isotropic 2D Gaussian. With kappa = sum of s over
+  the R probes the expected distance is d_R (1 + sqrt(pi) erfcx(sqrt kappa) / (2 sqrt kappa)), capped at the scene's
+  upper bound. Completeness in cm (exact = Bernoulli draws; Déjà View uncut 1.172):
+
+  | state | exact | d_(R+1) charge (E84a) | Poisson tail |
+  |---|---|---|---|
+  | uniform c = 0.5 | 1.315 | 1.314 | 1.315 |
+  | c = 0.2 | 1.578 | 1.547 | 1.618 |
+  | c = 0.1 | 1.850 | 1.700 | 2.040 |
+  | c = 0.02 | 2.866 | 1.873 | 4.186 |
+  | c = 0.01 | 3.576 | 1.899 | 5.879 |
+  | E84a head, step 50 (mean s 0.24) | 7.457 | 1.796 | 27.807 |
+  | step 100 (0.18) | 13.045 | 1.815 | 61.920 |
+  | step 200 (0.09) | 26.714 | 1.855 | 158.636 |
+
+- **Reading:** the tail charge has the right direction (it grows as s falls, so no plateau at the empty cloud) and is
+  within 10 % for c >= 0.1, but it overshoots as the keep rate falls (+64 % at c = 0.01) and by 3.7-5.9 times on the head's
+  spatially clustered s, so it is neither exact nor a bound there. Probable causes, untested: the planar density
+  R / (pi d_R^2) understates the 20-view point density (overlapping layers), and sum s over 8 probes is a noisy keep rate for
+  a clustered s. Not trained on; whether its overshoot is a usable penalty (a smooth version of E84b's constant) is open.
+
+## E84d: rung 3 with the Poisson-tail charge for a missed GT point (issue #84, bedroom ai_006_007, 20.11.2026)
+- **Change (one):** E84b with `tail: true`. A GT point whose R = 8 probes are all dropped is charged not the constant upper
+  bound U (E84b) nor d_(R+1) (E84a) but the expected distance of the nearest kept prediction of a planar Poisson process
+  thinned by the local keep rate, d_R (1 + sqrt(pi) erfcx(sqrt kappa) / (2 sqrt kappa)), kappa = sum of s over the 8 probes,
+  capped at U (`tail_distance`; derivation in the follow-ups entry above; suggested by Peter). The cache of E84b's probes is reused.
+  Same head, lr 1e-3, 1000 steps, seed 0, `configs/e84d_overfit_bedroom.yaml`.
+- **Hypothesis:** the charge rises as s falls (E84a's plateau, where the charge stayed 1-2 cm, is gone) and, unlike E84b's
+  constant, it is graded, so the descent should leave s = 1 (E84b: 97.5 % kept, 1.747 thresholded) and find the interior
+  minimum, without switching off whole walls.
+- **Refuted if** (bedroom, thresholded at 0.5 and Bernoulli, exact Chamfer in the loss's alignment, uncut 1.846):
+  (i) the collapse of E84a returns: mean s < 0.05 with Bernoulli completeness > 5 cm (uncut 1.172) at any step; or
+  (ii) the thresholded exact Chamfer at step 1000 is not below E84b's 1.747; or
+  (iii) the exact completeness rises while the loss falls over the last 200 steps (the loss is gamed).
+  Rung 3 counts as passed below 1.41 (the bar of E84a-c; the oracle path's own minimum in this alignment is 0.950).
+  The loss is not exact here: it overshoots the completeness on clustered s (up to 5.9x in the offline test), so the
+  exact Chamfer is what is judged, next to the loss.
+- **Stage times and numbers:** in the result.
+- **E84d result (bedroom, one run, seed 0, git efa60c9, tree "dirty" only by the untracked e27a figure files; 1000 steps, step
+  median 0.33 s on a shared GPU, 0.20 s alone, peak 2.6 GB, scenes loaded in 2.2 s from cache):** refuted by (ii), not by (i)
+  or (iii). Run `runs/e84d_overfit_bedroom-20261120-100928`, figures `e84d_curves.jpg`, `e84d_s_views.jpg`, sweep
+  `results/e84d_cut_sweep.txt` (cm; uncut Déjà View: Chamfer 1.846, completeness 1.172).
+
+  | step | loss L | exact, Bernoulli(s) draw (A / C, kept) | exact, s >= 0.5 (A / C, kept) | mean s |
+  |---|---|---|---|---|
+  | 0 | 1.926 | 1.877 (2.472 / 1.283, 0.58) | 1.831 (2.487 / 1.174, 1.00) | 0.538 |
+  | 100 | 1.646 | 1.630 (1.831 / 1.430, 0.52) | 12.36 (1.437 / 23.28, 0.39) | 0.515 |
+  | 500 | 1.529 | 1.508 (1.604 / 1.412, 0.51) | 4.721 (1.290 / 8.151, 0.44) | 0.511 |
+  | 1000 | 1.485 | **1.467** (1.562 / 1.372, 0.53) | **3.243** (1.304 / 5.182, 0.47) | 0.529 |
+
+- **What happened:** no collapse: s stays at mean 0.5 and the loss falls monotonically (1.926 -> 1.485, still -0.002 per 25 steps
+  at the end), within 1.2 % of the exact Chamfer of a Bernoulli(s) draw at every step (E84a undershot by up to 27x in
+  completeness). The Bernoulli cloud is 20.5 % below the uncut cloud (1.467 against 1.846) in 53 % of the points; accuracy
+  2.47 -> 1.56 cm for completeness 1.28 -> 1.37 cm. That is the quantity the loss optimizes, and it improves. It does not
+  reach the 1.41 bar, and it is a single draw (no seed or draw spread logged).
+- **But the thresholded cloud, the one a user would take, is far worse than uncut:** 3.243 at s >= 0.5 (completeness 5.2 cm,
+  uncut 1.172), because the head does not push s to 0 or 1: 10 % of the pixels have s = 1 (near, accurate surfaces: floor,
+  bed, desk), the median is 0.40 and 1 % lie below 0.001. `e84d_s_views.jpg`: far walls get a smooth s of 0.1-0.5, not a
+  switch-off. Under independent keeps a wall thinned at s = 0.3 is still covered by its 20 views; a hard cut at 0.5 removes
+  whole contiguous regions, the same "all probes dropped" case the loss cannot see. The loss is optimized for a randomized
+  cloud, so the sampled and the thresholded cloud are two different objects. Ordering by s is still useful: the top 70 %
+  by s gives 1.539 (1.760 / 1.318) and the top 90 % 1.663, both below uncut 1.846 (steps 1000; on the training scene, a
+  diagnostic, no cut chosen from it), while top 50 % is 2.455 and top 20 % 32.2. The oracle path in this alignment reaches
+  0.950 at 20 %.
+- **Against the criteria:** (i) no collapse; (ii) thresholded 3.243 is not below E84b's 1.747: refuted; (iii) the completeness
+  does not rise while the loss falls (the Bernoulli completeness falls 1.42 -> 1.37 over the last 500 steps).
+  Rung 3 is not passed: the sampled cloud is 20.5 % better than uncut but the thresholded cloud is worse, and neither
+  approaches the oracle's 0.95. Dev rung and the comparison to Déjà View's confidence were not run.
+- **Status:** E84 "not yet working"; missing: a rung-3 head whose deterministic cut, not only a Bernoulli draw, beats the
+  uncut cloud by the oracle's margin. Not tried: a loss that makes s binary without a second term (annealing, a hard-concrete
+  relaxation, straight-through sampling), more steps (the loss is still falling), larger R, the clamp ablation, the
+  seed or draw spread, volume features across views.
+- **E84d, follow-up: the loss's own optimum is not where the head stopped** (`e84d_oracle_soft.py` -> `results/e84d_oracle_soft.txt`,
+  bedroom, the training scene; a diagnostic, no cut chosen). The greedy oracle's masks (exact Chamfer 1.300 / 1.120 / 1.033 at
+  q = 0.7 / 0.5 / 0.2, also the cloud a cut at 0.5 gives) scored with E84d's loss at s = eps + (1 - 2 eps) mask: eps = 0.02 gives
+  1.338 / 1.189 / 1.189, all below the trained head's 1.485, and eps = 0.1 gives 1.348 / 1.230 / 1.291. At exactly binary s the
+  loss is 13.5 / 21.4 / 74.8: a GT point whose 8 probes are all dropped has kappa = 0, and the tail charge is then the cap U.
+  So the loss does rank oracle-shaped states far below the head's soft state and a cut at 0.5 of such a state is the oracle's
+  cloud; E84d's state is a poor local optimum or not converged (the loss was still falling), not the loss's minimum. The
+  charge is a cliff at kappa -> 0: the minimum lies at small s > 0 on dropped regions, not at the vertex. Only three oracle
+  masks and four eps were tried; the loss's true minimum may be lower still.
+
+## E84e: rung 3 with a logit temperature, from the path to the cut (issue #84, bedroom ai_006_007, 20.11.2026)
+- **Change (one):** E84d with s = sigmoid(logit / T), T falling geometrically from 1 to 0.1 over the first 500 of 1000 steps
+  (`configs/e84e_overfit_bedroom.yaml`, `KeepHead.temperature`); everything else E84d (tail charge, R = 8, lr 1e-3, seed 0).
+- **What it is, and what it is not:** without noise, sigmoid(z / T) is a gain on the logit. The loss as a function of s is
+  E84d's and so are its minima; the cut at s = 0.5 is the logit's sign at any T. It is not deterministic annealing of the
+  objective (that would add noise, a relaxed Bernoulli sample, or an entropy term) and I recommended it as if it were; the
+  corrected reading is that it changes only the optimizer's path. It tests one thing: that E84d stopped on a slow path, not
+  at the loss's minimum (the oracle-shaped states in the E84d follow-up score 1.19-1.34 against its 1.485, the loss was
+  still falling).
+- **Hypothesis:** with up to 10x the gain the head reaches a bimodal s (about 0.02 / 0.98) with the loss near the oracle-shaped
+  states, and the thresholded cloud then follows the Bernoulli one instead of being twice as bad.
+- **Refuted if** (bedroom, exact Chamfer in the loss's alignment, uncut 1.846): (i) the thresholded Chamfer at step 1000 is not
+  below the uncut 1.846 (E84d: 3.243); or (ii) the head saturates, mean s >= 0.99 or <= 0.01 at any logged step (E84c, E84a); or
+  (iii) the loss at step 1000 is not below E84d's 1.485, i.e. the gain does not help the optimization at all. Rung 3 counts
+  as passed below 1.41. A run that passes (iii) but fails (i) says the loss's minimum itself, not the path, gives a bad cut.
+- **Stage times and numbers:** in the result.
+- **E84e result (bedroom, one run, seed 0, git bb83e2b, tree "dirty" only by the unrelated e27a files; 1000 steps, step median
+  0.33 s on a shared GPU, 0.20 s alone, peak 2.6 GB):** refuted by (i); (ii) and (iii) pass, (iii) only barely. Run
+  `runs/e84e_overfit_bedroom-20261120-104120`, figures `e84e_curves.jpg`, `e84e_s_views.jpg` (s saved at the T of that step),
+  sweep `results/e84e_cut_sweep.txt` (cm; uncut 1.846 / completeness 1.172; E84d in brackets).
+
+  | step (T) | loss | exact, Bernoulli draw (A / C, kept) | exact, s >= 0.5 (A / C, kept) | s in (0.05, 0.95) |
+  |---|---|---|---|---|
+  | 100 (0.63) | 1.638 | 1.622 (1.808 / 1.436, 0.51) | 12.79 (1.397 / 24.18, 0.38) | 0.73 |
+  | 500 (0.10) | 1.495 | 1.452 (1.493 / 1.410, 0.51) | 3.511 (1.327 / 5.696, 0.47) | 0.44 |
+  | 1000 (0.10) | **1.459** [1.485] | **1.446** [1.467] (1.562 / 1.331, 0.57) | **2.256** [3.243] (1.354 / 3.158, 0.52) | 0.51 [0.60] |
+
+- **What happened:** no saturation (mean s 0.51-0.59). The gain made s more decided (undecided share 0.51 against E84d's 0.60 at
+  step 1000) and the loss a little lower (1.459 against 1.485, -1.8 %, one seed), the Bernoulli cloud 1.446 (-21.7 % against
+  uncut). The thresholded cloud is 2.256 at step 1000 but 2.4-3.0 over steps 800-950: no better than uncut 1.846 and not
+  stable between evaluations. The top 70 % by s is 1.520 (E84d 1.539), the top 50 % 2.759. `e84e_s_views.jpg`: the same
+  layout as E84d (floor, bed, desk at 1; far walls at 0.1-0.5 in contiguous patches), only sharper.
+- **Against the criteria:** (i) thresholded 2.256 is not below 1.846: refuted; (ii) no saturation; (iii) the loss at step 1000
+  is below 1.485, by less than the E84d curve's own slope would suggest (the loss was still falling) and from one seed.
+  Rung 3 is not passed.
+- **Reading:** E84d's state is not only slow. Ten times the logit gain moves the loss by 2 % and does not leave the pattern, while
+  oracle-shaped soft states score 1.19-1.34 (E84d follow-up). So the head's state looks like a stable basin of the loss under
+  this head and init, not a path artefact; that is a reading from two runs, not a test. Untested: whether it is the head
+  (capacity, shared weights across views) or the loss (a basin of s on the walls): free per-pixel logits from the same init would
+  separate the two; so would starting the head at an oracle-shaped s and watching whether descent keeps it. A noisy relaxation
+  (relaxed Bernoulli, straight-through) would change the objective, which this run did not.
+- **Status:** E84 "not yet working"; missing: a rung-3 head whose cut beats uncut. Dev rung and baseline comparison not run.
+
+## E84, baseline at equal kept share: Déjà View's confidence against the head's s in one alignment (bedroom, 20.11.2026)
+- **Why:** the brief asks for the comparison with Déjà View's confidence at the same kept share; E57c measured it with a
+  re-alignment per cut (dev mean), so it is redone here in the loss's fixed alignment, next to E84d's s
+  (`e84_confidence_cut.py` -> `results/e84_confidence_cut.txt`; bedroom, a diagnostic; the head was trained on this scene,
+  the confidence was not, so the comparison favours the head).
+- **Results** (exact Chamfer cm, accuracy / completeness; uncut 1.846 = 2.520 / 1.172):
+
+  | kept share q | Déjà View confidence | E84d's s |
+  |---|---|---|
+  | 0.9 | 1.888 (2.174 / 1.602) | 1.663 (2.132 / 1.194) |
+  | 0.7 | 3.068 (1.945 / 4.192) | **1.539** (1.760 / 1.318) |
+  | 0.5 | 6.303 (1.736 / 10.869) | 2.455 (1.364 / 3.547) |
+  | 0.3 | 14.243 (1.399 / 27.087) | 15.174 (1.180 / 29.168) |
+
+- **Reading:** the confidence improves accuracy and ruins completeness at every q < 1 and never beats the uncut cloud in
+  Chamfer, as in E57c's dev mean (never below 3.500 uncut). Déjà View's confidence is c = 1 + exp(x) >= 1, no probability, so
+  there is no cut at 0.5: its cut is a quantile. The head's s at the same share has the better accuracy (q 0.5: 1.364 against
+  1.736) and a third of the completeness loss; it beats uncut for q 0.6-0.9 (best 1.539 at 0.7, -17 %) and is no better
+  than the confidence at q 0.3. The loss's own expected share is 0.53 (mean s), but the deterministic cut that minimizes the
+  Chamfer of the ranking is about 0.7: an independent thinning at 53 % costs completeness 1.37, the cut at 53 % costs 3.2.
+
+## E84g and E84h: rung 3 with the head started from Déjà View's own confidence (issue #84, bedroom ai_006_007, 20.11.2026)
+- **Why:** E84a-e used a randomly initialised head with a sigmoid, an idiosyncratic choice (the brief assumed the sigmoid was
+  Déjà View's). Déjà View's confidence is c = 1 + exp(x) >= 1 (`head_activations.py`; no sigmoid anywhere in `dvlt`), and
+  its released config trains no confidence loss (`disable_conf: true`). The least idiosyncratic head is Déjà View's own:
+  the released `output_block`'s 3 x 3 conv and its confidence channel, s = sigmoid(x) = 1 - 1/c (c - 1 is the odds of s: the
+  monotone image of c in (0, 1), the same x), `KeepHead.from_deja_view`. Checked on the bedroom's cached features: the head's s
+  equals 1 - 1/c of the cached confidence to 4e-4 (max), median 3e-6; mean s 0.930, 99.3 % of pixels at s >= 0.5 (c >= 2).
+- **Change (one, plus the learning rate):** E84d with `init: deja_view`. E84g uses Déjà View's own stage-2 finetune rate,
+  1e-4 (`dvlt-large-depthconv-stage2.yaml`; its warmup of 500 steps is not used); E84h uses E84d's 1e-3, so the effect of
+  the init is not mixed with the rate. Tail charge, R = 8, 1000 steps, seed 0, no temperature.
+- **Hypothesis:** the start is Déjà View's ranking (accurate kept points, collapsing completeness when cut); the expected
+  Chamfer sees other views' probes and so what a pixel contributes that no other view covers (E57c's m_i), and
+  fine-tunes the ranking so that the cut at s >= 0.5 (c >= 2) beats the uncut cloud, and beats the random-init runs
+  (E84d 3.243, E84e 2.256 at that cut).
+- **Refuted if** (bedroom, exact Chamfer in the loss's alignment, uncut 1.846; per run): (i) the thresholded Chamfer (s >= 0.5)
+  at step 1000 is not below 1.846; or (ii) the head does not move: mean s >= 0.99 at step 1000, or collapses to <= 0.01; or
+  (iii) the loss at step 1000 is not below E84d's 1.485. Rung 3 counts as passed below 1.41. Reported next to it: the
+  Bernoulli cloud (E84d 1.467) and the top-q sweep.
+- **Stage times and numbers:** in the result.
+- **E84g / E84h result (bedroom, one run each, seed 0, git 7718a56 with the unrelated e27a files dirty; 1000 steps, step median
+  0.20-0.33 s, peak 2.6 GB):** both refuted by (i); E84g also by (iii); (ii) holds. Runs `runs/e84g_overfit_bedroom-20261120-111248`
+  (lr 1e-4) and `runs/e84h_overfit_bedroom-20261120-111702` (lr 1e-3); figures `e84{g,h}_{curves,s_views}.jpg`, sweeps
+  `results/e84{g,h}_cut_sweep.txt` (cm; uncut 1.846 / completeness 1.172; E84d in brackets).
+
+  | run | loss at 1000 | exact, Bernoulli draw (A / C, kept) | exact, s >= 0.5 (A / C, kept) | top 70 % by s | Spearman(s, c) |
+  |---|---|---|---|---|---|
+  | E84g, lr 1e-4 | 1.610 | 1.595 (1.765 / 1.426, 0.50) | 7.570 (1.385 / 13.754, 0.41) | 3.041 | 0.72 |
+  | E84h, lr 1e-3 | 1.478 | 1.455 (1.520 / 1.390, 0.51) | 3.729 (1.274 / 6.185, 0.45) | 1.525 | 0.56 |
+  | E84d, random init | [1.485] | [1.467] | [3.243] | [1.539] | [0.56] |
+
+- **What happened:** the start is Déjà View's confidence (Spearman 1.0 with c; after one update the cut at c >= 2 keeps 99 % and
+  scores 1.794 / 1.769 against uncut 1.846: Déjà View's natural cut already helps by 2.8 %, hardly). Within 50 steps mean s
+  falls from 0.93 to 0.52-0.56 and the cut's kept share from 0.99 to 0.39-0.54, and the cut's Chamfer rises to 4.9-11.1 (completeness 8-21 cm):
+  the loss moves the head away from Déjà View's ranking at once, at 1e-4 as at 1e-3. At step 1000 the s maps (`e84g_s_views.jpg`)
+  show the same layout as E84d and E84e (floor, bed, desk near 1, far walls 0.1-0.5) and the ranking correlates with Déjà View's
+  confidence at 0.72 (E84g) and 0.56 (E84h), the same 0.56 as the randomly initialised E84d. E84h matches E84d within 0.5 % in loss
+  and 0.012 in the Bernoulli cloud, and is worse on the cut (3.729 against 3.243); the 1e-4 run is slower (loss 1.610) and worse
+  on every cut.
+- **Against the criteria:** E84g (i) 7.570 not below 1.846: refuted; (ii) mean s 0.505 holds; (iii) 1.610 not below 1.485:
+  refuted. E84h (i) 3.729: refuted; (ii) holds; (iii) 1.478 below 1.485 by 0.5 %, within what one seed could move. Rung 3 is not passed.
+- **Reading:** the failure is not the initialisation or the activation. Three starts (random, Déjà View's confidence at two rates)
+  end in the same soft state, which points at the loss with this head, not at a bad path; E84e's two-run reading is
+  strengthened. Still untested, and what separates the two: free per-pixel logits (head or loss) and an oracle-shaped start;
+  the oracle-shaped soft states score 1.19-1.34 against these 1.46-1.61, so this state is not the loss's minimum over all s.
+- **Where the head is now aligned and where it is not:** aligned: the raw x and its activation (s is the odds-image of c), the
+  hidden conv, the starting weights, E84g's rate (Déjà View's stage-2 finetune, no warmup). Not Déjà View's and ours: the
+  independent-keep model, the Poisson tail charge, R = 8, the cap U, eps, constant Adam, the cut.
+
+## E84, Déjà View's confidence loss against the expected Chamfer: what each one asks of a pixel (bedroom, 20.11.2026)
+- **Déjà View** (`dvlt.model_components.loss.common.ConfLoss`, from the installed package; its released configs disable it):
+  per pixel l = gamma c e - alpha log c, c = 1 + exp(x) >= 1, e the absolute depth error of the same pixel after dividing
+  depth and GT by a per-scene scale, alpha = 0.2, gamma = 1, mean over pixels after a 0.98 quantile mask of the losses.
+  Separable over pixels; optimum c = alpha / (gamma e) per pixel (a Laplace-like scale: c is a loss weight and an
+  uncertainty, not a decision); nothing in the loss counts or covers points.
+- **Ours:** L = (A + C) / 2 of the cloud kept with probability s: A weights a_i, the distance to the nearest GT point of any pixel
+  (cm, after one Umeyama); C is each GT point's expected distance to its nearest kept probe among the R nearest predictions
+  over all views, so a pixel's s enters the loss of the GT points it covers. Coupled across pixels and views, and the loss
+  itself trades accuracy against completeness (hence a share to keep).
+- **Measured** (`e84_confidence_target.py` -> `results/e84_confidence_target.txt`; e_i is here the 3D distance to the GT
+  point of the same pixel after the loss's alignment, a proxy for Déjà View's depth-space error): the nearest GT point of a
+  prediction is its own pixel's for 1.0 % of 3.81 M pixels; a_i / e_i has median 0.57 and a_i < e_i / 2 for 43.6 %;
+  mean a_i 2.52 cm, mean e_i 6.82 cm. Spearman: Déjà View's confidence with -e_i 0.49, with -a_i 0.35, a_i with e_i 0.73.
+  So the same-pixel error is not the accuracy term's a_i for most pixels, and the confidence ranks its own target only
+  moderately.
+
+## E84, the optimum of Déjà View's confidence loss as a filter, against its actual confidence (bedroom, 20.11.2026)
+- **Script** `experiments/scripts/e84_dejaview_optimum_filter.py` (test `tests/test_e84_dejaview_optimum.py`, which checks the
+  optimum against the installed `dvlt` `DepthLoss` itself): c* = max(1, alpha / (gamma e)) with alpha = 0.2, gamma = 1 (ConfLoss
+  defaults; the released configs train no confidence loss), e = |d / s_pred - d_gt / s_gt| the same-pixel depth error with each
+  depth divided by the mean distance of its valid world points to the first camera's centre (assumed to be Déjà View's
+  origin: its first pose is the identity; GT scale 3.205 m). The filter keeps c* >= tau, i.e. e <= alpha / (gamma tau); at a
+  kept share q it ranks by -e. A diagnostic on the bedroom: the filter uses the GT, no cut is chosen.
+  `results/e84_dejaview_optimum_filter.txt`, figures `e84_dejaview_optimum_{masks,calibration}.jpg` (views 18, 0, 12, 6).
+- **Results** (3.81 M pixels; exact Chamfer cm in the loss's fixed alignment, uncut 1.846):
+  - c: median 17.5, range 1.01-60.0; c*: median 22.2, 1.1 % at the floor c* = 1; Spearman(c, c*) 0.38, median c / c* 0.83.
+  - Same numeric threshold (kept share of c >= tau | c* >= tau | IoU): tau 2: 0.993 | 0.982 | 0.984; 5: 0.970 | 0.955 | 0.963;
+    10: 0.895 | 0.859 | 0.869; 20: 0.358 | 0.551 | 0.390.
+  - Same kept share q (IoU; Chamfer of the confidence cut | of the optimum's cut):
+
+    | q | IoU | confidence | optimum of Déjà View's loss |
+    |---|---|---|---|
+    | 0.9 | 0.902 | 1.888 (2.174 / 1.602) | 1.662 (2.075 / 1.249) |
+    | 0.7 | 0.669 | 3.068 (1.945 / 4.192) | **1.578** (1.698 / 1.457) |
+    | 0.5 | 0.459 | 6.303 (1.736 / 10.869) | 1.645 (1.466 / 1.825) |
+    | 0.3 | 0.253 | 14.243 (1.399 / 27.087) | 2.018 (1.261 / 2.775) |
+    | 0.1 | 0.090 | 42.825 (1.183 / 84.468) | 3.291 (1.129 / 5.452) |
+
+  - Per view at q = 0.5: IoU 0.53 (view 18), 0.48 (0), 0.43 (12), 0.25 (6).
+- **Reading:** (a) the optimum of Déjà View's own loss is a good filter: it beats the uncut cloud for q 0.5-0.9 (best 1.578 at
+  0.7, -14.5 %) and keeps completeness within 1.2-1.8 cm, where the actual confidence ruins it (10.9 cm at q 0.5). The loss as
+  written is not what fails; the predicted confidence is. (b) c is a smooth field (`..._masks.jpg`: low at depth edges and thin
+  structure, otherwise slowly varying) with a compressed range (10-56 over most pixels, a ceiling at 60.0, cause not checked)
+  while c* is high-frequency with a range of 1 to 1e6; the two agree in the middle (median ratio 0.83, and at tau <= 10
+  nearly the same kept share) and disagree in rank (0.38) and in the tails, so a cut at q 0.5 overlaps by 0.46. (c) the
+  ranking by -e (z-depth error) and by the 3D distance to the same-pixel GT point give 1.645 / 1.699 at q 0.5 and 1.578 /
+  1.633 at 0.7 (scratch check, not saved), both worse than by a_i (the nearest-GT distance: 1.369 / 1.387), as in E57c's order.
+- **Not explained:** E57c's `pixel` oracle (same-pixel 3D error) gave 3.560 at q 0.5 on dev against 1.699 here for the same
+  ranking; the differences are the per-cut re-alignment of E57c, the dev mean (uncut 3.500) against this one scene (1.846), and
+  a different set of pixels; none was tested.
+
+## E84i, the head on Déjà View's own confidence loss with the accuracy distance as its error (bedroom ai_006_007, 20.11.2026)
+- **Change:** the head is Déjà View's confidence branch from its released weights (E84g/h), the loss is its ConfLoss
+  `gamma c a - alpha log c`, c = 1 + exp(x), alpha 0.2, gamma 1, a = the point's distance to the nearest GT point over the
+  scene scale (3.205 m), no quantile mask, mean over the 3.81 M pixels. Separable over pixels: no keep probability, no
+  completeness term. The cut is a kept share of x. Config `configs/e84i_overfit_bedroom.yaml`, `loss: confidence`.
+- **Reference** (not a model; the ranking by the true a, same alignment, uncut 1.846): q 0.9 / 0.7 / 0.5 / 0.3 gives
+  1.543 / 1.387 / 1.369 / 1.569. Free per-pixel x would reach it exactly (c* = alpha / (gamma a)); the head is the limit.
+- **Hypothesis (the user's):** the loss is exact, so the overfit head converges to a tight margin of that ranking:
+  Chamfer within 3 % of it, <= 1.41 at q 0.5 and <= 1.43 at q 0.7. Refuted if either is above.
+- **My expectation, stated before I read the run:** it will miss. The head sees only 3 x 3 features, and the loss's optimum for a
+  head is alpha / E[a | features], not alpha / a; the smoothing check (e averaged over windows) already cost 1.578 -> 1.820
+  (7 x 7). I expect q 0.5 between 1.5 and 1.8, below uncut 1.846 and above 1.41. Beating uncut at q 0.5 and 0.7 is the weaker pass.
+- **Result (1000 steps, 0.13 s/step, seed 0; `results/e84i_overfit_bedroom.txt`):** ConfLoss -0.446 (Déjà View's weights) -> -0.486,
+  flat to 3 decimals over the last 250 steps, floor of a free per-pixel c* -0.537. Exact Chamfer of the top share of x
+  (uncut 1.846; the true-a ranking in brackets): q 0.9 1.727 (1.543), q 0.7 2.130 (1.387), q 0.5 3.591 (1.369), q 0.3 11.662
+  (1.569). Spearman(x, -a) 0.593 (Déjà View's c: 0.35), top-share IoU with the true-a mask 0.89 / 0.71 / 0.57.
+- **Reading:** the hypothesis is refuted (q 0.5 3.591 against <= 1.41, q 0.7 2.130 against <= 1.43) and my expectation was too
+  kind (I said 1.5-1.8 at q 0.5). Only q 0.9 beats uncut. The head does learn the accuracy term: A at q 0.5 is 1.342 against
+  2.520 uncut and 0.888 for the true-a ranking, and the loss covers 44 % of the way from the start to the
+  floor. What fails is completeness: C is 5.84 cm at q 0.5 against 1.85 for the true-a ranking at the same share. A
+  per-pixel loss is exact for the accuracy term but blind to coverage, and the head's errors are spatially correlated
+  (inference from C and from the smoothing check, no mask figure looked at): the true a is salt-and-pepper so its cut thins
+  every region, a smooth head's cut removes whole regions. Not tested: a larger head or a decayed rate (the loss may still
+  be capacity- or optimiser-limited), free per-pixel x as the upper end, a mask figure.
+
+## E84j, E84k, E84l: is E84i limited by the head, by the optimiser, or not at all? (bedroom ai_006_007, 20.11.2026)
+- **E84j** (`e84j_free_logits.py`): every pixel's x is a free parameter on E84i's loss, started at Déjà View's x, Adam lr 0.1,
+  2000 steps. **Hypothesis:** the separable loss reaches its floor (-0.537) and the cut by x is the cut by -a, so exact Chamfer
+  of the top share is within 1 % of the true-a ranking (q 0.9 / 0.7 / 0.5 / 0.3: 1.543 / 1.387 / 1.369 / 1.569). Refuted if
+  the loss stays more than 0.01 above the floor or q 0.5 is above 1.383. Expected to hold; it checks the loss and the code,
+  not a hypothesis about the method.
+- **E84k** (`e84k_overfit_bedroom.yaml`): E84i's head and loss, cosine decay 1e-3 -> 1e-5 over 3000 steps.
+  **E84l** (`e84l_overfit_bedroom.yaml`): the same schedule, a larger head (128 channels, 3 convolutions 3 x 3, random init).
+  **Hypothesis (the user's, the head is the limit):** the head converges to a tight margin of the true-a ranking, q 0.5 at most
+  1.41 and q 0.7 at most 1.43. **My expectation:** E84k stays near E84i (q 0.5 above 3, the optimiser is not what limits it);
+  E84l's loss falls further (below -0.50) but the q 0.5 Chamfer stays above 2.0, because the 66 cached channels carry
+  little of the per-pixel part of a. Refuted (user's) if q 0.5 > 1.41 or q 0.7 > 1.43 for E84l.
+- **Results** (`results/e84jkl_bedroom.txt`; exact Chamfer cm, uncut 1.846, the true-a ranking in brackets):
+
+  | run | loss (floor -0.537) | q 0.9 (1.543) | q 0.7 (1.387) | q 0.5 (1.369) | q 0.3 (1.569) |
+  |---|---|---|---|---|---|
+  | E84j free x | -0.5372 | 1.543 | 1.387 | 1.369 | 1.569 |
+  | E84i Déjà View's head, 1000 steps | -0.486 | 1.727 | 2.130 | 3.591 | 11.662 |
+  | E84k same, cosine rate, 3000 steps | -0.489 | 1.698 | 2.002 | 3.226 | 8.917 |
+  | E84l 128 ch, 3 convs, 3000 steps | -0.498 | 1.625 | 1.780 | 2.357 | 5.296 |
+
+- **Reading:** E84j holds: the loss reaches its floor within 100 steps and the cut by x is the true-a ranking to the third
+  decimal, so the loss and the code are exact and everything between 1.369 and E84i is the head. The user's hypothesis is
+  refuted for E84l (q 0.5 2.357 against <= 1.41, q 0.7 1.780 against <= 1.43). My expectations: E84k stays near E84i (held: the
+  decayed rate moves q 0.5 3.591 -> 3.226, the optimiser is not the main limit); E84l's loss below -0.50 (missed by 0.002, -0.498) and
+  q 0.5 above 2.0 (held, 2.357). The capacity trend is monotone and not saturated: the 128-channel head with a 7 x 7 field
+  closes 57 % of the loss gap (E84i 44 %), beats uncut at q 0.9 and 0.7 (1.625, 1.780) but not at 0.5 (2.357), and its
+  completeness at q 0.5 is 3.49 cm against 1.85 for the true-a ranking: the cut still removes regions, less so. Not tested:
+  a larger or deeper head, other seeds (one seed each), the dev rung.
+
+## E84m, the expected-Chamfer loss against mimicking the greedy oracle, same head (bedroom ai_006_007, 21.11.2026)
+- **Oracle:** the reverse greedy of E57c (`greedy_fast`) with 1 % steps (99 rounds, 43 s), the finest step because E57c showed finer
+  steps lower the Chamfer (10 % -> 2.5 %: 2.048 -> 1.993 on dev). Its drop order becomes v = 1 - (kept share before the round that
+  drops the pixel): 0 for the first 1 %, 0.99 for the last 1 % which no round drops; {v >= 1 - q} is the oracle's mask at every
+  multiple of 1 % (`e84m_oracle_order.py`, asserted). In the loss's alignment its Chamfer is 1.506 / 1.232 / 1.042 / 0.899 / 0.860 at
+  q 0.9 / 0.7 / 0.5 / 0.3 / 0.2 and **0.855 at q 0.16** (the 10 %-step path of E84a had 0.950). Ties inside a round share one v.
+- **Best loss so far** (`e84m_sweep.py`, `results/e84m_sweep.txt`; best Chamfer over the top share of x, q chosen with the GT):
+  E84e 1.511 (q 0.65), E84h 1.525 (0.7), E84d 1.539 (0.7), E84k (ConfLoss, a) 1.698 (0.9), E84i 1.723, E84g 1.740, E84b 1.681, E84c 1.846.
+  The expected-Chamfer losses with the Poisson tail are best and within 0.03 cm of each other, which one seed cannot separate; E84e is
+  the best by 0.014 and E84h has Déjà View's init. Both are compared, each with its own init.
+- **Mimic:** the same head (Déjà View's confidence branch), s = sigmoid(x) onto v by cross-entropy (soft targets; minimal at s = v, and the
+  gradient does not vanish at the saturated start s = 0.96 as an L2 would), Adam 1e-3 constant, 1000 steps, random init
+  (`e84m_mimic_random.yaml`, against E84e) and Déjà View's init (`e84m_mimic_dv.yaml`, against E84h). Nothing else changes.
+- **Hypothesis:** mimicry reaches a lower best Chamfer than the explicit loss with the same head and init, because its target is the
+  oracle's order, carries the cross-view completeness term and has no soft-state basin (E84d-h): best Chamfer below 1.511 (random)
+  and 1.525 (DV init). Refuted if either is above. **My expectation, before the run:** 1.35-1.55, so a small win, short of the rung 3 bar
+  1.41 in at least one of the two, because the head still sees 3 x 3 features and E84l showed that capacity is what binds.
+- **Result** (1000 steps each, 0.06 s/step after the load, seed 0; `results/e84m_sweep.txt`; best Chamfer over the top share q of x,
+  q chosen with the GT; the x >= 0 cloud in the last column; uncut 1.846, the oracle 0.855 at q 0.16):
+
+  | head and init | loss | best q | best Chamfer (A / C) | x >= 0 |
+  |---|---|---|---|---|
+  | random | expected Chamfer, tail (E84e) | 0.65 | **1.511** (1.637 / 1.385) | 2.256 |
+  | random | mimic the oracle (E84m) | 0.8 | 1.638 (1.862 / 1.414) | 3.064 |
+  | Déjà View's | expected Chamfer, tail (E84h) | 0.7 | **1.525** (1.736 / 1.313) | 3.729 |
+  | Déjà View's | mimic the oracle (E84m) | 0.9 | 1.727 (2.115 / 1.339) | 4.461 |
+
+- **Reading:** the hypothesis is refuted for both inits: mimicking the ideal order is worse than the explicit loss with the same head
+  (+0.127 and +0.202 cm) and my expectation (1.35-1.55) missed. Rank agreement with the oracle does not explain it: Spearman(x, v) 0.594 and 0.543 for the mimic heads against 0.555 and 0.548 for
+  the expected-Chamfer heads, which never saw v, and the top-50 % IoU with the oracle's mask is 0.577 / 0.558 against 0.586 / 0.574. The cross-entropy is
+  0.632 against a floor of 0.4999 (the mean entropy of v), so the head does not fit the order: it is capacity-bound as E84l showed,
+  and a head that can only match the order partly spends its capacity on the wrong pixels for the Chamfer (the same agreement
+  costs 1.64 where the Chamfer loss's costs 1.51). Which pixels the head gets wrong, spatially, was not looked at. Neither reaches the rung 3
+  bar 1.41, and the x >= 0 cut is far worse than uncut for all four. One seed per cell: the gaps of 0.13 and 0.20 exceed the
+  0.014-0.03 spread among the explicit runs (E84d, e, h) but a second seed was not run. Limits: the best q is GT-chosen, the head
+  is not scaled (as asked), the cross-entropy is one choice of mimic loss (an L2 or a rank loss were not tried).
+
+## E84n, does the mimic overfit, and does the expected-Chamfer loss work without a head? (Niessner's ladder, bedroom, 21.11.2026)
+- **Why this entry:** E84m compared two runs that had not passed rung 3 (the head did not fit its target: cross-entropy 0.632 against its
+  floor 0.4999, excess 0.132 from 0.204 at the start), and I wrote "capacity-bound" without testing it. Rung 1 first
+  (`e84n_target_figure.py` -> `figures/e84n_mimic_target.jpg`, looked at): v and the head's output both follow the scene (alignment is right);
+  v is speckled over flat walls (view 18's wall, view 12's wall and ceiling) where the head is smooth; rank(x) - v has a large-scale level
+  error there (head lower than v on view 12's wall, higher on floors and the bed) plus edge errors.
+- **First-principles hypothesis (written before the runs):** where the surface is seen redundantly the oracle's choice of which copy to
+  keep is a symmetry-breaking pick by tiny differences, so v is not a function of the local features; the best a pixel-wise head can
+  output there is E[v | features], a regional mean. If so (1) the head overfits a few pixels to the floor but not the scene, (2) the head's
+  remaining excess over the floor, KL(v || s) = BCE - H(v), is about that of v replaced by its own k x k local mean (k about 5-15), i.e. it is
+  the target's high-frequency content and not a bug or a missing capacity, and (3) the optimal policy there is a thinning (keep some
+  copies at random), which a threshold on a smooth output cannot do and a Bernoulli keep can (E84d: Bernoulli 1.467, s >= 0.5 cut 3.243).
+- **Numbers:** (1) excess <= 0.01 on 1 000 random pixels after 2000 steps (the ladder's "about 0"); refuted, i.e. a bug in the loss or
+  optimiser, if it stalls above 0.02. 100 000 pixels, one view and the scene: excess above 0.05 (not expected to reach 0). (2) the
+  scene excess lies within 30 % of KL(v || local mean) for some k in 3 ... 31.
+- **Free-logit expected Chamfer** (`e84n_free_chamfer.py`): per-pixel x, no head, Poisson-tail loss of E84d, Adam 0.1, from s = 0.5; the head-free
+  rung 3 of the loss itself (E84j did it for the confidence loss). Hypothesis: the loss works, it falls below the head's 1.485 and the best
+  top-share Chamfer reaches the rung 3 bar 1.41. Refuted if the loss stalls above 1.485 or the best Chamfer is above 1.41.
+- **Results of the ladder diagnostics (`results/e84n_ladder.txt`):** (a) free-logit expected Chamfer, no head: the loss falls 1.917 -> 0.879, 99 %
+  of the pixels decide (s outside 0.05-0.95), mean s 0.20, and the best top share (q 0.2) is **0.864** (A 0.508 / C 1.223), Bernoulli draw 0.875,
+  against the greedy oracle's 0.855-0.860: the loss works, from s = 0.5, and the minimum it finds is oracle-quality; E84a-l's failures were the
+  head and its path, not the loss (my E84h reading "the loss with this head" was half wrong). (b) the mimic head's excess KL(v || s):
+  1 000 px 0.077 after 2000 steps, 0.057 / 0.062 after 6000 at lr 1e-3 / 1e-2; 100 000 px 0.123; view 18 0.069; the scene 0.125. So hypothesis (1) is
+  refuted: the head cannot reproduce 1 000 targets (Spearman 0.86-0.89), and the stall is not the rate. (c) hypothesis (2) refuted too: the KL of v to its own
+  k x k local mean is 0.017 / 0.029 / 0.043 / 0.061 for k = 3 / 7 / 15 / 31, far below the head's 0.125, so v is mostly locally smooth and the head's miss is not the speckle;
+  it is a large-scale level error (the figure). Feature statistics: channel std 0.11-4.6, effective rank 26 of 66 (95 % of the variance).
+- **E84o (the user's request): a shallow ResNet in place of the 3 x 3 head.** KeepResNet: stem + 2 residual blocks (4 convs) at full resolution, 64 channels, dilations
+  2 and 4, 190k parameters, 27 x 27 field, no normalization (ladder rung 0). The same frozen 66 channels, random init, constant Adam 1e-3, 2000 steps.
+  Two runs: the expected-Chamfer loss of E84e (`e84o_resnet_chamfer.yaml`) and the mimic loss (`e84o_resnet_mimic.yaml`).
+  **Hypothesis (the user's):** the head's structure, not the loss, is the bottleneck: the ResNet with the expected-Chamfer loss passes rung 3, best top-share
+  Chamfer <= 1.41 (E84e's head 1.511), and with the mimic loss its excess KL falls below the 3 x 3 head's 0.125 (<= 0.08). Refuted if the ResNet's best
+  Chamfer is above 1.41 under the expected-Chamfer loss. **My expectation:** 1.15-1.40 for the expected-Chamfer ResNet, mimic excess 0.06-0.09 and
+  best mimic Chamfer 1.3-1.5: better than the 3 x 3 head, short of the free-logit 0.864, because the 66 cached channels are all the input.
+- **Finding that changed the plan (written before the runs below):** with every input channel standardized (`standardize: true`, a fixed affine map) the same 3 x 3
+  head overfits 1 000 pixels: excess 0.0208 / 0.0108 / 0.0033 after 1000 / 2000 / 6000 steps, Spearman 0.956 -> 0.994 (raw: 0.057, Spearman 0.86). So the head can produce
+  arbitrary outputs and the raw-input stall was the optimisation's conditioning (channel std 0.11-4.6, means to 5, 26 effective dimensions), not the head's structure. The user's suspicion that the head
+  is "fundamentally incompetent" is therefore not what this shows; it also means E84a-m trained on raw inputs and are suspect on that count.
+- **E84p:** E84e's and E84m's random-init 3 x 3 head runs with the inputs standardized, nothing else changed (`e84p_std_chamfer.yaml`, `e84p_std_mimic.yaml`).
+  **Hypothesis:** the conditioning, not the structure, was the bottleneck: the mimic excess falls below 0.08 (raw 0.125 at 2000 steps, 0.132 at 1000) and the
+  expected-Chamfer best top-share Chamfer reaches <= 1.41 (raw 1.511). Refuted if either stays above. **My expectation:** a gain but not the bar: excess
+  0.07-0.10 and best Chamfer 1.35-1.50, since the 3 x 3 field still cannot see a regional level. The ResNet runs of E84o now also use standardized inputs.
+- **Results of E84p and E84o** (`results/e84m_sweep.txt`, `results/e84n_ladder.txt`, figure `figures/e84n_heads_vs_oracle.jpg`, looked at; best Chamfer over the top share q,
+  q chosen with the GT; the x >= 0 cloud in the last column; uncut 1.846, greedy oracle 0.855 at q 0.16, free-logit expected Chamfer 0.864):
+
+  | head | input | loss | steps | best Chamfer (q) | x >= 0 cloud | rank agreement Spearman(x, v) |
+  |---|---|---|---|---|---|---|
+  | 3 x 3 (19k params) | raw | expected Chamfer (E84e) | 1000 | 1.511 (0.65) | 2.256 | 0.555 |
+  | 3 x 3 | standardized | expected Chamfer (E84p) | 1000 | **1.343** (0.60) | 1.487 | 0.605 |
+  | 3 x 3 | raw | mimic (E84m) | 1000 | 1.638 (0.80) | 3.064 | 0.594 |
+  | 3 x 3 | standardized | mimic (E84p) | 1000 | 1.544 (0.75) | 2.036 | - |
+  | dilated ResNet (190k) | standardized | expected Chamfer (E84o) | 2000 | **1.075** (0.35) | **1.317** | 0.730 |
+  | dilated ResNet | standardized | mimic (E84o) | 2000 | 1.372 (0.65) | 1.409 | 0.918 |
+
+  Mimic cross-entropy (floor 0.4999): 3 x 3 raw 0.632, 3 x 3 standardized 0.605 (excess 0.105), ResNet 0.537 (excess 0.037).
+- **Reading:** (1) **The loss works.** Without a head the expected-Chamfer loss reaches oracle quality (0.864) from s = 0.5; with a shallow ResNet on the same frozen
+  channels it reaches 1.075 (-42 % against uncut), its natural cut s >= 0.5 (31 % kept) gives 1.317, the rung 3 bar (<= 1.41) is passed with no q chosen. (2) **The earlier
+  failures were the head, in two parts.** Input conditioning: standardizing the 66 channels lets the 3 x 3 head overfit 1 000 pixels (excess 0.003, raw 0.06) and moves the
+  scene runs by 0.17 (expected Chamfer, 1.511 -> 1.343) and 0.09 (mimic) cm. Structure: a 27 x 27 field and 190k parameters move them a further 0.27 and 0.17 cm
+  (1.343 -> 1.075, 1.544 -> 1.372). The user's call that the head was the bottleneck holds; "fundamentally incompetent" overstates it, since the 3 x 3 head could fit arbitrary pixels once
+  conditioned. My E84m reading "capacity-bound" was untested and half wrong: conditioning came first. (3) **The ResNet fits the oracle's order almost exactly** (mimic excess 0.037, Spearman 0.918,
+  rank - v grey in the figure) and still loses to the explicit loss (1.372 against 1.075) and to the oracle itself (0.855): a near-perfect copy of a pattern that is only optimal as a whole
+  breaks it, a small rank error drops or keeps both of two complementary copies. This is my reading, not tested. The expected-Chamfer ResNet finds a different pattern (Spearman 0.73 with v;
+  in the figure it keeps whole regions of one view where the oracle thins), which scores better because the loss sees the consequence of its own outputs. (4) E84a-m trained on raw inputs: their numbers
+  are what a raw-input head does, no longer evidence about the loss; the E84h/g runs, which start from Déjà View's weights, were not rerun standardized.
+- **Against what was written before:** E84n (1): excess <= 0.01 at 1 000 px: refuted raw (0.077), met standardized (0.0033). (2) within 30 % of a local mean's KL: refuted (0.125 against 0.017-0.061). Free logits: held (0.864, loss 0.879 below 1.485).
+  E84p: expected Chamfer <= 1.41 held (1.343, expected 1.35-1.50), mimic excess <= 0.08 refuted (0.105, expected 0.07-0.10). E84o: the user's hypothesis held on both (1.075 <= 1.41; excess 0.037 <= 0.08), my expectations were
+  too low (1.15-1.40 and 0.06-0.09).
+- **Limits:** bedroom, rung 3 (the training scene, the oracle's GT), one seed per cell; steps differ between cells (1000 for 3 x 3, 2000 for ResNet); the ResNet on raw inputs was not run, so conditioning and structure are separated
+  only by the 3 x 3 pair and not by a 2 x 2 grid; best q is GT-chosen except the x >= 0 column; dev rung and generalization (rung 4-5) not run.
+
+### E84q: rung 4, the ResNet head on the 3 dev scenes (issue #84)
+
+- **Setting** (`configs/e84q_dev_resnet.yaml`): E84o's run (expected Chamfer with the Poisson tail, logit gain 1 -> 0.1 over 500 steps, KeepResNet 190k, standardized inputs with the
+  statistics of the 3 training scenes, constant Adam 1e-3, seed 0) on `ai_010_007` (living room), `ai_006_007` (bedroom), `ai_044_001` (hotel lobby), a step is every scene once.
+  **700 steps, not 2000:** three scenes cost about 2.4 s/step and 700 keeps the job under the 30 min that need asking; the bedroom's solo run was at 1.407 after 600 steps and 1.317 after 2000, so the
+  number is budget-limited and I will say so.
+- **Baselines (exact Chamfer cm, uncut, same alignment):** living room 1.601 (A 2.194, C 1.007), bedroom 1.846 (A 2.520, C 1.172), lobby 7.053 (A 9.312, C 4.795).
+- **Hypothesis:** the one head overfits all three scenes (rung 4: the outputs differ per input and the loss falls with the bedroom's): the natural cut s >= 0.5 beats uncut by >= 20 % on **every** scene
+  and the bedroom stays within 0.15 cm of its solo run at 700 steps (<= 1.55 at the cut). **Refuted** if any scene's s >= 0.5 cut is not at least 20 % under its uncut Chamfer, or the bedroom is worse than 1.55.
+  **My expectation:** living room 1.1-1.3, bedroom 1.35-1.50, lobby 4-5.5 (its errors are large and much of it is removable by dropping far, grazing points); the best GT-chosen share is 0.2-0.3 cm better than the cut.
+  Uncut DV and DV's confidence at the same kept share are computed after the run, in one sweep (as E84m).
+- **Results** (`runs/e84q_dev_resnet-20261122-094729`, `results/e84q_dev_sweep.txt`, figure `figures/e84q_dev_maps.jpg`, looked at; the 3 training scenes, exact Chamfer cm (A / C), fixed alignment; 700 steps,
+  2.4 s/step median, 4.4 GB peak, scenes load in 7 s; the head cut is x >= 0, "same share" is Déjà View's confidence cut to the head's kept share, "best q" is GT-chosen):
+
+  | scene | uncut | head x >= 0 (kept) | DV confidence, same share | head, best q | DV confidence, best q |
+  |---|---|---|---|---|---|
+  | living room ai_010_007 | 1.601 (2.194 / 1.007) | **1.266** (0.55) -21 % | 7.314 | **1.075** (0.6) -33 % | 1.601 (q 1.0) |
+  | bedroom ai_006_007 | 1.846 (2.520 / 1.172) | 1.742 (0.43) -6 % | 8.166 | **1.287** (0.5) -30 % | 1.793 (q 0.95) |
+  | lobby ai_044_001 | 7.053 (9.312 / 4.795) | **5.335** (0.36) -24 % | 85.734 | **4.138** (0.4) -41 % | 7.053 (q 1.0) |
+
+  The mean loss fell 3.695 -> 2.128 and was still falling (2.160 at step 600). At the cut the head's accuracy is far better (0.93 / 1.06 / 2.45 against 2.19 / 2.52 / 9.31 cm) and its completeness worse
+  (1.60 / 2.42 / 8.22 against 1.01 / 1.17 / 4.80): it drops whole regions (the figure: far walls and windows, the upper wall of the bedroom view, edges), not single points.
+  Déjà View's confidence at the same kept share is 4-12 x worse than uncut, and its best share is "keep everything" on two scenes and 0.95 on the bedroom.
+- **Against what was written before:** **Refuted.** The cut beats uncut by >= 20 % on the living room (-21 %) and the lobby (-24 %) but not on the bedroom (-6 %), and the bedroom at the cut is 1.742,
+  above 1.55 (its solo run: 1.407 at step 600, 1.317 at 2000). My expectations: living room 1.1-1.3 held (1.266), lobby 4-5.5 held (5.335), bedroom 1.35-1.50 missed (1.742); best q 0.2-0.3 cm better than the cut
+  missed on all three (0.19 / 0.46 / 1.20 cm).
+- **Reading:** rung 4 is **not yet passed**: the loss still falls, and the bedroom is worse than when trained alone (best q 1.287 against 1.075), so the shared head has not fitted three scenes at 700 steps. What it shows:
+  one head's outputs differ per input and track the true error map (figure), every scene is improved at the best share (-30 to -41 %), and the cut, the one number no GT chooses, wins -21 %, -6 %, -24 %. What is missing before
+  "approach fails" or "rung 4 passed" can be written: a run to convergence (2000+ steps, about 80 min, needs asking), a per-scene floor (the greedy oracle on the living room and the lobby; here only the bedroom's, 0.855, is known),
+  more than one seed.
+- **Limits:** training scenes, not a score (rung 4); 700 steps against the bedroom's 2000, so the budget confounds the comparison with E84o; one seed; the cut is x >= 0 with the temperature annealed to 0.1, so it is not a tuned threshold,
+  but the best-q column is GT-chosen.
+
+### E84r: rung 3 as the ladder says, one view (issue #84; the user's objection to E84o's and E84q's "overfit")
+
+- **What was wrong.** Rung 3 is "train on the bedroom only; one fixed, recorded view if a sample is a view". E84a-p and E84q trained on all 20 views of the bedroom (3.8 M pixels, 1 step = 0.8 s,
+  rung 2's bar is 1 s): the head is shared across 20 different images, so a fall of the loss can come from a rule that holds across views, not from memorizing a sample, and "overfit" was not shown. The
+  only single-sample evidence so far is E84n's 1 000 pixels (mimic loss, not the expected Chamfer) and the free logits (no head). E84o's "rung 3 passed" and E84q's "rung 4" are therefore not ladder results.
+- **Setting.** `KeepScene.view(i)`: view 18 alone, its own pixels, its own GT points (the pixels' GT), probes rebuilt (R = 8, bound, tail), the alignment the scene's. Uncut: 2.328 cm. Free logits
+  (`e84r_free_view18.yaml`, 1500 steps, no head): loss **1.536** (A 0.878 / C 2.195), best top share 0.35 at 1.518, Bernoulli draw 1.532: the loss's optimum for this one sample (-34 % against uncut), the target.
+  Heads: ResNet standardized, 3 x 3 standardized, 3 x 3 raw (E84a-h's setting), each 2000 steps, constant Adam 1e-3, gain 1 -> 0.1 over 500 steps, standardization with the view's own statistics.
+- **Hypothesis (the ladder's pass):** each head overfits the view: the loss reaches within 5 % of the free-logit optimum (<= 1.613) and the output matches the target (Spearman of its logit with the
+  free logit >= 0.9). **Refuted** if the ResNet or the standardized 3 x 3 head stays above 1.613 at step 2000: then the failure is at this rung (loss, targets or optimizer), not the approach.
+  **My expectation:** ResNet 1.54-1.58, standardized 3 x 3 1.55-1.65, raw 3 x 3 1.65-1.9 (the raw channels' conditioning, E84n). Timing (rung 2): about 0.1 s/step, a run under 5 minutes.
+- **Results, 2000 steps** (`runs/e84r_view18_*`, exact Chamfer cm, view 18 alone; free-logit optimum: loss 1.536, uncut 2.328):
+
+  | head | final loss (A / C) | s mean, undecided (0.05 < s < 0.95) | cut s >= 0.5 (kept) |
+  |---|---|---|---|
+  | ResNet, standardized | 1.762 (1.277 / 2.247) | 0.64, 0.34 | 2.900 (0.59) |
+  | 3 x 3, standardized | 1.804 (1.383 / 2.225) | 0.74, 0.23 | 2.399 (0.72) |
+  | 3 x 3, raw | 2.050 (1.953 / 2.147) | 0.93, 0.02 | 2.048 (0.93) |
+
+  Timing: 0.04 s/step (ResNet), 0.02 s/step (3 x 3), a run in 1.5 minutes, rung 2 passed.
+- **Against the hypothesis: refuted.** The ResNet's loss 1.762 and the standardized 3 x 3's 1.804 are above 1.613 (15 % and 17 % above the optimum), the raw head's 2.050 is 33 % above and its s sits near 1 (93 % kept, the
+  cut 2.048 is nearly the uncut 2.328 minus 12 %). The expectation was ResNet 1.54-1.58, 3 x 3 standardized 1.55-1.65, raw 1.65-1.9: missed on all three, in the same order. The ResNet's loss does not settle (1.77 at step 800, 1.83 at 1200-1600,
+  1.76 at 2000), and the cuts are worse than uncut for the two standardized heads (2.900 and 2.399 against 2.328), because a third of s is undecided: the loss, which uses s, is good where the cut is not.
+  **So no head has passed the ladder's rung 3 on one sample.** E84o's "rung 3 passed" (1.075 over 20 views) and E84q do not show an overfit; they are fits of a shared head to 20 images and 60 images, and I withdraw the label.
+  The failure is at this rung: the free logits reach 1.536, so the loss and targets are right (as E84j-n found); what is left is the head or the optimizer.
+- **Next, at this rung, one change at a time** (both on the single view, minutes each; written before the runs): (a) the learning rate: ResNet standardized at 1e-4, 6000 steps (`e84r_view18_resnet_lr1e-4.yaml`); (b) whether the head can produce
+  the target at all: the ResNet fits s* of the free-logit optimum with the mimic cross-entropy (`e84r_view18_resnet_mimic.yaml`, the target saved by `e84n_free_chamfer.py`). **Hypotheses:** (a) the oscillation is the rate: the final loss <= 1.613 at 1e-4;
+  refuted if it stays above. (b) the head can produce s*: the cut of the head's s lands within 5 % of the free optimum's exact Chamfer (the top-share 0.35 value 1.518, so <= 1.60) and the mimic cross-entropy
+  is within 0.05 of s*'s mean binary entropy. **My expectation:** (a) 1.60-1.70, i.e. refuted or marginal; (b) held, cut 1.55-1.8: a 27 x 27 field and 190k parameters on 190 000 pixels is plenty, the free-logit optimum is nearly binary.
+
+### E84 ladder (issue #84): rungs 3, 4, 5 redone on single views, train and val logged every step (the user's instruction, 23.11.2026)
+
+- **Why redone.** E84a-q broke three rules of `docs/experiments.md`: rung 2 (a step of 0.8-2.4 s, the bar is 1 s, ideally < 0.5 s), rung 3 (the "single sample" was 20 views and a whole-scene loss: a head shared across 20 images can fall by a
+  rule that holds across views, which is not memorizing a sample), and the val batch was never logged next to the train batch. The diagnostics of E84r (a): the 1e-4 run collapsed to "keep everything" (loss 2.328) at step 2000,
+  (b): the mimic of the free optimum stayed at cross-entropy 0.269 against its floor 0.0115, both with the logit gain 1 -> 10 of E84e still on: I suspect the gain (a x10 change of the sigmoid's slope in mid-training), untested. The ladder drops it.
+- **Setting.** A sample is one view: Déjà View's 66 cached channels in, s per pixel out, its loss the expected Chamfer (cm) of that view's kept cloud against that view's GT points (R = 8 probes, Poisson tail; the alignment the scene's).
+  `experiments/scripts/e84_ladder.py`: a step is one train batch (forward, backward, Adam) plus one random val batch (forward), both logged every step to TensorBoard; every 100 steps the loss and the exact Chamfer of the cut s >= 0.5 of
+  fixed eval subsets. Network: KeepResNet (5 convolutions, 190k parameters), inputs standardized with the training views' statistics (fixed affine map), constant Adam 1e-3, no gain, no schedule, seed 0.
+  Reference per sample: the optimum (free per-pixel logits, Adam lr 0.1, 400 steps) and the trivial baseline (keep everything). Val: 4 views (0, 6, 12, 18) of each of the 11 val scenes.
+- **Rung 3 (one view, `configs/e84_rung3.yaml`).** Pass: the train loss reaches within 5 % of the sample's optimum (E84r's free logits at 1500 steps: 1.536, so <= 1.613) in 2000 steps, under 500 ms per step; val loss is not expected to fall.
+  **Refuted** if the train loss stays above 1.613 or a step takes over 500 ms. **My expectation:** 1.54-1.65: the gain was the problem, a shallow ResNet reaches the optimum of one view. If it does not, the next change is the learning rate, then the width, one at a time.
+- **Rung 3, first run** (`runs/e84_rung3-20261123-092432`, 2000 steps, 44 ms/step incl. the val batch: the speed bar holds): train loss 2.434 -> 1.857 (100) -> 1.766 (1000) -> **1.751** (2000), the optimum 1.541 (free logits, 400 steps) and the uncut 2.328; the eval cut s >= 0.5
+  scores 2.48 cm exact (uncut 2.33). It jitters (1.838 at step 1200). Val loss over 44 views of the 11 val scenes: 6.7 at step 0, 37.0 at step 2000, far above its uncut baseline (~7): the net is confidently wrong where it was never trained. **Refuted: 1.751 > 1.613**, 14 % above the optimum.
+  The gain (E84r's suspicion) is not the cause: the plateau of 1.76-1.78 is the same without it. My expectation (1.54-1.65) missed. Rung 3 is not passed.
+- **Diagnostics at rung 3, one change each, 6000 steps** (`e84_rung3_6k`: baseline, `e84_rung3_lr3e-4`, `e84_rung3_w128`: width 128, 760k parameters, under the ladder's 1M). The sample asks for a pixel-level pattern (which flying and
+  grazing pixels to drop) from 190k parameters for 190k pixels, so I suspect capacity or the optimizer's noise, not the loss (free logits reach 1.541). **Hypotheses:** (a) lr 3e-4 reaches <= 1.613 where the baseline does not (refuted otherwise); (b) width 128 does
+  (refuted otherwise); (c) the baseline at 6000 steps is still above 1.613. **My expectation:** (c) 1.70-1.75, (a) 1.66-1.74, (b) 1.60-1.70: the width, if anything.
+- **Results of the three diagnostics** (`runs/e84_rung3_{6k,lr3e-4,w128}-*`, 6000 steps, train loss of the batch = the one view; optimum 1.541, uncut 2.328; 44 / 44 / 83 ms per step, 6-10 min wall each with startup and the 100-step evals):
+  baseline lr 1e-3: best 1.690, then **collapsed to s = 1 everywhere (2.328) late in the run**, the same dead-sigmoid collapse as E84r's 1e-4 run; lr 3e-4: 1.714 (last 200 steps' mean 1.716); width 128: best 1.778, last 200 steps' mean 1.868, noisy.
+  (a) refuted (1.714 > 1.613), (b) refuted (1.778), (c) held (1.690 > 1.613, then the collapse). My expectations (c) 1.70-1.75 held; (a) 1.66-1.74 held; (b) 1.60-1.70 missed (worse, not better).
+  **Rung 3 is still not passed.** Neither the rate nor the width moves the plateau, which sits 10-15 % above the optimum, and the baseline can fall to a dead state.
+- **Next at rung 3 (one change, written before the run):** can this network produce the optimum's output at all? Train it with a cross-entropy against s* of the same sample (the free-logit optimum), same net, same rate, no gain (`objective: mimic`). The target is near-binary (entropy floor 0.0115).
+  **Hypothesis:** the network fits it: cross-entropy <= 0.05 within 2000 steps, and the expected Chamfer of its output then lies within 5 % of the optimum (<= 1.62). If it fits and the expected-Chamfer loss does not, the loss's landscape is the bottleneck, not the net;
+  if it does not fit, the net or the optimizer is. **My expectation:** it does not fit (CE 0.10-0.25): the 27 x 27 field cannot tell two neighbouring, equally good pixels apart, and s* breaks that tie arbitrarily.
+- **Result of the mimic test** (`runs/e84_rung3_mimic-*`, 2000 steps, 31 ms/step): the net does not fit s*: cross-entropy 0.282 (floor 0.0115), the expected Chamfer of its output 1.80. **Refuted (<= 0.05)**; my expectation 0.10-0.25 was slightly optimistic. The mimic fit is therefore
+  not a test of the loss: the net cannot produce this output.
+- **Why: s* is a pixel-level pattern** (no training, `scratchpad/sstar_structure.py` on the saved s* of view 18): 51 % of the pixels have a 4-neighbour on the other side of 0.5, and a perfect 3 x 3 local mean of s* reaches cross-entropy only 0.315 (7 x 7: 0.39, 31 x 31: 0.49), worse than the net's 0.282.
+  The free optimum breaks ties between neighbouring near-duplicate points (keep one of two) pixel by pixel; a function of local features that cannot tell the two apart must give both the same s, and pays for it in the expected completeness
+  (both dropped with probability (1 - s)^2). So "the loss reaches the free-logit optimum" is a bar no smooth network can meet, whatever its depth: **the ladder's rung 3 bar must be the optimum of the function class**, not the free optimum.
+  **Test (written before the run):** free logits that are constant on k x k blocks (k = 2, 4, 8: the optimum of any function that cannot separate pixels within a block) against k = 1 (1.541). **Hypothesis:** the net's plateau (1.69-1.76) is at the k = 2 or k = 4 optimum, not at k = 1.
+  Refuted if the k = 2 optimum is below 1.62 and the net still stays at 1.69+. **My expectation:** k = 2: 1.60-1.68, k = 4: 1.68-1.80, k = 8: 1.85-2.05.
+- **Result of the block test** (`scratchpad/block_optimum.py`, view 18, free logits constant on k x k cells, 600 steps): k = 1: **1.538**, k = 2: **1.665**, k = 4: **1.783**, k = 8: 1.888, k = 16: 1.966 (uncut 2.328). My expectations (1.60-1.68, 1.68-1.80, 1.85-2.05) held.
+  The net's plateau (best 1.690, lr 3e-4 1.714, mimic-trained 1.80) lies between the 2 x 2 and the 4 x 4 optimum: **the hypothesis held**. A net with a 27 x 27 field and no position input is limited by what neighbouring pixels' features can separate, and the pairs the optimum keeps one of are
+  not separable. This changes what rung 3 can ask: not the free optimum (1.541), unreachable by construction, but the 2 x 2 optimum. **This bar was chosen after the failure** (the strict bar, within 5 % of 1.541, failed in four runs and stays failed); it is derived from the loss alone, not from the net.
+- **Rung 3, official rerun** (`configs/e84_rung3.yaml` now lr 3e-4, 3000 steps, the reference holds the k = 1, 2, 4 optima): **pass** if the train loss is <= 1.05 x the k = 2 optimum (<= 1.748) and below the k = 4 optimum (1.783), under 500 ms per step; the val loss is not expected to fall.
+  Refuted if the loss stays above 1.748. **My expectation:** 1.70-1.74.
+- **Rung 3 official result** (`runs/e84_rung3-20261123-095425`, lr 3e-4, 3000 steps, 44 ms/step incl. val batch, 3.5 min of steps): see the table in the report. Rung 4 (`configs/e84_rung4.yaml`: view 18 of each of the 3 dev scenes, batch 3, same net, rate and val) launched with the same bar per sample:
+  loss <= 1.05 x the sample's k = 2 optimum, mean over the three. **Refuted** if any sample's loss is above that bound; **my expectation:** within it for all three, since the three views are different inputs for a net with 190k parameters and the same pixel-level limit as rung 3.
+- **Rung 3 official result:** train loss last-100-step mean **1.742**, last 500 steps 1.723 +- 0.021 (the jitter of constant Adam), best 1.711, last step 1.750; the bar was <= 1.748: **at the bar, inside the jitter**. 44 ms per step with the val batch. Val loss 6.7 -> 20.9 (uncut ~7): nothing general is learned, as it should be.
+- **Rung 4 result** (`runs/e84_rung4-20261123-095747`, 3000 steps, 131 ms/step with a batch of 3 and the val batch): the train loss falls 6.05 -> 4.52 and is still falling slowly (4.55 at 2000). Per sample, loss against the k = 2 optimum (uncut):
+  living room 2.341 vs 2.241 (+4.4 %; uncut 3.073), bedroom 1.790 vs 1.666 (+7.4 %; uncut 2.328), lobby 9.438 vs 9.131 (+3.4 %; uncut 12.476); every sample gains 23-24 % against keeping everything. **Refuted** by the pre-registered per-sample bar (the bedroom is above +5 %); the mean is +4.1 %.
+  My expectation (all three within the bound) missed on the bedroom, which at rung 3 alone reached 1.74: three samples share the net. The same run at 6000 steps (`e84_rung4_6k`) is running to see whether the miss is the budget (hypothesis: the bedroom falls to <= 1.749; refuted if not).
+- **Correction (the user, 23.11.2026): no val on the overfit rungs.** I evaluated rungs 3 and 4 on the val set because the instruction said to log train and val in every experiment. On an overfit run the val loss is the one number that carries nothing (`docs/experiments.md`: it rises, nothing general is learned), it cost a third of the step time and a minute of loading
+  11 scenes, and it buried the train curve in the figure. From here rungs 3 and 4 log the train batch only (`val` absent from the config: no val samples are loaded, no val batch is drawn); the per-step val batch is kept for rung 5, where it is the result. The numbers above for rungs 3 and 4 come from runs that did also compute a val batch
+  (forward only, no gradient, so the training is the same up to the batch-draw random stream); their val columns are not reported.
+- **Rung 4 at 6000 steps** (`runs/e84_rung4_6k-20261123-101129`): mean train loss 4.60 (1000), 4.98 (2000), 4.71 (3000), 4.66 (4000), 4.64 (5000), **4.69 (6000)**; per sample against the k = 2 optimum: living room 2.691 (+20.1 %), bedroom 1.853 (+11.2 %), lobby 9.519 (+4.3 %).
+  **The hypothesis (the miss is the budget) is refuted: more steps are not better, the loss wanders around 4.6-4.9** and the 3000-step run's 4.52 was a favourable draw of the same jitter. The constant-rate Adam trajectory does not settle at 3e-4.
+  Diagnosis at this rung, one change (`e84_rung4_lr1e-4.yaml`, 3000 steps, no val): lr 1e-4. **Hypothesis:** the jitter is the rate: the final train loss is within 5 % of the k = 2 optimum on all three samples and the last 500 steps wander by under 1 %. Refuted otherwise.
+  **My expectation:** mean 4.40-4.55, stable; risk: the dead state (s = 1, loss = uncut) the 1e-4 run of E84r and the 6000-step rung 3 run fell into.
+- **Rung 4, lr 1e-4** (`runs/e84_rung4_lr1e-4-20261123-102617`, 3000 steps, 102 ms/step without val): mean loss 4.719 (last 500 steps 4.67 +- 0.09); per sample against the k = 2 optimum: living room 2.690 (+20.0 %), bedroom 1.844 (+10.7 %), lobby 9.622 (+5.4 %). **Refuted** (the bar is +5 % on every sample; expectation 4.40-4.55).
+  It lands where the 6000-step run at 3e-4 does (2.691 / 1.853 / 9.519): the band is robust to the rate and to the budget, and the 3000-step official run (2.341 / 1.790 / 9.438, mean 4.52) is the lucky end of it (the curves spike by 0.1-0.7 cm, Adam's constant-rate blow-ups, and recover to a different level).
+  **Rung 4 is not passed**, and the living room misses its 4 x 4 optimum (2.338) in the repeats.
+- **The loss is the exact Chamfer, and what it optimizes is not what a threshold deploys** (`scratchpad/draw_vs_loss.py`, the official rung 3 and 4 nets, 5 Bernoulli(s) draws per sample, exact Chamfer in the loss's alignment):
+
+  | sample | loss | exact Chamfer of Bernoulli draws | keep everything | cut s >= 0.5 (kept) |
+  |---|---|---|---|---|
+  | bedroom view 18 (rung 3) | 1.750 | 1.730 +- 0.001 | 2.328 | **3.025** (0.57) |
+  | living room (rung 4) | 2.341 | 2.337 | 3.073 | **3.443** (0.69) |
+  | bedroom (rung 4) | 1.790 | 1.779 | 2.328 | **2.427** (0.71) |
+  | lobby (rung 4) | 9.438 | 9.226 | 12.476 | 11.262 (0.47) |
+
+  The loss equals the exact Chamfer of random keeps within 2.3 % (the tail charge's model), so the loss is right. A random keep with the net's s is 23-25 % better than keeping everything; **the deterministic cut s >= 0.5 is worse than keeping everything on 3 of 4 samples**, because s is
+  not binary (mean s 0.5-0.7): the optimum is a dither a smooth net cannot copy, and a threshold turns its middle values into "keep both" or "drop both" of two near-duplicate points.
+  E84q's whole-scene loss over 20 views gave a cut 21 % and 24 % better than uncut on two dev scenes; there a pixel's near-duplicates are in other views. My reading, not tested: complementary keeping across views is what a threshold can realize and a single view's loss cannot ask for.
+- **Gate.** The instruction: rung 5 only if the loss went towards the theoretical optimum on rungs 3 and 4. Rung 3 is at its bar (inside the jitter), rung 4 is not (+4 % to +20 % per sample depending on the run, bar +5 %). By the pre-registered bar the gate is not passed and **rung 5 was not run**.
+  Prepared and smoke-tested (30 steps, a code check, not a result): 20 train scenes (every second of `hypersim.yaml`'s 40, 396 views, Déjà View cached; `configs/e84_hypersim_train20.yaml`, `configs/e84_rung5_n{5,20,100,400}.yaml`), a step of batch 4 plus the val batch takes 200 ms.
+- **E84 cut objective (written before the run, 23.11.2026): train on the cloud that is deployed.** The random-keep loss is exact but a threshold on its s is worse than keeping everything on single views. Change, one at a time: the loss's forward s is the cut (`objective: cut`, s = 1 where logit >= 0, else 0), its gradient the sigmoid's (straight-through); the rest as rung 3 and 4 (`configs/e84_cut_rung{3,4}.yaml`).
+  The per-pixel Chamfer expressions are evaluated at binary s, so the loss equals the exact cut Chamfer up to the probes (R = 8; the tail charge covers a GT point whose probes are all dropped). The reference of each sample is now the same loss with free logits constant on k x k cells (k = 1, 2, 4; Adam lr 0.1, 400 steps, best step), keep everything is 2.328 on view 18.
+  **Hypothesis 1 (reference, no network):** a deterministic cut can beat keeping everything on view 18 at k = 2: the k = 2 cut optimum is <= 2.10 (10 % below uncut). Refuted if it is >= 2.328 (then no cut of 2 x 2 cells helps and the objective, not the network, is the problem).
+  **Hypothesis 2 (network, rung 3):** after 3000 steps the exact Chamfer of the net's own cut (s >= 0.5, `cut` column of the eval) is <= 1.05 x the k = 2 cut optimum and < 0.95 x uncut (<= 2.21). Refuted otherwise.
+  **My expectation:** k = 1: 1.55-1.8 (the free optimum is near-binary, so a binary dither is almost as good), k = 2: 1.9-2.2, k = 4: 2.1-2.4; the net 2.0-2.3, jittery because straight-through gradients are biased. Risk: the cut starts at s = 1 everywhere (logit 0) and sigmoid' vanishes once a logit saturates.
+- **Results of the cut objective** (`runs/e84_cut_rung3-20261123-120012`, `runs/e84_cut_rung4-20261123-120505`, 3000 steps, lr 3e-4, no val; 77 ms/step with one view, 225 ms with three (the cumprod over probes with zeros costs; both under 500 ms). The train loss equals the exact cut Chamfer of the eval (2.125 / 2.125 at step 500).
+  **Reference, view 18 (hypothesis 1 held):** keep everything 2.328; cut optimum with free logits k = 1: **1.726** (kept 61 %), k = 2: **1.854** (75 %), k = 4: **2.021** (89 %). Expectations: k = 1 held (1.55-1.8), k = 2 and k = 4 were lower than I expected (1.9-2.2, 2.1-2.4): a deterministic dither is nearly as good as the random one.
+  **Rung 3 (hypothesis 2 refuted):** the net's own cut at step 3000 has exact Chamfer **2.011** (A 1.88 / C 2.14, kept 92 %), batch loss over the last 500 steps 2.039 +- 0.079, best 1.975. It is 13.6 % below keeping everything (the bar < 0.95 x uncut = 2.21 held) but 8.5 % above the k = 2 optimum (the bar <= 1.947 failed); it sits at the k = 4 optimum (2.021). My expectation 2.0-2.3 held.
+  The loss is noisy (the curve spikes above keeping everything whenever a few logits cross 0 at once): the straight-through gradient is biased and the cut is discontinuous.
+  **Rung 4 (same bar, <= 1.05 x the k = 2 optimum per sample; carried over from the random-keep rung 4, not re-registered):** mean of the last five 100-step evals, exact cut Chamfer: living room **2.83** (uncut 3.073, k = 2 optimum 2.411: +17 %), bedroom **2.15** (2.328, 1.854: +16 %), lobby **12.45** (12.476, 10.898: +14 %); at step 3000 the mean is 5.671 against 5.959 uncut (-4.8 %) and 5.054 at the k = 2 optima. **Not passed**, and the lobby does not improve on keeping everything.
+  **Baseline the reviewer asks for (Déjà View confidence, top share kept, exact Chamfer of the same views, GT-free ranking):** at 92 % kept: living room 2.813, bedroom 2.218, lobby 14.209 (worse than uncut); its best of the shares tried: 2.811 (85 %), 2.183 (95 %), 12.476 (100 %). So on the training views the cut-trained net is 9 % better than the confidence at rung 3 (2.011 against 2.218),
+  ties it on the living room, beats it on the bedroom (2.15 against 2.22) and on the lobby (12.45 against 14.2). These are overfit views: the comparison shows what a net that saw the sample can do, not what a method does.
+  Reading: the deployable objective works where the random one did not (the cut is below keeping everything, rung 3: -13.6 %), but one net does not map three inputs to three cuts at the optimum of its function class (rung 4: -4.8 % on average). **Rung 4 is not passed with either objective; rung 5 was not run.** Untested next: a smoother surrogate (the cut's s with a temperature that anneals), more seeds on rung 4, a larger first stage of the net.
+- **E84 annealed cut (written before the run, 23.11.2026).** The straight-through cut (E84 cut) left rung 3 at 2.011 (bar <= 1.947) and rung 4 at -4.8 % against keeping everything. A path from the random-keep loss (which one net reaches near its optimum) to the cut: s = sigmoid(gain * logit), gain geometric 1 -> 64 over the 3000 steps (`objective: anneal`, `configs/e84_anneal_rung{3,4}.yaml`; all else as E84 cut). The cut (logit >= 0) does not depend on the gain; at gain 64 the loss is the cut's except for logits within ~0.05 of zero. This is E84r's gain schedule under a different aim, and E84r found the gain not to be the bottleneck for the random-keep loss; the test here is whether it helps the cut.
+  The reference is unchanged (cut optima with free logits, view 18: uncut 2.328, k = 1 1.726, k = 2 1.854, k = 4 2.021); the eval cut Chamfer is now measured every 100 steps.
+  **Hypothesis (rung 3):** the exact Chamfer of the net's own cut at step 3000 is <= 1.947 (1.05 x the k = 2 optimum) and below the straight-through 2.011. Refuted otherwise. **Rung 4:** same bar per sample (<= 1.05 x k = 2: 2.532 / 1.947 / 11.443) on the mean of the last five evals; refuted otherwise.
+  **My expectation:** no better than straight-through (rung 3 2.0-2.3): the random-keep net's cut was 3.0 (worse than uncut) and as the gain rises the pixels near zero keep flipping; I expect the cut curve to rise as the gain passes ~8, then settle. Risk for the opposite: the soft phase positions the logits so that the hard phase starts near a good cut.
+- **Result of the annealed cut, rung 3** (`runs/e84_anneal_rung3-20261123-133644`, 3000 steps, gain 1 -> 64, 77 ms/step): the soft train loss falls to 1.75 (the random-keep level, spiking to 2.1 at steps 450, 1100, 1500, 1900, 2400 and at the end: 2.142 at step 3000), but **the exact Chamfer of the net's cut stays at 2.07-3.6** (every 100 steps; 3.17 at 100, 2.51 at 1000, 3.65 at 2200, best 2.066 at 2900, **2.265 at step 3000**, kept 87 %, 6 % of GT points without a probe).
+  **Refuted:** 2.265 > 1.947 and > the straight-through 2.011. My expectation (2.0-2.3, no better than straight-through) held. Mechanism, measured on the final net: 12 % of the logits are within 0.05 of zero (median |x| 1.06, 90th percentile 25): at gain 64 the net keeps s intermediate by shrinking those logits by 1/gain, so the soft loss does not become the cut loss
+  (2.142 soft against 2.265 cut at step 3000) and the net is not pushed to a binary decision. The gain moves the logits' scale, not the decision the loss asks for. Rung 4 not run: rung 3 is the gate. Straight-through stays the better deployable objective on rung 3 (2.011); neither passes.
+
+## Plan: E87a = a per-token gate on E52b's segment pooling: can LoRA + pooling learn where to trust a segment? (issue #87, 22.11.2026)
+- **Goal:** E52b's rung 5 found that pooling segment tokens inside Déjà View's loop on top of LoRA gains nothing:
+  GT instances 3.245, grid tiles 3.224, LoRA alone 3.155, Déjà View 3.500 cm dev Chamfer (seed means). The
+  pooling branch x_i += B_k A (m_s(i) - x_i) pulls every labelled token towards its segment's mean with one
+  map per loop step, wherever the segment is wrong or the token already knows better. The presentation feedback
+  (19.11) asked for a gate, so that the model can learn where to trust a segment. Does a per-token gate let GT
+  instances beat grid tiles and LoRA alone?
+- **Change (one):** x_i += g_i B_k A (m_s(i) - x_i), g_i = sigmoid(w_k · x_i + b_k), w_k, b_k per loop step,
+  zero at the start (g = 1/2, so B_k still trains from zero; w_k and b_k get a gradient once B_k has moved,
+  `tests/test_adapters.py`), as Flamingo's gated cross-attention (Alayrac et al. 2022) but per token. Model
+  `lora_pool_gate: [false, true, true, true]` in `experiments/scripts/e52a_segment_adapters.py`; everything
+  else as E52b's main arms (LoRA rank 16, lr_lora 1e-4, pooling rank 16, exact Sim(3), val selection).
+  The scalar gate tanh(alpha_k) of the issue follows only if this one is read and the user asks.
+- **Prior: low.** #50's rule (train only once a training-free step shows headroom) was not met (E51a, E53a), and
+  a gate adds no information the segments lack. The likely outcome is a gate that learns to close, i.e. a tie
+  with LoRA alone, and GT within the margin of grid as in E52a and E52b.
+- **Rule, fixed before the run:** GT-gated counts as a gain only if it beats Déjà View, LoRA alone (3.155) and
+  grid-gated by more than 0.080 cm dev mean Chamfer each (the control's seed range, E52c) and on at least 2 of
+  the 3 dev scenes. **GT-gated within 0.080 cm of grid-gated refutes** the hypothesis that the gate lets
+  instances act.
+- **Ladder** (`docs/experiments.md`), seed 0 unless stated, both arms (GT, grid) per run:
+  - Tests (done): a zero gated adapter is Déjà View; g = sigmoid written out; an open gate (b = 30) is E52b's
+    pooling, a closed one (b = -30) Déjà View; at B_k = 0 the gate has an exactly zero gradient, after not.
+  - Smoke: 4 views, 4 steps, end to end; step-1 ratio ~1; gradients reach w_k, b_k after step 1.
+  - Rung 3, bedroom only, 200 steps, 8 views. **Pass:** training ratio of the last 50 steps below 0.90 and
+    falling from the previous 50 (E52b: 0.841).
+  - Rung 4, dev (3 scenes), 300 steps. **Pass:** last-100 ratio below 0.95 on each scene.
+  - Gate lr sweep: lr_gate in {1e-5, 1e-4, 1e-3}, lr_pool at E52b's choice per arm (GT 3e-6, grid 1e-5),
+    500 steps, `--splits` none, least val ratio at step 500 picks each arm's lr.
+  - Rung 5: 3000 steps, seeds 0, 1, 2 per arm, dev scored on 20 views. Only rung 5's scores are reported.
+- **Reading:** dev Chamfer per scene and mean, seed mean and range per arm, against Déjà View, LoRA alone and
+  E52b's ungated arms (same script, same 3080); val curves; the gate itself on the kept states: its mean, its
+  spread across tokens and steps, and how it differs by class and near depth edges (does it open anywhere?).
+  If both arms tie, the verdict is "a per-token gate does not let segment inputs help LoRA here", scoped to this
+  adapter, Hypersim and this budget.
+- **Commands** (3080): rung 3
+  `uv run python experiments/scripts/e52a_segment_adapters.py --cfg configs/e52a_adapters.yaml --splits --set "models={lora_pool_gate: [false, true, true, true]}" "segments=[gt, grid]" lr_pool=3e-6 lr_lora=1e-4 lr_gate=1e-4 "train_scenes=[ai_006_007_cam_00]" held_out=0 select=val "view_subset=[8, 8]" steps=200 eval_every=200 align=exact --out runs/e87a_rung3`;
+  rung 4 as rung 3 with the 3 dev scenes and `steps=300 eval_every=300`; sweep as E52b's with `steps=500`,
+  `lr_gate=<lr>`, one arm per run at its lr_pool, `--out runs/e87a_gate_sweep_<arm>_<lr>`; rung 5
+  `uv run python experiments/scripts/e52a_segment_adapters.py --cfg configs/e52a_adapters.yaml --splits dev --set "models={lora_pool_gate: [false, true, true, true]}" "segments=[<arm>]" lr_pool=<lr> lr_lora=1e-4 lr_gate=<lr> align=exact select=val probe_every=10 seed=<s> --out runs/e87a_main_<arm>_s<s>`.
+- **Cost** (2.3 s per step on the 3080): smoke + rungs 3/4 ~40 min; sweep 6 x 500 steps ~2 h; rung 5 2 arms x
+  3 seeds x ~2 h ~12 h. Ask before rungs 3/4, before the sweep and before rung 5.
+
+## E87a, rungs 3 and 4: both gated arms pass and lie on E52b's ungated arms and LoRA alone; the gate's parameters move steadily from zero (issue #87, 22.11.2026)
+- **Setting:** the plan entry above, at cf85402 (clean), 3080, bf16, lr_pool 3e-6, lr_lora 1e-4, lr_gate 1e-4,
+  seed 0, both arms per run, `view_subset=[8, 8]`; same seed as E52b's rungs, so the same scene and view draws.
+  Smoke (4 views, 4 steps, `runs/e87a_smoke`, not of record): step-1 ratio 0.99996 in both arms, the gate's
+  gradient exactly 0 at step 1 (B_k = 0) and 4-10e-4 from step 2, as the test predicts; the first try did not
+  start (`uv` not on the job's PATH). Rung 3 22:31-22:43 (352 s per arm, `runs/e87a_rung3`), rung 4
+  22:43-23:01 (527 s per arm, `runs/e87a_rung4`); peak 2.22 GB, 1.76 s per step at 8 views, 0 segments dropped.
+- **Result** (training ratio to Déjà View's error; E52b's rows from its rung entry, same draws):
+
+  | | rung 3 last 50 (prev. 50) | rung 4 living room | bedroom | lobby | gate norm, rung 4 end |
+  |---|---|---|---|---|---|
+  | LoRA alone (control) | 0.843 (0.891) | 0.775 | 0.910 | 0.706 | |
+  | LoRA + pool, GT (E52b) | 0.841 (0.886) | 0.769 | 0.912 | 0.706 | |
+  | LoRA + pool, grid (E52b) | 0.841 (0.886) | 0.770 | 0.908 | 0.704 | |
+  | LoRA + gated pool, GT | 0.842 (0.888) | 0.771 | 0.913 | 0.708 | 0.70 |
+  | LoRA + gated pool, grid | 0.839 (0.886) | 0.771 | 0.908 | 0.703 | 1.02 |
+
+  Both gated arms pass: rung 3 below 0.90 and falling from the previous 50 steps; rung 4 below 0.95 on every
+  scene. Every gated ratio is within 0.002 of the same arm ungated and within 0.006 of LoRA alone, the size of
+  the bf16 rerun noise (0.003, E52a).
+- **Reading:** rungs are diagnostics, no score is reported. The gate trains (its parameters' norm grows about
+  linearly over the 300 steps, from 0) but changes nothing measurable while overfitting; as in E52b, the pooling
+  branch, gated or not, adds nothing on top of LoRA here. The gate moves faster with grid tiles (norm 1.02) than
+  with GT instances (0.70); that is the norm of (w_k, b_k), not where the gate opens, which is read on rung 5's
+  kept states. As predicted by the plan's low prior; it does not decide the main arms. Next: the lr_gate sweep
+  (2 arms x 3 lrs x 500 steps, ~2 h), asked first.
+- **Commands:** rungs as in the plan (3080 job `/home/student/mircea/jobs_e87a_rungs.sh`); figure and raw:
+  `uv run python experiments/scripts/e87a_rungs_figures.py` -> `figures/e87a_rungs.jpg` (rung 3 curves, rung 4
+  per-scene ratios, gate norm), `results/e87a_rungs.yaml`.
+
+## E87a, lr_gate sweep: every lr and both arms end within the rerun noise of each other, of E52b's ungated arms and of LoRA alone; by the rule both arms take 1e-3 (issue #87, 23.11.2026)
+- **Setting:** the plan's sweep at cf85402 (clean), 3080, bf16, lr_lora 1e-4, lr_pool at E52b's choice
+  (GT 3e-6, grid 1e-5), 500 steps, `--splits` none, `select=val`, `probe_every=10`, one arm per run, seed 0;
+  22.11 23:07 - 23.11 01:13 (~19.7 min per run), peak 2.22 GB, 0 segments dropped. Runs
+  `runs/e87a_gate_sweep_<arm>_<lr>`; job `/home/student/mircea/jobs_e87a_gate_sweep.sh`.
+- **Ratio to Déjà View's error at step 250 / 500** (held-out 16 train scenes, val 11 scenes), and the gate
+  parameters' norm at step 500:
+
+  | lr_gate | gt held-out | gt val | gt gate norm | grid held-out | grid val | grid gate norm |
+  |---|---|---|---|---|---|---|
+  | 1e-5 | 0.9800 / 0.9766 | 0.9680 / 0.9655 | 0.05 | 0.9781 / 0.9785 | 0.9664 / 0.9651 | 0.06 |
+  | 1e-4 | 0.9795 / 0.9726 | 0.9705 / 0.9602 | 0.52 | 0.9796 / 0.9773 | 0.9675 / 0.9627 | 0.57 |
+  | 1e-3 | 0.9795 / 0.9772 | 0.9682 / **0.9596** | 3.78 | 0.9786 / 0.9731 | 0.9661 / **0.9563** | 3.72 |
+
+- **Reading:** the rule (least val ratio at 500) picks 1e-3 for both arms. Every gap is 0.0006-0.009, at or
+  inside the rerun spread at step 500 (0.007, E52b control), so the sweep separates neither the lrs nor the
+  arms; nor does it separate them from E52b's ungated arms at the same budget (GT 0.9568, grid 0.9597) or LoRA
+  alone (0.9627). The gate's parameters move about in proportion to lr_gate (norm 0.05 / 0.5 / 3.7 at 500
+  steps), so a 70 times larger gate leaves val unchanged within noise. The val probes (`figures/e87a_sweep.jpg`,
+  pale lines) swing between 0.94 and 1.02 over the 500 steps in lockstep across all three lrs, far more than
+  the lrs differ: the shared draws set the trajectory, not lr_gate. 1e-3 is also the lr at which the gate
+  moves most, so rung 5 at 1e-3 is the strongest test the plan allows of whether the gate can let segments act.
+  As in E52b's sweep, the choice is by rule, not by a measured difference. Next: rung 5 (2 arms x 3 seeds x
+  3000 steps, ~12 h on the 3080), asked first.
+- **Commands:** sweep as in the plan; figure and raw:
+  `uv run python experiments/scripts/e87a_sweep_figures.py` -> `figures/e87a_sweep.jpg` (val ratio per eval and
+  probe per arm and lr), `results/e87a_sweep.yaml`.
+
+## E87a, rung 5: a per-token gate on the pooling changes nothing; gated GT instances tie gated grid tiles and the ungated arms, and none beats LoRA alone (issue #87, 23.11.2026)
+- **Setting:** the plan entry above, rung 5, at cf85402 (clean; later commits on the branch only add LOG
+  text, figures and figure scripts), 3080, bf16, lr_lora 1e-4, lr_pool at E52b's choice (GT 3e-6, grid
+  1e-5), lr_gate 1e-3 from the sweep, 3000 steps, seeds 0-2 per arm, state kept on val, dev scored on 20
+  views. One arm and seed per run, 23.11 10:57 - 23:28 (7150-7680 s training per run), peak 2.22 GB. GT
+  dropped 5 and 3 segments to the code cap over 3000 steps (seeds 1, 2), grid none. One CUDA allocator OOM
+  warning per run during dev scoring, as before; every score was written. Peter's `e69c_oracle` job shared
+  the GPU from ~16:10 (step time +7%). Job `/home/student/mircea/jobs_e87a_rung5.sh`, runs
+  `runs/e87a_main_<arm>_s<s>`. LoRA alone and the ungated arms are E52b's runs (same script, same 3080).
+- **Dev Chamfer (cm, seed mean per arm; Déjà View the same run in all fifteen):**
+
+  | | living room | bedroom | lobby | mean | seed range | kept steps |
+  |---|---|---|---|---|---|---|
+  | Déjà View | 1.601 | 1.846 | 7.053 | 3.500 | | |
+  | LoRA alone (control) | 1.522 | 1.647 | 6.295 | **3.155** | 0.081 | 2500 / 1500 / 3000 |
+  | LoRA + pool, GT (E52b) | 1.604 | 1.688 | 6.443 | 3.245 | 0.101 | 2500 / 2500 / 750 |
+  | LoRA + pool, grid (E52b) | 1.578 | 1.644 | 6.450 | 3.224 | 0.171 | 2250 / 2500 / 3000 |
+  | LoRA + gated pool, GT | 1.635 | 1.732 | 6.405 | 3.257 | 0.059 | 2500 / 2500 / 1250 |
+  | LoRA + gated pool, grid | 1.591 | 1.662 | 6.485 | 3.246 | 0.140 | 2250 / 2500 / 2000 |
+  | gated GT - gated grid | +0.043 | +0.070 | -0.080 | +0.011 | | |
+  | gated GT - LoRA alone | +0.112 | +0.084 | +0.111 | +0.102 | | |
+  | gated grid - LoRA alone | +0.069 | +0.015 | +0.191 | +0.091 | | |
+  | gated - ungated, GT / grid | +0.031 / +0.013 | +0.044 / +0.018 | -0.038 / +0.035 | +0.012 / +0.022 | | |
+
+  Per seed (dev mean, cm): gated GT 3.228 / 3.256 / 3.288, gated grid 3.276 / 3.301 / 3.161. With the same
+  seed, GT is ahead on seeds 0 and 1 and grid on seed 2, as in E52b's ungated arms.
+- **Reading (the plan's rule):** refuted. Gated GT would have needed to beat Déjà View, LoRA alone and gated
+  grid by more than 0.080 cm each, on 2 of 3 scenes. It beats Déjà View (-0.243 cm) but is within the margin
+  of gated grid (+0.011 cm, on the wrong side; ahead only on the lobby, by exactly the margin) and behind
+  LoRA alone on all three scenes (+0.102 cm mean). The plan's prediction (a tie with grid and with LoRA
+  alone's neighbourhood) holds. The gate moves each arm by at most 0.022 cm mean from its ungated run, well
+  inside every seed range, so it neither helps nor harms.
+- **Other observations:**
+  - The gate's parameters keep moving: their norm grows steadily over all 3000 steps (to 7.6-9.0; 5.2-7.7
+    at the kept steps) without levelling off, at the same rate with GT instances and grid tiles. The norm
+    does not say whether g_i opens or closes, or where; whether the plan's predicted "gate that learns to
+    close" happened is the gate analysis on the kept states, not done here.
+  - In the living room all three gated GT seeds are worse than Déjà View (seed mean 1.635 vs 1.601 cm); the
+    ungated GT arm sits at Déjà View there (1.604). Both GT arms are the worst arm on that scene; one scene,
+    within GT's spread across scenes, noted, not read.
+  - Val curves of the six gated runs interleave at every eval, and seeds of one arm differ as much as the
+    arms do (figure, middle); as in E52b, the kept step is a noisy choice (val moves up to 0.02 between
+    evals).
+- **Conclusion, for #87:** a per-token gate g_i = sigmoid(w_k · x_i + b_k) on E52b's pooling branch does not
+  let GT instances act: on Hypersim dev, with 3 seeds per arm and both arms swept alike, gated GT ties gated
+  grid and both ungated arms, and no pooling arm beats plain LoRA. Scoped to this adapter, Hypersim and this
+  budget. With E52a, E52b, E52c/E52e and E52f, segment inputs have not helped any trained adapter inside
+  Déjà View. Not done: the gate analysis (mean and spread of g_i by class and near depth edges on the kept
+  states), the scalar tanh(alpha_k) gate of the issue (only if the user asks).
+- **Figure, raw:** `uv run python experiments/scripts/e87a_main_figures.py` -> `figures/e87a_main.jpg` (dev
+  Chamfer ratio per scene with seeds for all five arms, val curves and gate norm of the six gated runs),
+  `results/e87a_main.yaml`.
+
+## Plan: E87a, gate analysis: where does rung 5's gate open, by class and at depth edges? (issue #87, 24.11.2026)
+- **Goal:** the plan's last reading. Rung 5 found the gate changes nothing measurable in dev Chamfer; this
+  reads g_i = sigmoid(w_k · x_i + b_k) itself on the six kept states, on the 3 dev scenes at 20 views, every
+  loop step, for the patch tokens that carry a GT instance (18 229 in the bedroom; the same tokens in both
+  arms): its mean and spread, per loop step, per GT class, on patches with vs without a GT depth edge
+  (`src/analysis/edges.py`, τ 5%), and the pull a token takes, |g_i δ_i| / |x_i|.
+- **Prediction (the plan's prior):** the gate learns to close (mean g below its start, 1/2) and does not
+  differ between GT instances and grid tiles, by class or at edges, by more than the spread over seeds.
+  **Refuted if** GT's gate differs from grid's on any shown class or at edges by more than the larger
+  arm's seed range, the same way in all three seeds; that would say where instances are taken, though rung 5
+  says it does not pay off in Chamfer.
+- **Command** (3080, minutes): `uv run python experiments/scripts/e87a_gate.py --collect`, then on the laptop
+  `uv run python experiments/scripts/e87a_gate.py` -> `figures/e87a_gate.jpg`, `results/e87a_gate.yaml`.
+
+## E87a, gate analysis: the gate stays open (g ~ 1 in loop steps 0-9) and closes only in the last steps, but the update it scales is 0.02-0.07% of the token per step; GT's gate is lower than grid's on walls in every seed, with no lever on the output (issue #87, 24.11.2026)
+- **Setting:** the plan entry above, at df44c9a (clean), 3080, bf16, 24.11 00:00 (~2 min for all). Six kept
+  states of rung 5 (`runs/e87a_main_<arm>_s<s>`), 3 dev scenes, 20 views, all 16 loop steps; 53 479 patch
+  tokens with a GT instance (18% on a GT depth edge), the same tokens in both arms (checked: all labelled in
+  the GT and the grid codes). Records `runs/e87a_gate/<arm>_s<s>_<scene>.npz`.
+- **Result** (gate g, mean over tokens; pull = |g δ| / |x| per loop step; seeds 0 / 1 / 2):
+
+  | | mean g | g, steps 0-9 | g, steps 12-15 | g edge - interior | share g > 0.9 | pull per step | pull summed over 16 steps |
+  |---|---|---|---|---|---|---|---|
+  | GT instances | 0.891 / 0.883 / 0.836 | 0.98 / 1.00 / 0.99 | 0.63 / 0.55 / 0.38 | +0.035 / +0.006 / +0.013 | 0.53 / 0.37 / 0.20 | 2.4e-4 / 2.4e-4 / 1.6e-4 | 0.38% / 0.39% / 0.25% |
+  | grid tiles | 0.867 / 0.899 / 0.917 | 0.98 / 0.97 / 0.98 | 0.64 / 0.72 / 0.75 | +0.038 / +0.025 / +0.012 | 0.47 / 0.65 / 0.71 | 5.9e-4 / 6.0e-4 / 5.3e-4 | 0.94% / 0.96% / 0.85% |
+
+  No token has a mean gate below 0.1 in any run. By GT class (12 largest, figure top right), GT minus grid,
+  seed means: wall -0.065 (GT 0.84-0.89, grid 0.92-0.96), ceiling -0.089, door -0.076, floor +0.063; the
+  other 8 classes within ±0.045 with overlapping seeds.
+- **Reading (the plan's rule):** the prediction is refuted on both counts, but neither carries weight.
+  (1) The gate does not close: it stays at ~1 through loop steps 0-9 and falls to 0.4-0.75 only in the last
+  four, alike in both arms; at depth edges it is 0.01-0.04 higher than inside, in all six runs. (2) On wall
+  tokens GT's gate is below grid's in all three seeds by more than either arm's seed range (0.065 against
+  0.052 / 0.037); ceiling and door separate the same way but within the range. With 12 classes and 3
+  seeds per arm, about one class would separate by chance (1 in 10 per class); three large structural classes
+  on the same side is more than that, but untested beyond these runs. What matters more: the update the
+  gate scales is tiny. Per loop step it moves a token by 0.02% (GT) to 0.06% (grid) of its norm, and at most
+  ~1% summed over the 16 steps, so where the gate opens has almost no lever on Déjà View's output. The
+  pooling branch stays nearly inert at the learning rates the sweeps chose (lr_pool 3e-6 / 1e-5), which is
+  consistent with rung 5: gated = ungated = GT = grid within noise.
+- **Other observations:**
+  - The bedroom map (figure, view 18) shows the GT gate following the instances (bed higher, walls lower);
+    the grid gate shows a weaker version of the same layout. g is a function of the token's own state, which
+    differs by surface in both arms, so a map that follows objects does not by itself show the segments are
+    used.
+  - Grid's pull is 2-3x GT's in every step. Two plausible causes, not separated here: grid's lr_pool is
+    3x GT's, and a tile's mean mixes surfaces, so it may lie further from its tokens than an instance's.
+- **Conclusion, for #87 (with rung 5):** a per-token gate does not let segment inputs help LoRA inside Déjà
+  View. Trained, it stays open and closes only late in the loop, alike for GT instances and grid tiles, and
+  it scales a pooling update too small to matter. Why the pooling arms sit ~0.09 cm behind LoRA alone
+  (E52b, E87a) is not explained by this; with an update of ~1% it may be a difference in training, not in
+  the pooling. Open, not pursued unless asked: training with a larger lr_pool than E52b's sweep covered (up to
+  1e-5) to give the branch a lever; the scalar tanh(alpha_k) gate.
+- **Figure, raw:** `uv run python experiments/scripts/e87a_gate.py --collect` (3080), then
+  `uv run python experiments/scripts/e87a_gate.py` -> `figures/e87a_gate.jpg` (gate and pull per loop step,
+  gate by class and at depth edges, bedroom view 18 maps), `results/e87a_gate.yaml`.
+
+## Plan: E94a, val Chamfer of the 15 kept models of E52b and E87a: does the dev picture hold on unseen scenes? (issue #94, 24.11.2026)
+- **Goal:** E52b and E87a scored dev only (3 scenes); val (11 scenes) picked each run's kept state but was
+  never scored. Before #50 is closed and before the README reports LoRA's gain (3.155 vs Déjà View's 3.500 cm
+  dev Chamfer), score val Chamfer for LoRA alone, LoRA + pooling (GT, grid) and LoRA + gated pooling (GT,
+  grid), 3 seeds each.
+- **Change (one):** `--score <run> ...` in `experiments/scripts/e52a_segment_adapters.py`: each kept state
+  `<run>/<model>-<kind>.pt` is rebuilt from that run's own `e52a.yaml` config, loaded and scored on `--splits`
+  with the eval loop a training run uses on its own models (now `evaluate`), Déjà View in the same pass. No
+  training. Test: `tests/test_e52a_score.py` (a saved state comes back bit for bit, a run with another grid
+  is refused).
+- **Selection bias:** every kept state was chosen by the least val ratio (the training loss over Déjà View's,
+  12 fixed views) on these same 11 scenes. All arms share it, so arms compare fairly; the gain over Déjà View
+  is an upper estimate. Test is not touched.
+- **Prior:** the dev picture holds (pooling ties or trails LoRA alone). E11a's warning: the learned refiner's
+  masks helped on dev and not on val.
+- **Rule, fixed before the run:** margin m = max(0.080 cm, LoRA alone's val seed range). (1) A pooling arm
+  counts as a gain over LoRA alone only if it beats it by more than m in seed-mean val Chamfer and on at least
+  6 of the 11 scenes; otherwise #50's verdict stands. (2) LoRA alone gets its own README row only if it beats
+  Déjà View by more than m and on at least 6 of the 11 scenes.
+- **Check:** dev is rescored in the same run; every model's dev Chamfer must match its E52b / E87a record
+  within 0.014 cm (the eval-to-eval noise), else the loading is wrong and val is not read.
+- **Reading:** val Chamfer, accuracy and completeness per scene and mean, seed mean and range per arm, against
+  Déjà View from the same run; plain-camera scores and ray angle as recorded.
+- **Command** (3080, main pulled first):
+  `uv run python experiments/scripts/e52a_segment_adapters.py --cfg configs/e52a_adapters.yaml --splits val dev --score runs/e52b_control runs/e52b_control_s1 runs/e52b_control_s2 runs/e52b_main_{gt,grid}_s{0,1,2} runs/e87a_main_{gt,grid}_s{0,1,2} --out runs/e94a_val`
+- **Cost:** 15 models x 14 scenes of 20 views plus Déjà View, ~1-2 h on the 3080. Smoke first (one run dir,
+  `--splits dev`, a few minutes). Ask before the full run.
+
+## E94a: on val no pooling arm differs from LoRA alone; LoRA alone passes the rule against Déjà View, but one scene carries the mean (issue #94, 24.11.2026)
+- **Setting:** the plan entry above at 06af43d (clean), 3080, bf16, 20 views per scene, the 15 kept states of
+  E52b and E87a, Déjà View in the same pass. 24.11 14:20 - 14:50 (210 model x scene scores, ~30 min; the smoke
+  estimate of 25-35 min held). Job `/home/student/mircea/jobs_e94a_val.sh`, run `runs/e94a_val`. Analysis
+  `experiments/scripts/e94a_val_figures.py`, numbers `experiments/results/e94a_val.yaml`, figure
+  `experiments/figures/e94a_val.jpg`.
+- **Check passed:** every model's rescored dev Chamfer equals its E52b / E87a record to 0.0000 cm (all 15 x 3
+  scenes); the smoke run had matched LoRA alone seed 0 the same way. Déjà View's val mean 5.102 cm equals E11a's.
+- **Val (11 scenes, cm, seed means; kept states were selected on these scenes, so gains over Déjà View are an
+  upper estimate):**
+
+  | | accuracy | completeness | Chamfer | seeds (Chamfer) | seed range | vs LoRA alone (scenes lower) |
+  |---|---|---|---|---|---|---|
+  | Déjà View | 6.061 | 4.142 | 5.102 | | | |
+  | LoRA alone | 5.698 | 3.787 | **4.743** | 4.704 / 4.800 / 4.724 | 0.096 | |
+  | LoRA + pool, GT (E52b) | 5.668 | 3.787 | 4.727 | 4.712 / 4.650 / 4.820 | 0.171 | -0.015 (7 of 11) |
+  | LoRA + pool, grid (E52b) | 5.642 | 3.756 | 4.699 | 4.672 / 4.755 / 4.670 | 0.086 | -0.044 (6 of 11) |
+  | LoRA + gated pool, GT | 5.665 | 3.743 | 4.704 | 4.682 / 4.669 / 4.760 | 0.092 | -0.039 (6 of 11) |
+  | LoRA + gated pool, grid | 5.684 | 3.778 | 4.731 | 4.635 / 4.722 / 4.836 | 0.201 | -0.011 (6 of 11) |
+
+  Seed-mean Chamfer minus Déjà View's per scene (cm):
+
+  | | 003_010 | 004_003 | 004_004 | 004_010 | 005_005 | 007_001 | 009_007 | 009_009 | 031_004 | 044_003 | 050_002 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | Déjà View | 2.959 | 9.118 | 2.283 | 1.829 | 4.442 | 3.512 | 4.023 | 16.358 | 4.644 | 3.971 | 2.980 |
+  | LoRA alone | +0.003 | -0.035 | -0.062 | +0.039 | +1.535 | -1.078 | -0.368 | -4.283 | -0.019 | -0.041 | +0.357 |
+  | pool, GT | -0.008 | -0.076 | -0.038 | +0.043 | +1.279 | -1.212 | -0.225 | -3.960 | -0.140 | -0.072 | +0.291 |
+  | pool, grid | -0.006 | -0.081 | -0.053 | +0.103 | +1.402 | -1.274 | -0.298 | -4.524 | +0.056 | -0.038 | +0.283 |
+  | gated, GT | +0.022 | -0.082 | -0.148 | +0.039 | +1.647 | -0.784 | -0.454 | -4.883 | -0.009 | -0.051 | +0.324 |
+  | gated, grid | +0.053 | -0.061 | +0.003 | +0.117 | +1.457 | -1.182 | -0.326 | -4.494 | +0.075 | -0.073 | +0.353 |
+
+- **Reading (the plan's rule, m = max(0.080, 0.096) = 0.096 cm):**
+  (1) No pooling arm beats LoRA alone: all four are 0.011-0.044 cm lower in mean, far inside m. GT vs grid has no
+  consistent sign (ungated GT 0.028 above grid, gated GT 0.027 below). #50's verdict stands, now on val.
+  The dev gap (pooling arms 0.07-0.10 cm behind LoRA alone, E87a) does not hold on val: it was dev noise.
+  (2) LoRA alone beats Déjà View by 0.359 cm on 7 of 11 scenes, so it formally passes. But the gain is one
+  scene: 009_009 (Déjà View 16.36 cm) gives -4.28 of the 11-scene sum of -3.95; without it LoRA alone is 4.009
+  vs Déjà View's 3.976 cm, and its median per-scene ratio is 0.996. Five of the seven scenes it improves move
+  by less than 0.07 cm, 005_005 gets 35% worse (+1.54) and 050_002 12% worse, in every arm. Read: fine-tuning
+  on Hypersim's train scenes repairs a few scenes where Déjà View fails badly and slightly hurts others; it is
+  not a uniform 7% gain. Every arm shares this pattern, so it comes from LoRA, not from segments.
+- **Conclusion:** semantics inside Déjà View, learned next to LoRA, do not help on val either (scoped: this
+  adapter, Hypersim, 120 train scenes, 3000 steps). LoRA's val gain is real by the rule but concentrated; report
+  it with the per-scene picture. Test not touched.
+
+## Plan: E82a = dense bundle adjustment of Deja View's output, training-free and learned (issue #82, 23.11.2026)
+- **Why:** the 19 Nov feedback suggested deep bundle adjustment. Deja View fits its cameras and depths per forward
+  pass, not jointly against pixel matches.
+- **Setting:** `src/refinement/bundle.py` (`bundle-refine`): RAFT matches (torchvision raft_large) of each view with
+  the views up to 2 steps along the path, at a 47 x 63 grid per view; Levenberg-Marquardt on all poses and the grid's
+  inverse depth (Schur complement), Cauchy loss at 2 px, inverse-depth prior lambda, pose prior 1e5, view 0 fixed, 8
+  steps; the refined depth is Deja View's times the upsampled grid ratio, written as a backbone and scored by
+  `scene_eval`. Training-free: weights from RAFT's forward-backward error, lambda 1e2, 1e3, 1e4, 1e6 (depth held,
+  poses only). Learned: an MLP on per-match features, with or without the SAM 3 same-object flag, trained through the
+  unrolled solver on the 145 fitting scenes against GT points (8 held out), lambda 1e3, 2 seeds.
+- **Smoke findings on dev before queueing** (Mac, 3 scenes): without step control the first step moved cameras 2.4 m;
+  pairs chosen by predicted overlap left views RAFT cannot match (one drifted 132 m); a Huber loss let consistent but
+  wrong matches steer the cameras; fixed (LM with energy check, path-neighbour pairs, Cauchy loss, pose prior).
+  Remaining: started from the GT (depth, intrinsics, poses), fitting RAFT's matches moves the cameras 1-4 cm, as far
+  as Deja View's own pose error, and triangulation at these baselines is about 6 cm precise vs Deja View's ~2 cm depth.
+- **Prediction / refuted if:** the training-free arms do not beat Deja View on dev (expected from the smoke); the
+  learned arm is refuted if its val Chamfer is not below Deja View's 5.102 by more than the seed spread, and the
+  semantic flag if sam3 does not beat none by more than the seed spread.
+- **Compute:** 3d-cluster: matches for all 167 scenes (1 GPU), then the training-free arms and the 4 learned models
+  (one GPU each), each scored with `scene_eval --splits dev val`.
+## E82a: dense bundle adjustment of Deja View's output -> training-free hurts on val at every prior; learned weights gain 0.02 cm on val (0.4%, beyond the seed spread, 6-7 of 11 scenes) and the SAM 3 flag adds nothing (issue #82, 24.11.2026)
+- **Commits:** 1e9cc8f (plan, configs), 1a3dcb8 (scenes whose rays fit no pinhole, ai_003_001 and ai_016_009, are
+  skipped: the matches job died on them), 6bc9cb0 (finite gradients: a Taylor `so3_exp` near zero, residuals of
+  points behind a camera weighted 0 instead of NaN, steps with a non-finite gradient skipped; found by a pre-flight
+  of every stage on the 3080 before requeueing, with a test). Runs at 348ffa6 (same tree before the rebase).
+  3d-cluster, one RTX 5090 each: matches 9 min, the training-free arms 9 min, each learned model 17 min (training
+  and scoring); `experiments/results/e82a.txt`.
+- **Results** (Chamfer, cm; Deja View dev 3.500, val 5.102):
+
+  | arm | dev | val | val scenes better |
+  |---|---|---|---|
+  | free, lambda 1e2 | - | - | geometry breaks, not scored |
+  | free, lambda 1e3 | 3.825 | 5.544 | 3 / 11 |
+  | free, lambda 1e4 | 3.493 | 5.446 | 5 / 11 |
+  | free, lambda 1e6 (poses only) | 3.551 | 5.437 | 3 / 11 |
+  | learned, no classes (s0 / s1) | 3.469 / 3.440 | 5.080 / 5.086 | 6 / 6 |
+  | learned, SAM 3 flag (s0 / s1) | 3.456 / 3.442 | 5.081 / 5.086 | 7 / 6 |
+
+- **Training-free:** worse than Deja View on val at every prior, by 0.34-0.44 cm. The loss is concentrated: in
+  ai_004_004, ai_004_010 and ai_007_001 the cameras drift (+0.8 to +2.3 cm even with depth held), as the smoke
+  predicted: RAFT's matches move the cameras about as far as Deja View's own pose error.
+- **Learned:** the weights learn to damp the adjustment. The held-out error falls from 0.18-0.20 (untrained
+  weights) to 0.1471 in every model, against 0.1473 for Deja View itself. On val the gain is 0.016-0.022 cm, above
+  the seed spread (0.006) but small and mixed per scene (-0.10 to +0.08); on dev 0.03-0.06 cm, all 3 scenes.
+- **Conclusion:** by the plan's criteria the training-free arms are refuted, the learned arm passes (a 0.4% val
+  gain), and the semantic flag is refuted: SAM 3 ties no classes in both seeds (val difference <= 0.001 cm). The
+  limit is the matches: RAFT at these baselines constrains depth less precisely than Deja View already is, so
+  fitting them can at best leave the geometry nearly unchanged. Test not touched.
+
+## Plan: E101a = Déjà View against the number of views (issue #101, 30.11.2026)
+- **Why:** every result so far uses 20 views. The semantic results were negative where geometry is well
+  determined (#50, #81, #86); with few views it is not, so that is the most likely place for a failure mode, and
+  for semantics to help at all.
+- **Setting:** `experiments/scripts/e101a_views.py`, `configs/e101a_views.yaml`. Nested subsets of the 20 cached
+  views: N = 2 (views 0, 19), 4 (0, 6, 13, 19), 7 (+ 3, 10, 16), 13 (+ the next midpoints), 20. Views, GT, SAM 3
+  masks and DSINE normals sliced from the N = 20 caches (mask ids re-encoded per view), Déjà View K16 rerun per
+  subset; N = 20 is the existing cache. Two scores per scene and N: full (`scene_eval`'s Déjà View variant on the
+  subset, unchanged) and shared (only views 0 and 19, one Umeyama Sim(3) on their pixels, `score_output` against
+  their GT), plus the shared per-pixel error at GT depth edges vs the rest and on wall / floor / ceiling vs the
+  rest. Dev first (3080), val after.
+- **Prediction / refuted if:** shared-view Chamfer grows clearly below 7 views. Refuted if, from N = 20 to N = 4,
+  it rises by less than 0.1 cm on 2 of the 3 dev scenes (paired per scene: the dev scenes differ by about 5 cm;
+  bf16 rerun noise is at most 0.014 cm). Step 2 (joint refiner with vs without segments at that N) only if step
+  1 finds a failure mode.
+
+## E101a: Déjà View against the number of views -> not refuted: below 7 views the error grows on 3 / 3 dev and 10 / 11 val scenes, all over the image, not at edges; from 13 views on it is flat (issue #101, 30.11.2026)
+- **Commit:** fada32f (runs), table mode added after. 3080, both runs at a clean tree: `runs/e101a_views-20261130-122911`
+  (dev), `-123149` (val); `experiments/results/e101a_{dev,val}.txt`, `experiments/figures/e101a_views.jpg`. Déjà View
+  0.12-1.70 s per forward (2 to 13 views), scoring 53 s for dev. The full score at N = 20 reproduces the 3080's
+  `scene_eval` dev numbers exactly (1.601 / 1.846 / 7.053 cm), so the direct scoring matches `scene_eval`'s.
+- **Change from the plan:** `scene_eval` is not called. Its disagreement diagnostic asserts when no two views overlap,
+  and views 0 and 19 overlap 0 % in the bedroom (13-100 % elsewhere, recorded per scene). Both scores use the same
+  functions as its Déjà View variant instead; the disagreement diagnostic is dropped.
+- **Results** (shared-view Chamfer in cm, views 0 and 19 under their own Sim(3); N minus N = 20, per scene):
+
+  | | N = 2 | N = 4 | N = 7 | N = 13 |
+  |---|---|---|---|---|
+  | dev (010_007, 006_007, 044_001) | +4.45 +13.42 +61.58 | +2.26 +11.64 +3.44 | +1.35 +1.45 +0.58 | +2.29 +1.02 -0.42 |
+  | val, scenes above +0.1 | 9 / 11 | 10 / 11 | 7 / 11 | 3 / 11 |
+  | val, median | +2.27 | +1.48 | +0.66 | -0.09 |
+
+- **Prediction:** not refuted. N = 20 to 4 raises shared-view Chamfer by more than 0.1 cm on 3 / 3 dev scenes (by
+  2.3-11.6 cm), and on 10 / 11 val scenes (median +1.48 cm; 003_010 -0.07). From 13 views on the error is flat on
+  val (median -0.09 cm), so the 20-view setting sits on the plateau.
+- **Where it goes:** at few views the error rises inside surfaces as much as anywhere. Bedroom, N = 20 -> 4: interior
+  pixels 3.8 -> 26.7 cm mean point error, GT depth edges 28.5 -> 40.8 cm (edge pixels are already the worst at 20
+  views and change least). In the figure view 0's error at 2 and 4 views is a smooth gradient over the whole image:
+  the view is misplaced or mis-scaled relative to the other core view, not misshaped at boundaries. Structure and
+  object pixels rise alike.
+- **Conclusion:** few views is a real failure mode of Déjà View on Hypersim, but it looks like relative pose and
+  scale between views, not boundary bleeding or thin parts, so masks used as boundaries are not the obvious fix.
+  Not yet measured: how much of it a separate Sim(3) per view removes (placement vs shape). Step 2 (joint refiner
+  with vs without segments at N = 4) not run yet. Test not touched.
+
+## Plan: E101b = placement vs shape of Déjà View's few-view error (issue #101, 30.11.2026)
+- **Why:** E101a found the shared-view error rising below 7 views as a smooth gradient over whole images, which
+  looks like the core views placed or scaled wrongly relative to each other, not misshaped. If so, the candidate
+  for semantics is cross-view identity (instance correspondences that constrain relative pose and scale), not
+  boundaries. This measures that split before building anything.
+- **Setting:** `experiments/scripts/e101a_views.py` (same script, config, subsets and Déjà View caches as E101a; no
+  new forward passes). A third score per scene and N, `per_view`: each core view (0, 19) is first moved onto its
+  own GT pixels by its own Umeyama Sim(3), then the pair is scored exactly as `shared` (the joint Sim(3) that
+  `score_output` fits on top is then close to the identity). `shared` minus `per_view` is the part of the error
+  that relative placement and scale between the two views explains; what is left is per-view shape.
+- **Prediction / refuted if:** the few-view rise is mostly placement. Refuted if, from N = 20 to N = 4, `per_view`
+  Chamfer rises by more than half of the `shared` rise on 2 of the 3 dev scenes (paired per scene; bf16 rerun
+  noise at most 0.014 cm). Dev first (3080), val after. If not refuted, step 2 targets relative pose / scale
+  (joint refiner with vs without segment correspondences at N = 4); if refuted, per-view shape is the target.
+
+## E101b: placement vs shape of the few-view error -> refuted: at 4 views most of the rise is per-view shape, not relative placement (issue #101, 30.11.2026)
+- **Commit:** fe08585, 3080, clean tree: `runs/e101a_views-20261130-130121` (dev), `-130236` (val);
+  `experiments/results/e101b_{dev,val}.txt`, `experiments/figures/e101b_per_view.jpg`. Scoring only, about 1 min per
+  split. The joint (`shared`) scores reproduce E101a's to the last digit (same caches, deterministic scoring).
+- **Results** (Chamfer on views 0 + 19 in cm, N = 4 minus N = 20; per-view = each view aligned by its own Sim(3);
+  ratio = per-view rise / joint rise, 1 = none of the rise is placement):
+
+  | | joint rise | per-view rise | ratio |
+  |---|---|---|---|
+  | dev 010_007 | +2.26 | +2.10 | 0.93 |
+  | dev 006_007 (bedroom) | +11.64 | +7.17 | 0.62 |
+  | dev 044_001 | +3.44 | +2.42 | 0.70 |
+  | val, 10 scenes with a joint rise > 0.1 | median +1.75 | median +1.45 | 0.56-1.54, median 0.94 |
+
+  (val 003_010: joint rise -0.07, per-view +0.19, ratio not meaningful.)
+- **Prediction:** refuted. The per-view rise is more than half of the joint rise on 3 / 3 dev scenes (0.62-0.93), and
+  on 10 / 10 val scenes with a rise. Relative placement and scale between the two views explain 7-38 % of the
+  4-view rise on dev, a median 6 % on val.
+- **Where placement does matter:** with 2 views, on the scenes whose core views barely overlap: 044_001 joint 72.0 vs
+  per-view 22.9 cm, bedroom 15.8 vs 9.3 cm (010_007: 6.9 vs 6.9). From 4 views on the two scores differ by less than
+  the rise itself.
+- **Figure:** bedroom view 0. At N = 4 the per-view map still shows a smooth left-right gradient over the whole
+  image, so E101a's gradient is a distortion inside the view that no similarity removes. The per-view fit lowers
+  view 0's RMS point error (61.0 -> 47.8 cm) but not its mean (31.9 -> 33.4 cm): the joint fit had left a few far
+  pixels at up to 447 cm, which least squares then weights down.
+- **Conclusion:** at 4 views Déjà View misshapes each view (a smooth warp, e.g. a wrong field of view or a
+  depth-dependent scale), more than it misplaces the views relative to each other. So constraining relative pose
+  with cross-view instance correspondences is not the main lever either; a per-view (or per-segment) correction of
+  shape is. Not yet measured: whether the warp is the predicted intrinsics (score with the GT focal length) or the
+  depth (a per-view affine fit in inverse depth). Step 2 not run. Test not touched.
+
+## Plan: E101c = what the per-view warp at few views is: focal length or depth (issue #101, 30.11.2026)
+- **Why:** E101b found that at 4 views most of the error left on views 0 + 19 is per-view shape, a smooth warp
+  over the whole image that no similarity removes. Under a per-view Sim(3) the pose drops out, so a view's shape is
+  set by two things only: its depth map and the pinhole fitted to its rays. A wrong focal length stretches a view
+  sideways against its depth, which the bright left and right image borders of the bedroom map would fit.
+- **Setting:** `experiments/scripts/e101a_views.py`, same subsets and caches, no new forward passes. Three more
+  per-view scores (each view under its own Sim(3), then scored as `per_view`), one change each:
+  - `gt_focal`: Déjà View's depth lifted through the GT intrinsics instead of its fitted pinhole.
+  - `inv_affine`: Déjà View's pinhole, depth replaced by the per-view least-squares fit a / d + b of the GT inverse
+    depth (an oracle; the proposal's per-segment form, here one segment per view).
+  - `gt_focal_inv_affine`: both.
+  Also recorded: Déjà View's fitted fx / GT fx per core view and N.
+- **Prediction / refuted if:** the 4-view warp is mostly a wrong focal length. Refuted if, from N = 20 to N = 4,
+  the `gt_focal` Chamfer rises by more than half of the `per_view` rise on 2 of the 3 dev scenes. `inv_affine` is
+  read the same way (more than half left: the warp is not an affine error in inverse depth either). Dev first
+  (3080), val after.
+
+## E101c: what the per-view warp is -> refuted: not the focal length; a per-view affine refit of inverse depth does not remove it either, and the error sits on single surfaces (issue #101, 30.11.2026)
+- **Commit:** 88c4aab, 3080, clean tree: `runs/e101a_views-20261130-131806` (dev), `-132016` (val);
+  `experiments/results/e101c_{dev,val}.txt`, `experiments/figures/e101c_warp.jpg`. Scoring only, about 1 min per
+  split. `shared` and `per_view` reproduce E101b's to the last digit. No pixel was clamped by the depth fit.
+- **Focal length:** Déjà View's fitted fx is close to the GT's and only slightly worse with fewer views: fx / GT fx
+  1.006-1.030 at N = 4 vs 1.000-1.009 at N = 20 on dev, 1.004-1.025 vs 0.986-1.012 on val.
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own Sim(3); ratio = arm's rise / `per_view` rise,
+  N = 20 -> 4; 1 = the change removes none of the rise):
+
+  | | per_view rise | gt_focal ratio | inv_affine ratio | both ratio |
+  |---|---|---|---|---|
+  | dev 010_007 | +2.10 | 0.99 | 0.97 | 0.86 |
+  | dev 006_007 (bedroom) | +7.17 | 1.00 | 0.70 | 0.70 |
+  | dev 044_001 | +2.42 | 1.40 | 0.68 | 1.12 |
+  | val, 11 scenes, median | +1.43 | 0.99 | 1.06 | 1.28 |
+
+- **Prediction:** refuted. With the GT intrinsics the 4-view rise stays (ratio 0.99-1.40 on 3 / 3 dev scenes, median
+  0.99 on val); the figure's GT-pinhole row matches the Déjà View-pinhole row. The `inv_affine` ratio is above one
+  half on 3 / 3 dev scenes too.
+- **Caveat on `inv_affine`:** it is not the best affine depth correction for this metric. Least squares on inverse
+  depth weights near pixels, so the fit already raises the 20-view error on several scenes (004_004 3.99 -> 10.03 cm,
+  044_003 6.92 -> 9.34 cm, bedroom 2.04 -> 2.55 cm) and makes the bedroom's 2-view error worse (9.28 -> 21.70 cm). It
+  rules out "an affine error in inverse depth, fitted in inverse depth", not every image-wide depth correction.
+- **Figure:** bedroom view 0 at N = 4. In every row the error is concentrated on one surface (the right-hand wall, at
+  the top of the colour scale, about 60 cm) while the desk, bed and chair stay around 10-15 cm. So the warp is
+  mostly one surface placed at the wrong depth relative to the rest of the view, which no image-wide correction can fix.
+- **Conclusion:** at few views Déjà View places whole surfaces at the wrong depth inside a view. The cause is not the
+  camera (focal length), and an image-wide refit of inverse depth does not remove it. A per-surface depth correction could fix it, and that is where
+  segments could matter. Next, if wanted: an oracle per GT instance (each segment's own depth scale and shift,
+  fitted on the 3D point error) against the same per view, at N = 4. Test not touched.
+
+## Plan: E101d = is the few-view warp per surface? Oracle depth refit per GT instance vs per view vs per tile (issue #101, 01.12.2026)
+- **Why:** E101c found that at 4 views the error left on views 0 + 19 after a per-view Sim(3) sits on single
+  surfaces (bedroom view 0: right wall ~60 cm, desk / bed / chair ~10-15 cm). If that is one depth scale and shift
+  per surface, a correction per segment removes it where one per view cannot, and that is the most segments could
+  do for few views. This is an oracle with GT instances, an upper bound, not a method.
+- **Setting:** `experiments/scripts/e101a_views.py`, same subsets and caches, no new forward passes. Each core view
+  is lifted through Déjà View's fitted pinhole, x = d r, and its depth refit as a d + b per group, fitted on the 3D
+  point error against the GT under the view's own Sim(3) (`affine_depth`: closed form per group, alternating with
+  the Umeyama Sim(3) for 5 rounds, starting from the GT camera pose; not in inverse depth, which E101c found
+  overweights near pixels). Groups smaller than 100 scored pixels keep the view's fit. Then scored as `per_view`.
+  Three arms:
+  - `view_affine`: one group per view.
+  - `segment_affine`: one group per GT instance (walls, floors, ceilings one each); unlabeled pixels one more.
+  - `grid_affine`: the control, as many near-square image tiles as `segment_affine` has groups with their own fit
+    (at least as many parameters), so "segments" is separated from "more parameters".
+- **Prediction / refuted if:** the 4-view warp is mostly per surface, and per segment is what removes it. Refuted
+  if, from N = 20 to N = 4, the `segment_affine` Chamfer rises by more than half of the `per_view` rise on 2 of the
+  3 dev scenes, OR `segment_affine` is not lower than `grid_affine` at N = 4 on 2 of the 3 dev scenes. Dev first
+  (3080), val after. Tests: a known per-segment (a, b) corruption is recovered exactly by `segment_affine` and not
+  by `view_affine`; the fit of exact depth is the identity.
+
+## E101d: oracle depth refit per GT instance vs per view vs per tile -> refuted: per tile beats per GT instance at 4 views on 3 / 3 dev scenes; the least-squares fit makes per-instance worse even at 20 views (issue #101, 01.12.2026)
+- **Commit:** 74ffe62, 3080, clean tree: `runs/e101a_views-20261201-152704` (dev), `-153017` (val);
+  `experiments/results/e101d_{dev,val}.txt`, `experiments/figures/e101d_affine.jpg`. Scoring only, about 3 min per
+  split. The E101a-c scores reproduce E101c's to the last digit (the figures redraw byte-identical). The alternation
+  has converged by round 3 of 5 everywhere (RMS per round in the table).
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own Sim(3), N = 4 / N = 20; ratio = arm's rise /
+  `per_view` rise, N = 20 -> 4):
+
+  | | DV depth | per view | per tile | per GT instance | tile ratio | instance ratio |
+  |---|---|---|---|---|---|---|
+  | dev 010_007 | 4.49 / 2.39 | 4.34 / 2.28 | 3.00 / 2.33 | 4.44 / 3.41 | 0.32 | 0.49 |
+  | dev 006_007 (bedroom) | 9.21 / 2.04 | 8.54 / 2.13 | 2.59 / 2.08 | 4.28 / 3.62 | 0.07 | 0.09 |
+  | dev 044_001 | 12.01 / 9.59 | 11.41 / 9.28 | 9.92 / 8.34 | 11.00 / 8.98 | 0.66 | 0.83 |
+  | val, 11 scenes, median | 6.71 / 5.28 | 6.24 / 5.50 | 5.05 / 4.90 | 4.70 / 3.73 | 0.59 | 0.62 |
+
+  Groups per view: 10-59 GT instances (with own fit), tiles at least as many.
+- **Prediction:** refuted by its second half. Per GT instance is not lower than per tile at N = 4 on 3 / 3 dev
+  scenes (+1.44, +1.69, +1.08 cm); on val it is lower on 3 / 11 (004_003 -4.08, 004_010 -0.35, 031_004 -0.36 cm).
+  The first half alone would not refute: the per-instance rise is below half the `per_view` rise on 2 / 3 dev scenes
+  (0.49, 0.09, 0.83). But that ratio is flattered: the per-instance refit already raises the 20-view Chamfer above
+  Déjà View's own (dev 2.39 -> 3.41, 2.04 -> 3.62 cm), so it starts the ladder higher.
+- **Why the per-instance fit loses (not a bug):** it lowers what it minimises, the RMS 3D error, more than any other
+  arm in every case (bedroom N = 4 view 0: 45.3 cm per view, 16.8 per tile, 16.7 per instance). That sum is
+  dominated by pixels at depth edges (30-100 cm error vs about 3 cm inside surfaces), where Déjà View bleeds the
+  neighbouring surface's depth into the instance. Each instance's scale and shift chase its own bled edge, so the
+  edge error falls (bedroom N = 20: 28.4 -> 21.6 cm) and the interior rises (3.3 -> 6.3 cm); Chamfer reads the
+  interior. Tiles cut across edges, so a tile's bled pixels are a smaller and two-sided share.
+- **Figure:** bedroom view 0. At N = 4 both per-tile and per-instance remove the right wall's ~60 cm error; per tile
+  leaves seams between tiles, per instance a low haze over whole surfaces and bright small objects. Per view changes
+  nothing visible.
+- **Conclusion:** a correction that varies across the image removes most of the few-view rise (per tile: 0.07-0.66
+  of it on dev, median 0.59 val); one per view removes almost none (0.88-0.98 dev). So the few-view error is local
+  depth error, as E101c's maps showed. That following GT segments is what matters is not shown: under a
+  least-squares fit, per tile wins on dev. Not yet tested: the same arms with a fit that edge pixels cannot drive
+  (robust loss, or interior pixels only), which is the fair version of the segment-vs-tile comparison. Test not
+  touched.
+
+## Plan: E101e = does per GT instance beat per tile once depth edges cannot drive the fit? (issue #101, 01.12.2026)
+- **Why:** E101d's least-squares refit was set by the pixels at GT depth edges (30-100 cm error vs about 3 cm
+  inside surfaces, where Déjà View bleeds the neighbouring surface's depth): each instance's scale and shift chased
+  its own bled edge and raised its interior, so per GT instance lost to per tile, even at 20 views. A fit those
+  pixels cannot drive is the fair version of the segment-vs-tile comparison.
+- **Setting:** as E101d (same script, subsets, caches, three arms, 5 rounds, 100 px), one change: the depth refit
+  and the Sim(3) it alternates with are both fitted on interior pixels only (`affine.fit: interior`): the scored
+  pixels minus the GT depth edges dilated by `edge_radius` = 2 px, the edge region E101a-d already report. The fitted
+  (a, b) is applied to every pixel of its group, edges included, and all pixels are scored as before. A group needs
+  100 interior pixels for its own fit, and `grid_affine` gets as many tiles as `segment_affine` has such groups.
+  Chosen over a robust loss (IRLS Huber / Cauchy), which needs a scale that would have to be picked; the radius is
+  the one already reported, not tuned. If DV's bleeding is wider than 2 px this fit is still partly driven by it;
+  the region errors in the table show that.
+- **Prediction / refuted if:** with the edge pixels out of the fit, following GT instances is what removes the
+  few-view local error. Refuted if `segment_affine` is not lower than `grid_affine` at N = 4 on 2 of the 3 dev
+  scenes. Sanity (the estimator, not the hypothesis): the interior-only per-instance refit should not raise the
+  N = 20 Chamfer above `per_view` (Déjà View's depth) on any dev scene; if it does, the fit is still not right, and
+  that is said. Dev first (3080), val after. Tests: a corruption confined to edge pixels moves the all-pixel fit but
+  not the interior-only one; with `fit` all True the result is E101d's.
+
+## E101e: oracle depth refit fitted on interior pixels only -> refuted: per tile still beats per GT instance at 4 views on 3 / 3 dev scenes, though the fit no longer harms 20 views on dev (issue #101, 01.12.2026)
+- **Commit:** 7f22a6d, 3080, clean tree: `runs/e101a_views-20261201-155022` (dev), `-155333` (val);
+  `experiments/results/e101e_{dev,val}.txt`, `experiments/figures/e101e_affine_interior.jpg`. Scoring only, about
+  3 min per split. `per_view` and the E101a-c scores equal E101d's exactly (their figures redraw byte-identical).
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own Sim(3), N = 4 / N = 20; E101d's all-pixel fit
+  in brackets):
+
+  | | DV depth | per view | per tile | per GT instance | instance minus tile, N = 4 |
+  |---|---|---|---|---|---|
+  | dev 010_007 | 4.49 / 2.39 | 4.41 / 2.33 | 2.72 / 2.10 (3.00 / 2.33) | 3.40 / 2.15 (4.44 / 3.41) | +0.68 |
+  | dev 006_007 (bedroom) | 9.21 / 2.04 | 8.46 / 2.05 | 2.28 / 1.63 (2.59 / 2.08) | 2.67 / 1.81 (4.28 / 3.62) | +0.39 |
+  | dev 044_001 | 12.01 / 9.59 | 11.46 / 9.34 | 8.86 / 7.26 (9.92 / 8.34) | 10.71 / 8.84 (11.00 / 8.98) | +1.84 |
+  | val, 11 scenes, median | 6.71 / 5.28 | 6.23 / 5.27 | 5.05 / 4.20 | 5.57 / 5.42 | +0.57 (median of the differences) |
+
+  Rise N = 20 -> 4 over the `per_view` rise, dev: per tile 0.30 / 0.09 / 0.66, per instance 0.60 / 0.12 / 0.77.
+- **Prediction:** refuted. Per GT instance is not lower than per tile at N = 4 on 3 / 3 dev scenes; on val it is
+  lower on 3 / 11 (004_010 -0.64, 031_004 -0.25, 050_002 -0.13 cm), the same count as E101d, other scenes.
+  Sanity holds on dev: the per-instance refit is now below Déjà View's own depth at N = 20 on 3 / 3 (2.15 vs 2.39,
+  1.81 vs 2.04, 8.84 vs 9.59 cm; E101d raised it on 2 / 3). On val it is above on 3 / 11 (003_010 8.98 vs 8.50,
+  009_007 5.54 vs 5.28, 044_003 7.00 vs 6.92 cm), so on those scenes the fit is still not right.
+- **Leaving edges out helped both arms on dev, per instance more on 2 / 3** (N = 4: -1.04 / -1.61 / -0.29 cm vs per tile
+  -0.28 / -0.31 / -1.06), but not enough to pass per tile. The figure (bedroom view 0) shows E101d's haze over
+  whole surfaces gone at N = 4; what per instance leaves is thin bright edges and small objects (lamp, chair, plant);
+  per tile is about as dark, its seams faint.
+- **Val caveat, the score's alignment:** on 004_003 the interior fit fits both views to 2-4 cm RMS, yet the scored
+  interior error is 15-16 cm (Chamfer 12.98 per instance vs 3.66 in E101d). The scoring Sim(3) per view is still a
+  least-squares fit over all pixels, and the edge pixels the refit now leaves alone (about 130 cm error) set it.
+  This hits both arms the same way, so it does not favour tiles, but val Chamfers of scenes with large edge error
+  read the alignment more than the refit. 003_010 is different: its view 0 is off by 73-83 cm RMS on interior
+  pixels too.
+- **Conclusion:** with neither edges nor the fit's loss to blame on dev, a local correction that follows GT
+  instances is not better than one on an image grid with as many parameters; at 4 views per tile is lower on 3 / 3
+  dev and 8 / 11 val scenes. For few-view depth correction of Déjà View the oracle bound gives segments no edge over
+  tiles. Not tested: scoring with an interior-only Sim(3) (`--align interior`, E45b), which would remove the val
+  caveat. Test not touched.
+
+## Plan: E101f = E101e scored under an interior-only Sim(3) (issue #101, 01.12.2026)
+- **Why:** in E101e the per-view and joint scoring Sim(3) are least squares over all pixels, and the edge pixels the
+  interior refit leaves alone (about 130 cm off on val 004_003) set them: both views of 004_003 fit their interiors
+  to 2-4 cm RMS yet score 15 cm. E45b met the same on Tanks and Temples and fixed it with `--align interior`.
+- **Setting:** E101e unchanged (same refits, `affine.fit: interior`), one change: `score_align: interior`, every
+  scoring Sim(3) of the run (each view's own, then the joint one) is fitted on the scored pixels off the GT depth
+  edges dilated by `edge_radius` = 2 px, the pixels the refit already uses, and applied to all pixels; all pixels
+  are scored as before. Every arm, Déjà View's depth included, is scored this way, so they stay comparable. Unlike
+  E45b the GT border is not excluded: Hypersim's views have GT almost everywhere. `all` reproduces E101a-e.
+- **Prediction / refuted if:** this is a check of E101e's val caveat, not a new hypothesis. E101e's conclusion
+  stands unless, under the interior alignment, `segment_affine` is lower than `grid_affine` at N = 4 on 2 of the 3
+  dev scenes, or on at least 6 of the 11 val scenes; either would reopen the segment-vs-tile question. Expected:
+  004_003 drops back towards E101d's values for both arms. Test: with the edge pixels moved far off, the interior
+  alignment still recovers the known per-view similarity; with every pixel fitted it equals `align_output`.
+
+## E101f: E101e scored under an interior-only Sim(3) -> E101e stands: per tile still beats per GT instance at 4 views on 3 / 3 dev and 8 / 11 val scenes; the val caveat is removed (issue #101, 01.12.2026)
+- **Commit:** e5d1965, 3080, clean tree: `runs/e101a_views-20261201-162236` (dev), `-162523` (val);
+  `experiments/results/e101f_{dev,val}.txt`, `experiments/figures/e101f_affine_scored_interior.jpg`. Scoring only,
+  about 3 min per split. Every arm is scored under the interior alignment, Déjà View's depth included, so the
+  numbers below are not comparable to E101a-e's protocol scores.
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own interior Sim(3), N = 4 / N = 20):
+
+  | | DV depth | per view | per tile | per GT instance | instance minus tile, N = 4 (E101e) |
+  |---|---|---|---|---|---|
+  | dev 010_007 | 4.54 / 2.37 | 4.43 / 2.33 | 2.70 / 2.04 | 3.42 / 2.08 | +0.72 (+0.68) |
+  | dev 006_007 (bedroom) | 9.09 / 1.91 | 8.33 / 1.92 | 2.16 / 1.51 | 2.48 / 1.66 | +0.31 (+0.39) |
+  | dev 044_001 | 11.74 / 9.27 | 11.25 / 9.13 | 8.77 / 6.83 | 10.35 / 8.32 | +1.58 (+1.84) |
+  | val, 11 scenes, median | 6.60 / 4.81 | 6.04 / 4.67 | 4.87 / 4.02 | 5.04 / 4.53 | +0.41 (+0.57), medians of the differences |
+
+  Rise N = 20 -> 4 over the `per_view` rise: dev per tile 0.30 / 0.09 / 0.78, per instance 0.62 / 0.11 / 0.82; val
+  median per tile 0.44, per instance 0.65.
+- **Prediction:** E101e stands. Per GT instance is not lower than per tile at N = 4 on any dev scene (rule: 2 / 3
+  would reopen it) and is lower on 3 / 11 val scenes (004_010 -0.59, 031_004 -0.18, 050_002 -0.06 cm; rule: 6 / 11),
+  the same three as in E101e. Sanity: the per-instance refit at N = 20 is below Déjà View's depth on 3 / 3 dev and
+  9 / 11 val (above: 003_010 6.41 vs 6.19, 009_007 5.29 vs 5.08 cm).
+- **The caveat is gone:** 004_003 drops as expected, Déjà View's own 13.03 -> 5.59 cm at N = 4, per tile
+  12.39 -> 4.87, per instance 12.98 -> 5.04. So its E101a-e protocol scores mostly read the alignment, set by about
+  130 cm edge pixels; E101d's large per-instance gain there (3.66 vs 13.03) came from refitting exactly those pixels.
+  Elsewhere the interior alignment moves scores by up to 2.6 cm (003_010) and by 0.15 cm at the median; the
+  bedroom figure looks as E101e's.
+- **Conclusion:** the #101 semantics question ends here for few views. With a fit and a score that edge pixels
+  cannot set, a local depth correction that follows GT instances is not better than one on an image grid with about
+  as many parameters (dev 3 / 3, val 8 / 11 for tiles at N = 4); both remove much of the few-view rise. Test not
+  touched.
+
+## Plan: E104a = MoGe-3's shape fitted onto Déjà View at N = 2 to 20 views (issue #104, 02.12.2026)
+- **Why:** E101d-f: below 7 views Déjà View's error is local depth error inside each view, and an oracle a d + b
+  refit per image tile removes most of it (per tile, E101e: dev 0.09-0.66 of the rise, val median 0.44 under
+  E101f's scoring). That refit is fitted on GT. A single-image model does not see the other views, so it should not
+  degrade with N and can supply the shape without GT. E20a's fusion lost at 20 views (MoGe-3 per view: val Chamfer
+  6.19 vs Déjà View 5.10) because there MoGe-3's depth was the worse one (1.6-4.4 % vs 0.5-1.6 % median relative
+  error); at 4 views Déjà View's interior error grows 7x (bedroom 3.8 -> 26.7 cm), so the order may flip.
+- **Setting:** `experiments/scripts/e104a_mono.py` + `configs/e104a_mono.yaml`. E101a's nested subsets (N = 2, 4,
+  7, 13, 20 of `views_n20_uniform_504`, the caches E101a wrote on the 3080), scored as E101a-f score Déjà View's
+  depth: Chamfer on views 0 + 19, each under its own Sim(3), protocol alignment (`all`, the issue's numbers) and
+  interior alignment (E101f) both reported, the first decides. MoGe-3 ViT-L as in E20a (`e20a_moge_depth.py`,
+  3 refinement steps), rerun per subset with Déjà View's field of view at that N, so nothing but the score uses GT.
+  E20a's `fuse_view` unchanged except that its guard (largest relative change of inverse depth a pixel may take,
+  E20a 10 %) becomes a parameter; the robust refit keeps its 10 % trim.
+  - Step 0: median relative depth error |s x - g| / g of Déjà View and MoGe-3 per core view and N, one scale per
+    view. If MoGe-3 is not below Déjà View at N = 4 on any dev scene, stop: no shape to borrow.
+  - Step 1, region (one change): one fit per view / 2 x 2 / 4 x 4 tiles / 100 px square tiles (24 per view), guard
+    10 %. Large regions keep MoGe-3's shape, small ones copy Déjà View's back.
+  - Step 2, guard (one change, at the step-1 region): 10 % / 30 % / off.
+  - References in the same run: Déjà View's depth, E101e/f's oracle per-tile refit (`grid_affine`, interior fit,
+    the ceiling).
+- **Choice rule (dev, then fixed):** step 1 takes the region with the lowest mean dev Chamfer at N = 4 at guard
+  10 %; step 2 the guard with the lowest mean at that region. An arm within 0.01 cm of an earlier one in the
+  config's order (coarser region, tighter guard) loses to it. Every arm is computed in one run; the choice reads
+  dev only, val checks it, test is not touched.
+- **Prediction / refuted if:** the dev-chosen arm does not lower Chamfer below Déjà View's at N = 4 on at least 2 / 3
+  dev scenes and on the val median (Déjà View 6.71 cm, protocol alignment). Also reported: the crossover N, and
+  N = 20 (expected no gain, as in E20a). Checks (`tests/test_e104a_mono.py`): fusing Déjà View's depth with itself
+  is the identity under every guard; a different affine map per tile is recovered exactly; a 30 % error on one tile
+  stays under the 10 % guard and is removed without it; pixels MoGe-3 marks invalid keep Déjà View's depth. The
+  Déjà View arm must reproduce E101e's / E101f's `per_view` scores.
+- **Cost:** MoGe-3 196 s for 14 scenes x 20 views in E20a (3080), 46 views per scene here: about 8 min; scoring
+  about 7 min per split.
+
+## E104a: MoGe-3's shape fitted onto Déjà View per image region -> refuted: the dev choice (4 x 4 tiles, no guard) beats Déjà View at 4 views on 1 / 3 dev and 3 / 11 val scenes; val median 7.40 vs 6.71 cm (issue #104, 02.12.2026)
+- **Commit:** 27a5002, 3080, clean tree: `runs/e104a_mono-20261202-112101` (dev), `-112626` (val);
+  `experiments/results/e104a_{dev,val}.txt`, `experiments/figures/e104a_mono.jpg` (drawn at the commit that
+  reports this). MoGe-3 ran 447 s for the 70 subsets (644 images); fusion 6 / 22 s, scoring 309 / 1119 s (dev / val).
+  The Déjà View arm reproduces E101e's `per_view` (protocol) and E101f's (interior) N = 4 scores to the last digit
+  shown (bedroom 9.21 / 9.09 cm).
+- **Step 0** (median relative depth error, one scale per view, views 0 | 19): MoGe-3's does not change with N
+  (bedroom 0.058 | 0.008 at every N), Déjà View's falls with N (bedroom view 0: 0.106, 0.026, 0.030, 0.019, 0.012
+  at N = 2-20). At N = 4 MoGe-3 is below Déjà View on view 19 of 2 / 3 dev scenes (bedroom 0.008 vs 0.015, 044_001
+  0.007 vs 0.013), so the stop rule did not trigger; on most views of every split Déjà View is still the lower one at
+  N = 4, and the few-view error barely moves this median (bedroom view 0: 0.026 at N = 4 with 9.21 cm Chamfer).
+- **Dev choice** (rule fixed in the plan, protocol alignment, mean of the 3 dev scenes at N = 4): step 1, guard 10 %:
+  per view 9.12, 2 x 2 10.23, 4 x 4 8.93, 100 px 9.07 cm -> 4 x 4; step 2 at 4 x 4: guard 10 % 8.93, 30 % 9.17,
+  off 8.43 -> no guard. Déjà View's mean is 8.57.
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own Sim(3), N = 4; interior alignment in brackets):
+
+  | | Déjà View | MoGe-3 per 4 x 4 tile, no guard | oracle per-tile refit (GT) |
+  |---|---|---|---|
+  | dev 010_007 | 4.49 (4.54) | 5.82 (5.80) | 2.72 (2.70) |
+  | dev 006_007 (bedroom) | 9.21 (9.09) | 6.26 (6.13) | 2.28 (2.17) |
+  | dev 044_001 | 12.01 (11.75) | 13.23 (12.99) | 8.86 (8.77) |
+  | val, 11 scenes, median | 6.71 (6.60) | 7.40 (6.77) | 5.05 (4.87) |
+
+  Val scenes where the fit is lower at N = 4: 004_010 -0.38, 005_005 -0.22, 009_009 -9.06 cm (39.53 -> 30.47); it
+  is higher on 8, up to +2.16 (009_007) and +2.15 (044_003). Against N (val, median of the per-scene differences
+  to Déjà View): N = 2 -0.26 (lower on 8 / 11), N = 4 +0.30, 7 +0.73, 13 +1.08, 20 +1.07 cm; on dev at N = 2 it is
+  not lower on any scene. No arm of the 12 has a val median below Déjà View's at N = 4 under the protocol alignment
+  (best 100 px, guard 10 %: 7.19); under the interior alignment one does (100 px, guard 30 %: 6.47 vs 6.60), which
+  the dev rule did not choose and which is not taken from val.
+- **Prediction:** refuted. The dev-chosen arm is lower than Déjà View at N = 4 on 1 / 3 dev scenes (rule: 2 / 3) and
+  not on the val median (7.40 vs 6.71 cm). No crossover N above 2; at N = 20 it is worse, as in E20a.
+- **Figure:** bedroom view 0 at N = 4. The fit removes most of Déjà View's ~60-90 cm error on the left and right
+  walls; a strip on the right wall stays, and tile seams show. Bottom: on the bedroom the fit lies
+  between Déjà View and the oracle at N = 4 only; on the val median it lies above Déjà View at every N but 2.
+- **Conclusion:** where Déjà View breaks badly at few views (bedroom, val 009_009), MoGe-3's shape scaled per tile
+  removes a large part of the error (bedroom 9.21 -> 6.26 cm, oracle 2.28); elsewhere MoGe-3's own shape error
+  (0.4-6 % median relative, 11 % on 004_004 view 19, constant in N) is larger than what Déjà View loses at 4 views,
+  and replacing every pixel costs more than it gains. A per-region fit that always replaces is not the few-view
+  fix. Not tested: deciding per tile whether to take MoGe-3's depth (e.g. by Déjà View's confidence or the fit's
+  residual), and other single-image models (DepthPro, #102). Test not touched.
+
+## Plan: E104b = choosing per tile between Déjà View's depth and E104a's MoGe-3 fit (issue #104, 02.12.2026)
+- **Why:** E104a: MoGe-3 fitted per 4 x 4 tile removes most of Déjà View's error where Déjà View breaks at 4 views
+  (bedroom 9.21 -> 6.26 cm, val 009_009 39.53 -> 30.47) and adds error elsewhere (val median 6.71 -> 7.40). Taking
+  the fit only on the tiles where Déjà View is wrong would keep the first and drop the second. Before building a
+  trust signal, its ceiling: the selection made with GT.
+- **Setting:** `experiments/scripts/e104b_select.py` + `configs/e104b_select.yaml`, on E104a's inputs (E101a's
+  nested subsets N = 2, 4, 7, 13, 20, MoGe-3 caches, scoring of views 0 + 19 each under its own Sim(3), protocol
+  alignment decides, interior reported). Candidates per pixel: Déjà View's depth and E104a's dev choice (MoGe-3 per
+  4 x 4 tile, no guard), unchanged. A selector takes one candidate per 4 x 4 tile (the fit's own tiles; one change).
+  - Oracle selection (GT, the ceiling of any rule on these tiles): per tile the candidate whose mean point error
+    (cm, the error map under the scored alignment) is lower; then rescored.
+  - Fit residual (no GT): per tile the median relative change of inverse depth the fit makes, |d_DV / d_fit - 1|,
+    over MoGe-3's valid pixels; the fit is taken where it exceeds a threshold τ in {inf, 0.10, 0.05, 0.03, 0.02,
+    0.01, 0} (inf = Déjà View, 0 = E104a's arm). Says where the two disagree, not who is right: the hypothesis is
+    that at few views large disagreement means Déjà View broke.
+  - Normal agreement (no GT, no threshold): per tile the candidate whose normals (central differences through Déjà
+    View's pinhole) have the lower median angle to DSINE's (E101a's sliced caches, sign-agnostic).
+  - References in the same run: Déjà View, E104a's fit, the oracle per-tile refit (`grid_affine`).
+- **Choice rule (dev, then fixed):** τ with the lowest mean dev Chamfer at N = 4, protocol alignment; a τ within
+  0.01 cm of an earlier one in the order above (closer to Déjà View) loses to it. Val checks it, test not touched.
+- **Prediction / refuted if:** (1) the oracle selection does not lower the val median at N = 4 below Déjà View's
+  (6.71 cm) by at least 0.5 cm or is not lower on a majority of val scenes: then no trust signal on these tiles is
+  worth building. (2) A signal fails if it does not recover at least half of the oracle selection's gain over Déjà
+  View (dev mean at N = 4), or is not lower than Déjà View on 2 / 3 dev scenes and on the val median at N = 4.
+  Checks (`tests/test_e104b_select.py`): identical candidates give the identity under every selector; the oracle
+  recovers a known tile assignment; the residual rule at τ = 0 / inf returns the fit / Déjà View; the normal rule
+  picks the candidate that matches the reference normals on a synthetic tilted tile. The Déjà View and fit arms must
+  reproduce E104a's numbers.
+- **Cost:** no new model runs; scoring ~10 arms, about 5 min dev and 15 min val on the 3080.
+
+## E104b: per tile, Déjà View's depth or MoGe-3's fit -> refuted: the GT-chosen selection lowers the val median at 4 views by only 0.24 cm (6.71 -> 6.48); neither the fit residual nor DSINE's normals beat Déjà View (issue #104, 02.12.2026)
+- **Commit:** 95a8f0b, 3080, clean tree: `runs/e104b_select-20261202-122303` (dev), `-122607` (val);
+  `experiments/results/e104b_{dev,val}.txt`, `experiments/figures/e104b_select.jpg` (drawn at the commit that
+  reports this). Dev 183 s, val 709 s (signals 10 / 36 s, scoring 163 / 653 s). The Déjà View and fit arms reproduce
+  E104a's N = 4 numbers to the last digit shown (bedroom 9.208 / 6.259 cm).
+- **Dev choice** (rule fixed in the plan, protocol alignment, mean of the 3 dev scenes at N = 4): τ = inf 8.57,
+  0.10 7.72, 0.05 7.56, 0.03 7.56, 0.02 7.87, 0.01 8.57, 0 8.43 cm -> τ = 0.05 (0.03 is not 0.01 lower).
+- **Results** (Chamfer on views 0 + 19 in cm, each view under its own Sim(3), N = 4; interior alignment in brackets
+  for the val median):
+
+  | | Déjà View | fit everywhere (E104a) | oracle selection (GT) | residual > 0.05 (dev choice) | DSINE normals | oracle per-tile refit (GT) |
+  |---|---|---|---|---|---|---|
+  | dev 010_007 | 4.49 | 5.82 | 4.46 | 4.49 | 4.97 | 2.72 |
+  | dev 006_007 (bedroom) | 9.21 | 6.26 | 6.17 | 6.18 | 8.97 | 2.28 |
+  | dev 044_001 | 12.01 | 13.23 | 12.20 | 12.01 | 13.14 | 8.86 |
+  | val, 11 scenes, median | 6.71 (6.60) | 7.40 (6.77) | 6.48 (5.62) | 7.10 (6.60) | 7.40 (6.88) | 5.05 (4.87) |
+  | val scenes below Déjà View | - | 3 / 11 | 8 / 11 | 3 / 11 | 5 / 11 | 11 / 11 |
+
+  Oracle selection against N (val median, protocol): N = 2 6.46 vs 7.24, 7 6.12 vs 6.80, 13 5.36 vs 5.23, 20 5.32
+  vs 5.28 cm. The residual rule is lower than Déjà View on val 004_004, 004_010 and 009_009 (39.53 -> 37.25; the
+  fit everywhere gives 30.47) and higher on 4, up to +2.68 (044_003) and +1.71 (009_007).
+- **Prediction:** refuted. (1) The oracle selection is lower on 8 / 11 val scenes but the val median falls by
+  0.24 cm (bar: 0.5). Under the interior alignment it falls by 0.98 (6.60 -> 5.62); the plan made the protocol
+  alignment decide, so this does not change the verdict. (2) Both signals fail: the residual rule is lower than Déjà
+  View on 1 / 3 dev scenes (bedroom; equal on the other two, where it keeps every tile) and 7.10 vs 6.71 on the val
+  median; the normal rule is lower on 1 / 3 dev and 7.40 on val.
+- **Oracle caveat:** the selection picks per tile by mean error under each candidate's own Sim(3), then the composed
+  view gets a new Sim(3), so it is not a strict ceiling: on 044_001 it ends above both candidates' minimum (12.20 vs
+  12.01) and on dev the residual rule matches it. A selection fitted jointly with the Sim(3) could be lower; the
+  per-tile refit (5.05) bounds any per-tile correction of Déjà View's depth.
+- **Figure:** bedroom view 0 at N = 4, hatched tiles take the fit. The residual rule gives only the right-hand column
+  (12 % of the view) to the fit, and after the Sim(3) refit that alone brings Chamfer to the fit's. The normal
+  rule gives 94 % to the fit but keeps the top-right tile, the one with Déjà View's ~90 cm error, so it stays at
+  8.97. Bottom: on the val median the oracle selection is below Déjà View up to N = 7 and on it from N = 13; both
+  signals lie above it at every N but 2.
+- **Conclusion:** choosing per 4 x 4 tile between Déjà View and MoGe-3's fit has little headroom under the issue's
+  scoring: even with GT choosing, the val median at 4 views drops 0.24 cm, against 1.66 cm for the per-tile refit
+  of Déjà View's own depth. The two cheap signals do not find that headroom: the fit residual separates the bedroom's
+  broken wall but also fires on scenes where MoGe-3's shape is the wrong one, and DSINE's normals side with the fit on
+  84-100 % of the tiles of every val scene (single-image models share a view of the shape), yet keep Déjà View
+  on the bedroom's worst tile. Not tested: DV's self-disagreement
+  across view subsets and photometric reprojection (notes), and a selection fitted jointly with the Sim(3). Test
+  not touched.
+
+## E106a: one view's object mask carried to every view through Déjà View's depth, re-cut by SAM 3 -> refuted on dev: the chosen arm (points + box) is below #29's linked masks on 3 / 3 dev scenes at N = 20 (mean IoU 0.791 vs 0.855) (issue #106, 02.12.2026)
+- **Goal:** an object's identity across views today comes from text-prompted SAM 3 per view plus association (#29,
+  E17); SAM 3's video mode loses ids on sparse views (E4). Here the geometry carries the identity: a mask in one
+  view, lifted with Déjà View's depth and projected into the others, handed to SAM 3's interactive decoder as a
+  prompt. Question: does it match the GT instance in the other views better than #29's linked masks?
+- **Setting:** `experiments/scripts/e106a_propagate.py` + `configs/e106a_propagate.yaml`,
+  `src/segmentation/propagate.py`. Hypersim dev, E101a's nested subsets at N = 20 and N = 4 (Déjà View K16 rerun at
+  each N, pinhole lift), #29's per-view SAM 3 masks (nyu40, t0.3) sliced to the subset. Objects only (walls, floors,
+  ceilings have no GT instances): every GT object covering >= 1 % of a view is prompted from that view (source) and
+  scored in every other view (target).
+  - Prompt mask in the source: the GT mask (isolates propagation) or the per-view SAM 3 mask with the highest IoU
+    with it, if >= 0.5 (the realistic case; else no prompt and every arm predicts nothing).
+  - Carrying (`carry_mask`): every target pixel lifted with the target's depth and projected into the source; it is
+    the object if it lands in the prompt mask within 5 % of the source's depth there (the association's tolerance),
+    a conflict pixel (occluder, or surface the object hides from the source) if it lands there at another depth.
+    Backward, so the mask is dense and what the target's depth shows in front is left out. Carried masks under
+    50 px are empty.
+  - Arms, one change each: (a) #29's linked masks (working association on the same geometry; the linked instance
+    with the highest IoU >= 0.5 with the prompt mask in the source), (b) the carried mask alone, (c) SAM 3's
+    interactive decoder (`Sam3TrackerModel`, `facebook/sam3`, bf16, single-mask output) with 3 positive points from
+    the carried mask's interior (distance to its border >= half the largest), (d) (c) plus the carried mask's box,
+    (e) (d) plus 3 negative points on the conflict pixels. Points seeded per (seed 0, N, source, object, target).
+  - Score: IoU with the GT instance over pixels with a GT surface per (object, source, target); 1 if both empty, 0
+    if one is; targets where the object covers 1-49 px are left out. Per scene the mean over all scored triples
+    (headline), plus the mean IoU where the object is visible and the false-positive share where it is not.
+- **Choice rule (dev, then fixed):** the SAM 3 arm (c, d or e) with the highest mean headline IoU over the 3 dev
+  scenes at N = 20 with the SAM 3 prompt mask; a later arm must beat an earlier one by > 0.01 to be chosen. Val
+  checks it, test not touched.
+- **Prediction / refuted if:** at N = 20 with the SAM 3 prompt mask, the dev-chosen arm does not beat (a) on the
+  headline IoU on at least 2 / 3 dev scenes and on the val median, or does not beat (b) on the same counts (then
+  SAM 3 adds nothing to the geometry). N = 4 and the GT prompt mask are reported, not decided on. Checks
+  (`tests/test_propagate.py`): a mask carried into its own view returns it; on a synthetic two-plane scene the
+  carried mask is exactly the visible part and the occluder's pixels are conflict, never object; prompt points lie
+  in the mask and are seeded; IoU and matching follow their definitions.
+- **Cost:** no Déjà View run (cached); SAM 3 encodes each target view 3 times per prompt kind and decodes the prompts
+  in batches of 32; expected minutes per dev scene on the 3080.
+- **Commit:** 720f5dd, 3080, clean tree: `runs/e106a_propagate-20261202-150952` (dev);
+  `experiments/results/e106a_dev.txt`, `experiments/figures/e106a_propagate.jpg` (drawn at the commit that reports
+  this). Dev 517 s in all (association 3 s; carrying, SAM 3 and scoring 515 s). The SAM 3 checkpoint loads from the
+  3080's cache (`HF_HUB_OFFLINE=1`: the server's Hugging Face token no longer has access to the gated repo).
+- **Dev choice** (rule fixed in the plan; mean headline IoU of the 3 dev scenes, N = 20, SAM 3 prompt mask):
+  c 0.773, d 0.791, e 0.774 -> d (points + box; the negative points of e lower it).
+- **Results** (mean IoU per (object, source, target), 1 if both empty; in brackets the mean IoU where the object is
+  visible; prompted sources with a SAM 3 prompt mask / GT objects in brackets after the scene):
+
+  | | a: linked (#29) | b: carried | c: + SAM 3 points | d: + box (dev choice) | e: + negative points |
+  |---|---|---|---|---|---|
+  | N = 20, SAM 3 prompt, 010_007 (79 / 84) | **0.893** (0.876) | 0.670 (0.628) | 0.745 (0.716) | 0.783 (0.760) | 0.761 (0.734) |
+  | N = 20, SAM 3 prompt, 006_007 bedroom (101 / 113) | **0.871** (0.745) | 0.705 (0.432) | 0.781 (0.583) | 0.792 (0.604) | 0.781 (0.582) |
+  | N = 20, SAM 3 prompt, 044_001 (118 / 140) | **0.800** (0.684) | 0.735 (0.602) | 0.794 (0.695) | 0.797 (0.700) | 0.780 (0.673) |
+  | N = 20, GT prompt, 010_007 / 006_007 / 044_001 | 0.858 / 0.815 / 0.730 | 0.690 / 0.685 / 0.756 | 0.750 / 0.757 / 0.799 | 0.803 / 0.768 / 0.799 | 0.787 / 0.755 / 0.784 |
+  | N = 4, SAM 3 prompt, 010_007 / 006_007 / 044_001 | 0.873 / 0.830 / 0.757 | 0.665 / 0.678 / 0.729 | 0.757 / 0.778 / 0.781 | 0.777 / 0.815 / 0.820 | 0.776 / 0.799 / 0.812 |
+  | N = 4, GT prompt, 010_007 / 006_007 / 044_001 | 0.873 / 0.825 / 0.756 | 0.678 / 0.693 / 0.776 | 0.763 / 0.788 / 0.810 | 0.811 / 0.826 / 0.860 | 0.810 / 0.819 / 0.843 |
+
+  False positives (share of targets without the object that get a mask): a 0.00 everywhere; b-e 0.02-0.08 at
+  N = 20, 0.00-0.05 at N = 4 (b-e share them: SAM 3 is only prompted where the carried mask is non-empty).
+- **Prediction:** refuted on dev. At N = 20 with the SAM 3 prompt mask, d is below a on 3 / 3 dev scenes (bar:
+  above on 2 / 3 and on the val median), so val cannot change the verdict and was not run. d beats b on 3 / 3, so
+  SAM 3 does add to the geometry: +0.07 to +0.11 IoU over the carried mask alone.
+- **Where it does better:** the hotel lobby (044_001, crowded, repeated sofas and armchairs), where association
+  links least well: with the GT prompt d beats a by 0.07 at N = 20 and 0.10 at N = 4; with the SAM 3 prompt at
+  N = 4 by 0.06. At N = 4, a and d tie on the bedroom with the GT prompt (0.825 / 0.826).
+- **Figure:** bedroom, the dressing table carried from view 0 (SAM 3 prompt mask) to views 18, 12, 6. The carried
+  mask (b) keeps only part of the table in views 12 and 6 (IoU 0.34, 0.16): Déjà View's depth on its thin legs,
+  drawers and edges is off by more than 5 %, so those pixels are dropped. SAM 3 with points and box recovers part
+  of it (0.55, 0.71) but cuts the top from the legs; the linked mask is SAM 3's own text-prompted mask in that view
+  (0.89, 0.92). View 18 does not show the table and every arm predicts nothing there.
+- **Conclusion:** on Hypersim with SAM 3's text prompts, carrying a mask through Déjà View's depth and re-cutting it
+  with SAM 3's interactive decoder does not beat linking per-view masks: where SAM 3 already finds the object in a
+  view on its own, its mask is better than any re-cut of a carried prompt, and association rarely links wrongly
+  (no false positives on dev). The carried mask itself is weak (visible IoU 0.43-0.65 at N = 20): Déjà View's
+  depth at object borders and thin parts does not pass the 5 % check. Propagation helps where association is the
+  bottleneck (crowded scene with repeated objects, few views). Not tested: a looser or edge-aware depth tolerance,
+  prompting with the carried mask itself (`input_masks`), and a rough user prompt (#106's next step). The GT prompt
+  rows also score the sources where SAM 3 has no mask of the object (5 / 12 / 22 of them at N = 20; a predicts
+  nothing there only if no linked mask matches the GT mask); they do not change the order but on 044_001. Val and test not touched.
+## Plan: E108a = SAGE-10k at scale: about 100 usable rooms, cached inputs and Hypersim's baselines on them (issue #108, 02.12.2026)
+- **Why:** SAGE (#99, #100) has exact depth and one instance per object; a second dataset with cached inputs lets
+  every refiner be scored next to Hypersim, and #110 needs SAGE rooms to train on.
+- **Setting:** `configs/sage.yaml` with `rooms: 170`, `held_out: 10`; `sage-download`, `sage-prepare`,
+  `dejaview-predict`, `sage-splits`, SAM 3 (`configs/prompts/nyu40.txt`, threshold 0.3) and DSINE on the usable
+  rooms; `scene_eval` with `configs/eval_sage.yaml`: Deja View, the joint refiner with SAM 3, no and GT segments,
+  and the instance voxel density filter at keep 0.5 with none, SAM 3 and GT ids, on train and val.
+- **Prediction:** about 60% of rooms pass the pinhole check (pre-flight: 6 of 10). No refutation rule: this is a
+  benchmark, not a method; the numbers go next to Hypersim's (Deja View val 5.102 cm).
+- **Compute:** 3080 (the cluster had all 4 GPUs taken and about 30 jobs queued on 02.12): pre-flight 10 rooms took
+  about 1 min per room; about 5 h in all.
+## E108a: Hypersim's baselines on 101 SAGE-10k rooms -> the same picture as Hypersim: nothing beats Deja View, segments change nothing (issue #108, 03.12.2026)
+- **Commits:** ae40e2b (plan, configs), 9d8abcd (`--reverse`: a second renderer from the last room), ec13589 (a GPU
+  error skips the room, the process always leaves without bpy's teardown; the first reverse renderer died of a CUDA
+  out-of-memory error with Peter's training on the same GPU). 3080; `experiments/results/e108a.txt`.
+- **Pipeline:** download 24 min, render 96 min (two renderers, 170 rooms, about 50-90 s each with the GPU shared),
+  Deja View 17 min, splits 3 min, SAM 3 32 min, DSINE 7 min, scoring 48 min. 101 of 170 rooms usable (59%, as the
+  pre-flight's 6 of 10): 91 train, 10 val; the 69 skipped are listed in `data/processed/sage/skipped.yaml`.
+- **Results** (Chamfer, cm; mean over rooms, train's mean pulled up by one room at 49.7 cm, median 1.48):
+
+  | variant | train (91) | val (10) | val: better than Deja View |
+  |---|---|---|---|
+  | Deja View | 2.703 | 1.393 | - |
+  | joint refiner, SAM 3 segments | 2.793 | 1.457 | 0 of 10 |
+  | joint refiner, no segments | 2.817 | 1.468 | 0 of 10 |
+  | joint refiner, GT segments | 2.796 | 1.458 | 0 of 10 |
+  | density filter 0.5, no ids / SAM 3 / GT | 2.743 / 2.747 / 2.743 | 1.417 / 1.418 / 1.417 | 3 of 10 |
+
+  Labels (SAM 3 + linking, NYU40 classes): val mIoU 0.196, PQ 0.177, AP 0.255 (Hypersim val: 0.349 / 0.258 / 0.345).
+- **Reading:** as on Hypersim, the refiner trades completeness for accuracy (val accuracy 1.66 -> 1.57 cm,
+  completeness 1.13 -> 1.34 cm) and loses on Chamfer in every val room; segments move it by 0.01 cm, GT segments no
+  more than SAM 3's. The filter gives the same numbers with any ids. SAGE's rooms are closer-up than Hypersim's
+  (Deja View val 1.39 cm against 5.10), and SAM 3's labels are weaker on them.
+- **Conclusion:** the second dataset confirms that our refiner and filter do not beat Deja View and that semantics
+  do not change them. The split and caches are on the 3080 (`data/processed/sage`) for #110 and later work.
+## Plan: E109a = tighten SAM 3's mask borders by a vote of the other views (issue #109, 02.12.2026)
+- **Why:** E59a's oracle that leaves 2 px around every border out of the score lifts val PQ 0.258 -> 0.362, and
+  autoresearch (#102) found edge snapping guided by GT instances far ahead of predicted masks (0.928 vs 0.979).
+- **Setting:** E83b's best labels (fallback catch-all prompts, merge 0.3, absorb 0.5:0.1 into things). Border pixels
+  within r px of a label change take the label their matches in the other views name (`find_matches`, 4 neighbour
+  views, depths agreeing), if at least m views agree and they are a majority (`src/segmentation/borders.py`).
+  Grid r in {0, 1, 2, 3}, m in {1, 2, 3} on dev, the best PQ (ties: boundary F) once on val.
+  `experiments/scripts/e109a_borders.py`; scores: `label_metrics` at the GT pixels and a boundary F-score at 2 px.
+- **Smoke** (bedroom): boundary F 0.756 -> 0.768 at r 1, m 2, PQ flat (0.389 -> 0.388), mIoU 0.409 -> 0.390; 2.2% of
+  pixels change.
+- **Refuted if:** on val, PQ and boundary F do not both rise by more than the scene spread of the difference.
+## E109a: tighten SAM 3's mask borders by a vote of the other views -> refuted: val boundary F +0.010, PQ -0.001, AP -0.009 (issue #109, 02.12.2026)
+- **Commits:** fdeaaca (vote, script, tests); 3080 CPU, about 30 s per scene. `experiments/results/e109a_*`,
+  figure `experiments/figures/e109a_borders.jpg` (bedroom: borders before, after, GT; blue: changed pixels).
+- **Dev** (3 scenes, E83b's labels PQ 0.399, boundary F 0.819): every r, m raises boundary F (0.826-0.842) and
+  changes 1-4% of pixels; PQ 0.396-0.405, AP 0.276-0.290 (0.293), mIoU 0.457-0.465 (0.466). Best PQ: r 3, m 2 and
+  r 3, m 3 (0.405); r 3, m 2 on boundary F. Its dev gain is one scene (PQ -0.001, +0.021, -0.001).
+- **Val** (11 scenes):
+
+  | labels | PQ | AP | mIoU | boundary P / R / F |
+  |---|---|---|---|---|
+  | E83b (fallback prompts, merge, absorb) | 0.349 | 0.326 | 0.412 | 0.641 / 0.780 / 0.698 |
+  | + vote r 3, m 2 | 0.348 | 0.317 | 0.411 | 0.668 / 0.771 / 0.707 |
+  | oracle: 2 px borders void | 0.411 | 0.403 | 0.448 | - |
+
+  Per scene: PQ -0.018 to +0.011 (better in 6 of 11), boundary F -0.020 to +0.047 (8 of 11), AP lower in 7 of 11.
+- **Why:** the vote moves borders that exist by a few pixels (door against wall, bed frame) and trades recall for
+  precision; it cannot draw the borders SAM 3 never cut (drawer fronts, thin parts), which hold most of the oracle's
+  headroom (PQ 0.349 -> 0.411). The other views' labels near a border carry the same bleed often enough that the
+  majority rarely corrects it.
+- **Conclusion:** refuted by the plan's rule (PQ does not rise; boundary F rises less than its scene spread). Borders
+  stay a 0.06 PQ headroom, but relabelling SAM 3's own masks across views does not reach it. Test not touched.
+## Plan: E110a = learned propagation of one view's object mask into every view (issue #110, 02.12.2026)
+- **Why:** E106a carried a mask through Deja View's depth and lost to SAM 3 + linking (dev IoU 0.67-0.74 against
+  0.80-0.89), mostly at borders and thin parts where the 5% depth check fails. A network that sees the target image
+  can re-cut the carried mask where the geometry is unsure.
+- **Setting:** `PropagationNet` (`src/segmentation/propagation_net.py`), a three-level U-Net (width 16, about 0.47 M
+  parameters) on the target's RGB, carried and conflict masks, log relative depth and log confidence; logit > 0 is
+  the object. It starts as the carried mask exactly (zero head plus the carried mask as a prior), so the untrained
+  net reproduces arm b. Trained on GT-prompted pairs (`configs/e110a.yaml`: 20 pairs x 4 targets per scene,
+  192 x 256 crops, batch 16, AdamW 1e-3, 6000 steps, the best held-out step kept), scored as E106a at N = 20 with GT
+  and SAM 3 prompts against a (linked) and b (carried). `experiments/scripts/e110a_learned_propagation.py`.
+- **Ladder:** rung 1 overfits the bedroom (trained and scored on itself); then Hypersim train + train_extra (8
+  held out), dev, the dev choice once on val; SAGE rooms (#108) added to training once rendered.
+- **Smoke** (Mac, bedroom, 20 steps): reproduces E106a's bedroom numbers with SAM 3 prompts (a 0.871, b 0.705).
+- **Refuted if:** on val, l does not beat a (linked) by more than the scene spread with SAM 3 prompts.
+## E110a, rung 1: the bedroom fits only with SAM 3's target masks as input (issue #110, 02.12.2026)
+- **Setting:** trained and scored on the bedroom (`overfit`), scores as E106a at N = 20 (a linked, b carried, l
+  learned), 3080 and Mac MPS.
+- **Results** (mean IoU over all scored (object, source, target), GT / SAM 3 prompts):
+
+  | run | pairs x targets, steps | full-room loss | l | a | b |
+  |---|---|---|---|---|---|
+  | width 16 (16a91cd) | 60 x 6, 1500 | 0.326 | 0.730 / 0.748 | 0.815 / 0.871 | 0.685 / 0.705 |
+  | width 16, every pair (16a91cd) | 113 x 19, 5000 | 0.321 | 0.742 / 0.760 | | |
+  | width 32, every pair (Mac) | 113 x 19, 5000 | 0.328 | 0.737 / 0.757 | | |
+  | + SAM 3's target masks (78bc86e) | 113 x 19, 5000 | 0.209 | 0.848 / 0.864 | | |
+
+- Without SAM 3's masks the loss plateaus at 0.32-0.35 whatever the width: where the carried mask is empty or off,
+  the target image alone does not tell the net where the object ends. With the carried share per SAM 3 segment and
+  SAM 3's borders it passes the linked masks with GT prompts (0.848 vs 0.815) and reaches them with SAM 3 prompts
+  (0.864 vs 0.871). The untrained net reproduces b exactly in every run (the built-in check).
+- **Next:** rung 2, Hypersim train + train_extra (8 held out), dev.
+## E110a, rung 2: trained on Hypersim's train rooms -> refuted with SAM 3 prompts (val 0.822 vs linked 0.836), but with GT prompts it beats linking on 9 of 11 val scenes (0.805 vs 0.717) (issue #110, 02.12.2026)
+- **Setting:** `configs/e110a.yaml` at 8053689 (SAM 3 input, width 16), 10,484 samples from 145 train + train_extra
+  scenes, 640 from the 8 held out; held-out loss 0.847 (step 0) -> 0.405 (step 5000, kept). 3080, 21 min of
+  training after 23 min of loading; dev and val scored once with the kept net, nothing chosen on dev.
+  `experiments/results/e110a_rung2.txt`.
+- **Results** (mean over scenes of the mean IoU per scene; per-scene l - a with range):
+
+  | prompt | split | a: linked | b: carried | l: learned | l - a | l better |
+  |---|---|---|---|---|---|---|
+  | SAM 3 mask | dev | 0.855 | 0.703 | 0.846 | -0.009 (-0.056 to +0.050) | 1 of 3 |
+  | SAM 3 mask | val | 0.836 | 0.654 | 0.822 | -0.015 (-0.077 to +0.040) | 3 of 11 |
+  | GT mask | dev | 0.801 | 0.710 | 0.847 | +0.046 (-0.012 to +0.133) | 2 of 3 |
+  | GT mask | val | 0.717 | 0.659 | 0.805 | +0.088 (-0.012 to +0.254) | 9 of 11 |
+
+- The net always beats the carried mask alone (+0.15 to +0.17 on val). With SAM 3's own mask as the prompt it does
+  not beat linking: the linked masks are built from the same SAM 3 masks in every view, so propagation adds
+  nothing they lack. With a correct prompt (GT) the linked masks lose wherever SAM 3 splits or merges the object
+  (ai_009_007: 0.499 -> 0.753, ai_044_003: 0.508 -> 0.740), and the net does not inherit those errors.
+- **Conclusion:** refuted by the plan's rule (SAM 3 prompts). The positive half answers the 26 Nov feedback's case,
+  propagating one user-given mask to every view: there the learned propagation beats SAM 3 + linking by 0.09 IoU on
+  val. Next: SAGE rooms (#108) in training, and rough prompts (a dilated or eroded GT mask) to test how much prompt
+  quality it needs. Test not touched.
+## E110a, follow-ups: rough prompts, 4 views, SAGE in training -> a prompt inside the object is enough (+0.14 IoU over linking on all 11 val scenes); spilling prompts and SAGE data do not help (issue #110, 03.12.2026)
+- **Setting:** rung 2's net (Hypersim-trained, SAM 3 input) scored on val with rough GT prompts (`--prompts`:
+  grown 10 px, shrunk 5 px, filled bounding box) and at N = 4 (E101a's caches, Deja View rerun on 4 views; net
+  trained at N = 20); rung 3 retrains with SAGE's 91 usable train rooms added (`configs/e110a_sage.yaml`, 17,764
+  samples from 236 scenes, same 8 Hypersim rooms held out, best held-out loss 0.425 vs 0.405). 3080; nothing chosen
+  on these runs. `experiments/results/e110a_followups.txt`.
+- **Results** (val, mean over 11 scenes; l - a per scene with range):
+
+  | run | a: linked | l: learned | l - a | l better |
+  |---|---|---|---|---|
+  | prompt shrunk 5 px | 0.634 | 0.775 | +0.140 (+0.008 to +0.373) | 11 of 11 |
+  | prompt grown 10 px | 0.579 | 0.592 | +0.013 (-0.197 to +0.167) | 5 of 11 |
+  | prompt = bounding box | 0.588 | 0.587 | -0.002 (-0.147 to +0.124) | 5 of 11 |
+  | N = 4, GT prompt | 0.690 | 0.792 | +0.102 (-0.028 to +0.228) | 10 of 11 |
+  | N = 4, SAM 3 prompt | 0.777 | 0.791 | +0.014 (-0.127 to +0.195) | 6 of 11 |
+  | + SAGE in training, GT prompt | 0.717 | 0.798 (rung 2: 0.805) | +0.081 | 9 of 11 |
+  | + SAGE in training, SAM 3 prompt | 0.836 | 0.820 (rung 2: 0.822) | -0.017 | 3 of 11 |
+
+  N = 4 on dev: GT +0.072, SAM 3 +0.058, both 3 of 3.
+- **Reading:** a prompt that stays inside the object (shrunk) is carried and re-cut well, better than with the exact
+  mask against linking, because linking needs the prompt to match one linked instance (IoU 0.5) and loses it when
+  the prompt is partial. A prompt that spills onto neighbours (grown, box) is carried onto them too; the net was
+  trained on exact masks only and does not cut the spill away. With 4 views Deja View's depth is worse and the
+  linked masks degrade more than the net does. SAGE's rooms do not help on Hypersim (held-out loss and val both a
+  little worse): its look and its close-up views differ from Hypersim's.
+- **Conclusion:** for the 26 Nov feedback's case (one user mark per object, propagated to every view) the learned
+  propagation beats SAM 3 + linking when the mark lies inside the object, by 0.14 IoU on every val scene, and holds
+  at 4 views. Not yet: spilling marks (train with them), SAM 3's own masks as prompts (refuted, rung 2). Test not
+  touched.
+
 
 ## X69a to X69q, the exploration of issue #69 before E69a (a local branch, never pushed): five generators fit the bedroom below Déjà View, none fits three scenes, the render loss never trained (15.11.2026 to 18.11.2026)
 - **What this entry is:** one summary of seventeen runs of a point generator on the fused voxel grid, written when the line of work

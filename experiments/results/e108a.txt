@@ -1,0 +1,33 @@
+E108a (issue #108): Hypersim's baselines on SAGE-10k, configs/eval_sage.yaml, run runs/eval_sage-20261202-235653 (git ec13589), 3080.
+170 rooms rendered, 101 pass sage-splits (91 train, 10 val), 69 skipped (Deja View's rays no pinhole).
+
+train | Deja View | accuracy_cm 2.977 | completeness_cm 2.430 | chamfer_cm 2.703 | miou 0.274 | pq 0.193 | ap 0.270 | 0.0 s
+train | Refined, SAM 3 | accuracy_cm 2.877 | completeness_cm 2.710 | chamfer_cm 2.793 | miou 0.274 | pq 0.193 | ap 0.270 | 1.5 s
+train | Refined, no segments | accuracy_cm 2.858 | completeness_cm 2.776 | chamfer_cm 2.817 | miou 0.274 | pq 0.193 | ap 0.270 | 1.7 s
+train | Refined, GT | accuracy_cm 2.868 | completeness_cm 2.724 | chamfer_cm 2.796 | miou 0.274 | pq 0.193 | ap 0.270 | 1.6 s
+train | Deja View, kept 0.5, none | accuracy_cm 2.939 | completeness_cm 2.546 | chamfer_cm 2.743 | miou 0.274 | pq 0.193 | ap 0.270 | 0.0 s
+train | Deja View, kept 0.5, SAM 3 | accuracy_cm 2.949 | completeness_cm 2.546 | chamfer_cm 2.747 | miou 0.274 | pq 0.193 | ap 0.270 | 0.0 s
+train | Deja View, kept 0.5, GT | accuracy_cm 2.941 | completeness_cm 2.546 | chamfer_cm 2.743 | miou 0.274 | pq 0.193 | ap 0.270 | 0.0 s
+val | Deja View | accuracy_cm 1.661 | completeness_cm 1.126 | chamfer_cm 1.393 | miou 0.196 | pq 0.177 | ap 0.255 | 0.0 s
+val | Refined, SAM 3 | accuracy_cm 1.571 | completeness_cm 1.343 | chamfer_cm 1.457 | miou 0.196 | pq 0.177 | ap 0.255 | 1.5 s
+val | Refined, no segments | accuracy_cm 1.557 | completeness_cm 1.380 | chamfer_cm 1.468 | miou 0.196 | pq 0.177 | ap 0.255 | 1.7 s
+val | Refined, GT | accuracy_cm 1.562 | completeness_cm 1.353 | chamfer_cm 1.458 | miou 0.196 | pq 0.177 | ap 0.255 | 1.6 s
+val | Deja View, kept 0.5, none | accuracy_cm 1.583 | completeness_cm 1.252 | chamfer_cm 1.417 | miou 0.196 | pq 0.177 | ap 0.255 | 0.0 s
+val | Deja View, kept 0.5, SAM 3 | accuracy_cm 1.588 | completeness_cm 1.248 | chamfer_cm 1.418 | miou 0.196 | pq 0.177 | ap 0.255 | 0.0 s
+val | Deja View, kept 0.5, GT | accuracy_cm 1.583 | completeness_cm 1.251 | chamfer_cm 1.417 | miou 0.196 | pq 0.177 | ap 0.255 | 0.0 s
+
+Per room against Deja View (Chamfer):
+train 91 DV median 1.48 range 0.78-49.71
+  Refined, SAM 3               better than DV in 1 of 91, median diff +0.067
+  Refined, no segments         better than DV in 0 of 91, median diff +0.078
+  Refined, GT                  better than DV in 1 of 91, median diff +0.066
+  Deja View, kept 0.5, none    better than DV in 18 of 91, median diff +0.037
+  Deja View, kept 0.5, SAM 3   better than DV in 17 of 91, median diff +0.038
+  Deja View, kept 0.5, GT      better than DV in 18 of 91, median diff +0.036
+val 10 DV median 1.33 range 0.96-2.00
+  Refined, SAM 3               better than DV in 0 of 10, median diff +0.065
+  Refined, no segments         better than DV in 0 of 10, median diff +0.082
+  Refined, GT                  better than DV in 0 of 10, median diff +0.071
+  Deja View, kept 0.5, none    better than DV in 3 of 10, median diff +0.026
+  Deja View, kept 0.5, SAM 3   better than DV in 3 of 10, median diff +0.026
+  Deja View, kept 0.5, GT      better than DV in 3 of 10, median diff +0.026
