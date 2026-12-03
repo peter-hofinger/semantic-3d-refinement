@@ -8063,3 +8063,9 @@ Where the entries break the rules they were given, the record stands as follows:
   #69's generator stays behind Déjà View per pixel (5.102) and the filter (5.688); its fine stage is not the problem (1.991 on GT
   voxels). Not yet tried: other inputs (image features, Déjà View's depth uncertainty per pixel), a coarser grid, per-scene spread
   over seeds. Test untouched.
+- **Best and worst val scene of the 153-scene chain, rendered (`experiments/figures/e69g_val_<scene>_{rgb,gray,ids}.jpg`,
+  `e69a_renders.py scene=`):** best `ai_003_010` (attic, 6.9 cm voxels): chain 3.42 cm against Déjà View's 3.07 and the oracle
+  chain's 2.04; the chain drops Déjà View's floaters over the floor but blurs the furniture. Worst `ai_009_009` (atrium, 19.6 cm
+  voxels): chain 21.41 cm against Déjà View's 16.36 and the oracle chain's 4.53; the coarse stage loses the far colonnade and
+  parts of the side walls (holes in completeness), and keeps blocky floaters around the plant. At 192 voxels a side, a large
+  scene's voxels are 20 cm, coarser than the surface they are meant to find.

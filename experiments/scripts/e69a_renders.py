@@ -1,4 +1,7 @@
-"""E69a: the bedroom from views 18, 0, 12, 6 as GT, Déjà View and any generator clouds, in three looks.
+"""E69a: one scene as GT, Déjà View and any generator clouds, in three looks.
+
+The bedroom from views 18, 0, 12, 6 unless `scene=` names another; another scene is shown from above (the dollhouse)
+and from its debug views 0 and 10.
 
 Draws the same columns three times: `<stem>_gray.jpg` (gray under a headlight, normals from each cloud's own
 neighbours), `<stem>_rgb.jpg` (the image colour of the point) and `<stem>_ids.jpg` (the instance id, one colour per
@@ -8,7 +11,7 @@ pixel's, and the GT column has the GT's own instance ids (Hypersim's), so its id
 columns' (SAM 3's linked masks). Every cloud is capped at 1 M random points; a splat is half the mean distance to the
 4 nearest neighbours, at most 3 times the cloud's median.
 
-uv run python experiments/scripts/e69a_renders.py <stem> runs/e69a/<rung>_eval.yaml \
+uv run python experiments/scripts/e69a_renders.py <stem> runs/e69a/<rung>_eval.yaml [scene=<folder>] \
     "seeded=e69a-overfit1-seeded-s0" "oracle=e69a-oracle-seeded"
 """
 
@@ -29,8 +32,8 @@ from src.analysis.render import headlight, splat
 from src.analysis.scene_eval import load_inputs
 from src.analysis.scene_figures import (
     PRESENTATION_SCENE,
-    PRESENTATION_VIEWS,
     render_cameras,
+    shown,
 )
 from src.evaluation.labeled import align_output
 from src.refinement.multiview import points_from_rays
@@ -76,8 +79,10 @@ def main() -> None:
     """Draw the three figures."""
     stem, config = sys.argv[1], Path(sys.argv[2])
     pairs = [a.rsplit("=", 1) for a in sys.argv[3:]]
+    scene = dict(pairs).pop("scene", PRESENTATION_SCENE)
+    pairs = [(title, name) for title, name in pairs if title != "scene"]
     raw = yaml.safe_load(config.read_text())
-    inputs = load_inputs(raw, PRESENTATION_SCENE, torch.device("cpu"))
+    inputs = load_inputs(raw, scene, torch.device("cpu"))
     pixels = points_from_rays(
         inputs.scene.depth.double(), inputs.scene.rays.double()
     ).numpy()
@@ -95,7 +100,7 @@ def main() -> None:
         "ground truth": prepare(truth.points, pixel_colors, truth.instance, rng),
         "Déjà View": prepare(apply_alignment(flat, align), images, ids, rng),
     }
-    folder = Path(raw["root"]) / PRESENTATION_SCENE
+    folder = Path(raw["root"]) / scene
     for title, name in pairs:
         points = np.load(folder / f"{name}_{raw['views']}_cloud.npz")["points"]
         near = tree.query(points.astype(np.float64), workers=-1)[1]
@@ -108,8 +113,8 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     cameras = {
         v: c
-        for v, c in render_cameras(inputs, PRESENTATION_VIEWS).items()
-        if v != "dollhouse"
+        for v, c in render_cameras(inputs, shown(scene)[1]).items()
+        if v != "dollhouse" or scene != PRESENTATION_SCENE
     }
     for look in LOOKS:
         fig, axes = plt.subplots(
@@ -142,7 +147,7 @@ def main() -> None:
                     ax.set_title(title, fontsize=9)
             row[0].set_ylabel(view.split(",")[0], fontsize=10)
         fig.suptitle(
-            f"Bedroom ai_006_007, {look}; generated points take the colour and id of the nearest Déjà View pixel",
+            f"{scene}, {look}; generated points take the colour and id of the nearest Déjà View pixel",
             x=0.01,
             ha="left",
             fontsize=10,
