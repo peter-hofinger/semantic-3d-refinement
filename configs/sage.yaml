@@ -6,7 +6,7 @@ raw_root: data/sage/raw                 # unzipped rooms: <layout>/{layout_*.jso
 kit_root: data/third_party/sage         # the dataset's kits/ at the pinned revision (Apache-2.0)
 output_root: data/processed/sage        # views and ground truth (.npz), same format as Hypersim
 
-rooms: 100          # how many rooms to download and render (100 to 1000 planned; 50 MB each raw)
+rooms: 170          # rooms downloaded and rendered; about 60% pass sage-splits (E108a: about 100 usable)
 held_out: 10        # the last rooms of the list: SAGE's val split, never trained on
 seed: 0             # which rooms (evenly spaced over the sorted list, offset by the seed) and camera paths
 

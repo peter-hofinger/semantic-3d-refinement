@@ -4,12 +4,32 @@ output_dir: runs
 root: data/processed/sage
 dataset: data/processed/sage/splits.yaml   # split -> usable rooms, written by sage-splits
 aggregated: [train, val]
-per_scene: [val]
+per_scene: [train, val]
 views: views_n20_uniform_504
 backbone: dejaview_k16
 segmentation: sam3image-nyu40-t0.3
 vocabulary: hypersim   # NYU40, the classes sage-prepare maps SAGE's types to
 refine: configs/refine.yaml
-variants:
+variants:   # E108a (issue #108): the baselines of Hypersim's tables
   - name: Deja View
     refiner: none
+  - name: Refined, SAM 3
+    refiner: joint
+  - name: Refined, no segments
+    refiner: joint
+    segments: none
+  - name: Refined, GT
+    refiner: joint
+    segments: gt
+  - name: Deja View, kept 0.5, none
+    refiner: none
+    keep: 0.5
+    keep_segments: none
+  - name: Deja View, kept 0.5, SAM 3
+    refiner: none
+    keep: 0.5
+    keep_segments: sam3
+  - name: Deja View, kept 0.5, GT
+    refiner: none
+    keep: 0.5
+    keep_segments: gt
