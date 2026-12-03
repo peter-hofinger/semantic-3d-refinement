@@ -1,0 +1,77 @@
+# E98a (issue #98): the keep head of experiments/scripts/e98a_train.py (configs/e98a.yaml) as a cut of
+# Déjà View's pixels (`keep_by`: its logit, higher keeps), against the voxel density cut with no ids
+# (E86a's plain density, the best filter on val) and with SAM 3's (E27a), at the same kept shares q.
+# q is chosen on dev and reported on val; protocol as E86a (experiments/configs/e86a.yaml).
+output_dir: runs
+root: data/processed/hypersim
+dataset: configs/hypersim.yaml
+aggregated: [dev, val, test]
+per_scene: [dev, val, stress]
+views: views_n20_uniform_504
+backbone: dejaview_k16
+segmentation: sam3image-nyu40-t0.3
+vocabulary: hypersim
+refine: configs/refine.yaml
+variants:
+  - name: Déjà View
+    refiner: none
+  - name: E98a head, kept 0.9
+    refiner: none
+    keep: 0.9
+    keep_by: e98a_keep
+  - name: density, kept 0.9, none
+    refiner: none
+    keep: 0.9
+    keep_segments: none
+  - name: density, kept 0.9, SAM 3
+    refiner: none
+    keep: 0.9
+    keep_segments: sam3
+  - name: E98a head, kept 0.7
+    refiner: none
+    keep: 0.7
+    keep_by: e98a_keep
+  - name: density, kept 0.7, none
+    refiner: none
+    keep: 0.7
+    keep_segments: none
+  - name: density, kept 0.7, SAM 3
+    refiner: none
+    keep: 0.7
+    keep_segments: sam3
+  - name: E98a head, kept 0.5
+    refiner: none
+    keep: 0.5
+    keep_by: e98a_keep
+  - name: density, kept 0.5, none
+    refiner: none
+    keep: 0.5
+    keep_segments: none
+  - name: density, kept 0.5, SAM 3
+    refiner: none
+    keep: 0.5
+    keep_segments: sam3
+  - name: E98a head, kept 0.4
+    refiner: none
+    keep: 0.4
+    keep_by: e98a_keep
+  - name: density, kept 0.4, none
+    refiner: none
+    keep: 0.4
+    keep_segments: none
+  - name: density, kept 0.4, SAM 3
+    refiner: none
+    keep: 0.4
+    keep_segments: sam3
+  - name: E98a head, kept 0.3
+    refiner: none
+    keep: 0.3
+    keep_by: e98a_keep
+  - name: density, kept 0.3, none
+    refiner: none
+    keep: 0.3
+    keep_segments: none
+  - name: density, kept 0.3, SAM 3
+    refiner: none
+    keep: 0.3
+    keep_segments: sam3

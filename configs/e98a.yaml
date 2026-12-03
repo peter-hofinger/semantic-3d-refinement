@@ -1,0 +1,24 @@
+# E98a (issue #98): E84q's run (configs/e84q_dev_resnet.yaml) trained on the 40 train scenes, one
+# random scene per step, the step kept by the dev scenes' expected loss, scores written for dev and val
+# (experiments/scripts/e98a_train.py). Everything but the scenes, the steps and the step choice is E84q's.
+root: data/processed/hypersim
+cache_root: /cluster/vc18/pr26rb01/e98a/hypersim   # features and probes, outside the home quota
+split_file: configs/hypersim.yaml
+exclude: [ai_003_001_cam_00]   # train: Déjà View's rays fit no pinhole (pinhole residual >= 10 px on 19 of 20 views, up to 11.0; fit_pinhole asserts < 10)
+views: views_n20_uniform_504
+backbone: dejaview_k16
+tag: e98a_keep
+resnet: {width: 64, dilations: [2, 4]}
+r: 8
+miss: bound
+tail: true
+temperature:
+  start: 1.0
+  end: 0.1
+  steps: 500
+eps: 1.0e-6
+steps: 3000        # one scene each: 75 passes over each of the 40 scenes (E84q: 700 steps x 3 scenes)
+lr: 1.0e-3         # Adam, constant, no weight decay
+chunk: 2
+eval_every: 250    # the dev loss; the kept step is the least of those at or after the temperature's end
+seed: 0
