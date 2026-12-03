@@ -10,6 +10,9 @@ time; the oracle chain (fine stage on the GT's voxels) is its upper bound.
 `clouds <cfg> <split>`     writes the chain's (named after the coarse rung) and the oracle
                            chain's clouds per scene (`cloud_eval`'s `cloud` files) at the
                            calibrated setting
+`confidence <cfg> <split>` writes Deja View's pixels cut to the top fraction `keep` by
+                           its confidence (E57c's "confidence only"), the baseline a
+                           post-hoc cut needs no training for
 """
 
 import itertools
@@ -155,6 +158,23 @@ def clouds(cfg: dict, names: list[str]) -> None:
         print(json.dumps(row), flush=True)
 
 
+def confidence(cfg: dict, names: list[str]) -> None:
+    """Write Deja View's pixels above its confidence quantile 1 - keep, per scene."""
+    fine_cfg = yaml.safe_load(Path(cfg["fine_cfg"]).read_text())
+    q = cfg["keep"]
+    for name in names:
+        arrays = e69e.scene_arrays(fine_cfg, name)
+        log_conf = arrays["log_conf"]
+        kept = arrays["points"][log_conf >= np.quantile(log_conf, 1 - q)]
+        np.savez(
+            Path(fine_cfg["root"])
+            / name
+            / f"dv-confidence-q{q}_{fine_cfg['views']}_cloud.npz",
+            points=kept.astype(np.float32),
+        )
+        print(json.dumps({"scene": name, "points": len(kept)}), flush=True)
+
+
 def main() -> None:
     """Dispatch a command; see the module docstring."""
     command, cfg_path, *rest = sys.argv[1:]
@@ -168,6 +188,8 @@ def main() -> None:
         calibrate(cfg, names)
     elif command == "clouds":
         clouds(cfg, names)
+    elif command == "confidence":
+        confidence(cfg, names)
     else:
         raise SystemExit(__doc__)
 

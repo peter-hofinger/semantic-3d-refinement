@@ -14,3 +14,4 @@ min_per_parent: [0, 1]
 coarse_threshold: null
 fine_threshold: null
 mpp: null
+keep: 0.5                     # `confidence`: the top half of Deja View's pixels by its confidence (E57c's q 0.5)

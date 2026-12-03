@@ -8069,3 +8069,10 @@ Where the entries break the rules they were given, the record stands as follows:
   voxels): chain 21.41 cm against Déjà View's 16.36 and the oracle chain's 4.53; the coarse stage loses the far colonnade and
   parts of the side walls (holes in completeness), and keeps blocky floaters around the plant. At 192 voxels a side, a large
   scene's voxels are 20 cm, coarser than the surface they are meant to find.
+- **Slide figure and the confidence baseline (03.12.2026, Peter; `experiments/figures/e69g_slide_ai_003_010_cam_00.png`,
+  `e69g_slide.py`):** the best val scene for the chain, 3 rows (from above without the ceiling, debug views 0 and 10) x ground
+  truth, Déjà View, its top half by confidence (E57c's "confidence only", `e69g.py confidence`), ours, the oracle chain. Peter
+  asked for this scene in the talk, not the bedroom of issue #7. In one `cloud_eval` run on val
+  (`runs/e69g_cloud_eval-20261203-083433`, every other row identical to the run above), the confidence cut: accuracy 3.134,
+  completeness 32.988, Chamfer 18.061 cm (this scene 17.42); like E57c on dev (completeness 48.5 cm), a global cut drops whole
+  low-confidence regions (the far wall, the ceiling). On the slide's scene: Déjà View 3.07, ours 3.42, oracle chain 2.04 cm.

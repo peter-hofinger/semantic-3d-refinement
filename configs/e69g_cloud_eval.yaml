@@ -12,6 +12,7 @@ variants:
   - {name: "Déjà View, per pixel (scene_eval)", kind: per_pixel}
   - {name: Déjà View, kind: pixels}
   - {name: "Déjà View, kept 0.5 (E27a's filter)", kind: pixels, keep: 0.5}
+  - {name: "Déjà View, top 0.5 by confidence", kind: cloud, file: dv-confidence-q0.5}
   - {name: "chain coarse (40 scenes) -> fine", kind: cloud, file: e69g-chain-gen_n40_aug}
   - {name: "chain coarse (153 scenes) -> fine", kind: cloud, file: e69g-chain-gen_n153_aug}
   - {name: "oracle parents -> fine", kind: cloud, file: e69g-oracle}
