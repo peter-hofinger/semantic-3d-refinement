@@ -8101,3 +8101,10 @@ Where the entries break the rules they were given, the record stands as follows:
   below 0.058 (six runs without features: 0.0603-0.0612), and the chain below the 40-scene chain's 6.873 cm. Refuted if best val
   BCE stays >= 0.058. The bar for issue #69 stays Déjà View per pixel (5.102) and the filter (5.688, same protocol). One seed:
   a gain inside 0.001 BCE or 0.3 cm is noise.
+- **Revised before any result (03.12.2026, Peter):** a mean over views discards whether the views agree, the cue that
+  locates surface (photo-consistency; MVSNet's variance cost, Yao et al. 2018). Peter asked why the weaker variant runs first;
+  with compute this short it should not. The mean-only run was stopped at step 2000 (val BCE 0.0625; the run without
+  features: 0.0630 at the same step; `runs/e69f/gen_n40_aug_dino_stopped`). It now runs as `gen_n40_aug_dino_spread`: the
+  first 16 PCA channels, their mean and their std over the views that see the voxel, and the fraction (33 channels, as
+  before, so 91 ms per step and about 33 min; 32 + 32 + 1 channels cost 130 ms, 47 min). The mean alone becomes the ablation,
+  run only if this one clears the bar. Hypothesis and bar unchanged: best val BCE < 0.058, chain < 6.873 cm.

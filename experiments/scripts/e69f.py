@@ -14,8 +14,9 @@ Any argument key=value overrides that setting of the config.
                                empty, and Deja View's own voxels (rung 4's input test)
 
 Same frame, grid and GT as E69e (`experiments/scripts/e69e.py`, `scene_arrays`).
-With `dino` > 0 (E69h) the inputs gain that many whitened DINOv2 PCA channels and the
-fraction of views seeing the voxel (`voxel_parents.project_features`), computed on the
+With `dino` > 0 (E69h) the inputs gain that many whitened DINOv2 PCA channels (twice as
+many with `dino_spread`: mean and std over the views) and the fraction of views seeing
+the voxel (`voxel_parents.project_features`), computed on the
 GPU per step from the cached patch features; the 48 symmetries move them as scalars.
 """
 
@@ -97,14 +98,18 @@ def load(cfg: dict, name: str) -> Grid:
     s = load_parents(folder / f"{cfg['cache']}.npz")
     if not cfg.get("dino"):
         return Grid(s, None)
-    pca = Pca.load(pca_path(Path(cfg["root"]), cfg["dino_cache"], cfg["dino"]))
+    pca = Pca.load(pca_path(Path(cfg["root"]), cfg["dino_cache"], cfg["dino_pca"]))
     patches = load_patches(
         Path(cfg["root"]), name, cfg["dino_cache"], cfg["views"], pca
     ).to(DEVICE)
-    patches = patches.float() / torch.from_numpy(pca.std).to(DEVICE)[:, None, None]
+    std = torch.from_numpy(pca.std).to(DEVICE)[:, None, None]
+    patches = (patches.float() / std)[:, : cfg["dino"]]  # the leading components
     geo = Geometry.load(folder / f"{cfg['backbone']}_{cfg['views']}.npz")
     k, c2w = torch.from_numpy(geo.intrinsics), torch.from_numpy(geo.cam_to_world)
-    f = project_features(s.lo, s.cell, s.dims, patches, k, c2w, geo.depth.shape[1:])
+    f = project_features(
+        s.lo, s.cell, s.dims, patches, k, c2w, geo.depth.shape[1:],
+        spread=cfg["dino_spread"],
+    )  # fmt: skip
     pinned = DEVICE.type == "cuda"
     return Grid(s, f.half().cpu().pin_memory() if pinned else f.half().cpu())
 
@@ -125,7 +130,8 @@ def baseline(cfg: dict, names: list[str]) -> None:
 def build_model(cfg: dict, rate: float) -> UNet3d:
     """Build a config's U-Net, its logit at the occupancy rate."""
     torch.manual_seed(cfg["seed"])
-    inputs = STATS + (cfg["dino"] + 1 if cfg.get("dino") else 0)
+    per = 2 if cfg.get("dino_spread") else 1
+    inputs = STATS + (per * cfg["dino"] + 1 if cfg.get("dino") else 0)
     model = UNet3d(
         cfg["width"], cfg["levels"], recompute=cfg["recompute"], inputs=inputs
     )

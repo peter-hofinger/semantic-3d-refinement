@@ -15,5 +15,5 @@ variants:
   - {name: "Déjà View, top 0.5 by confidence", kind: cloud, file: dv-confidence-q0.5}
   - {name: "chain coarse (40 scenes) -> fine", kind: cloud, file: e69g-chain-gen_n40_aug}
   - {name: "chain coarse (153 scenes) -> fine", kind: cloud, file: e69g-chain-gen_n153_aug}
-  - {name: "chain coarse (40 scenes, DINOv2) -> fine", kind: cloud, file: e69g-chain-gen_n40_aug_dino}
+  - {name: "chain coarse (40 scenes, DINOv2 mean + spread) -> fine", kind: cloud, file: e69g-chain-gen_n40_aug_dino_spread}
   - {name: "oracle parents -> fine", kind: cloud, file: e69g-oracle}

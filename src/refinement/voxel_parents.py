@@ -31,9 +31,13 @@ each voxel centre c into each view v (Deja View's own pinhole cameras, which put
 raw points within 1 px of their pixels on the bedroom), bilinearly between patch
 centres, and averages over the views that see c in front of the camera and inside the
 image: f(c) = sum_v m_v(c) F_v(pi_v(c)) / max(1, sum_v m_v(c)). GenRecon learns this
-fusion; the mean is its simplest permutation-invariant form. The fraction of views
-that see c is one more channel. No occlusion test: whether c lies before, on or behind
-Deja View's surface is left to the statistics around it.
+fusion; the mean is its simplest permutation-invariant form. With `spread`, the
+per-channel standard deviation over the same views follows the mean: the views agree at
+a surface they all see and disagree in free space or behind an occluder, the
+photo-consistency that multi-view stereo's cost volumes build on (e.g. MVSNet's
+variance cost, Yao et al. 2018); a mean alone discards it. The fraction of views that
+see c is the last channel. No occlusion test: whether c lies before, on or behind Deja
+View's surface is left to the agreement and the statistics around it.
 """
 
 import dataclasses
@@ -135,12 +139,14 @@ def dense_target(scene: ParentScene, device: torch.device) -> Tensor:
 def project_features(  # noqa: PLR0913, PLR0917 - one scene's grid, features, cameras
     lo: Tensor, cell: float, dims: tuple[int, int, int], patches: Tensor,
     intrinsics: Tensor, cam_to_world: Tensor, size: tuple[int, int],
+    *, spread: bool = False,
 ) -> Tensor:  # fmt: skip
-    """Mean feature over the views seeing each voxel centre, and their fraction.
+    """Mean (and std) feature over the views seeing each voxel centre; their fraction.
 
     patches (V, C, h, w) float, one per patch of each H x W view, size = (H, W);
     intrinsics (V, 3, 3) and cam_to_world (V, 4, 4) in the grid's frame (OpenCV axes,
-    pixel corners at integers). Returns (1, C + 1, X, Y, Z) float32 on patches' device.
+    pixel corners at integers). Returns (1, C (+ C) + 1, X, Y, Z) float32 on patches'
+    device: mean, the std over the same views if `spread` (0 where under two), fraction.
     """
     views, channels = patches.shape[:2]
     assert intrinsics.shape == (views, 3, 3) and cam_to_world.shape == (views, 4, 4)
@@ -150,6 +156,7 @@ def project_features(  # noqa: PLR0913, PLR0917 - one scene's grid, features, ca
     centres = lo.to(dev, torch.float32) + cell * centres
     height, width = size
     total = torch.zeros(channels, len(centres), device=dev)
+    squares = torch.zeros_like(total) if spread else None
     seen = torch.zeros(len(centres), device=dev)
     w2c = torch.linalg.inv(cam_to_world.to(dev, torch.float64)).float()
     k = intrinsics.to(dev, torch.float32)
@@ -169,10 +176,16 @@ def project_features(  # noqa: PLR0913, PLR0917 - one scene's grid, features, ca
             align_corners=False,
         ).view(channels, -1)
         total += sampled * mask
+        if squares is not None:
+            squares += sampled.square() * mask
         seen += mask
-    out = torch.cat([total / seen.clamp(min=1), (seen / views)[None]])
+    mean = total / seen.clamp(min=1)
+    parts = [mean]
+    if squares is not None:
+        parts.append((squares / seen.clamp(min=1) - mean.square()).clamp(min=0).sqrt())
+    out = torch.cat([*parts, (seen / views)[None]])
     assert out.isfinite().all()
-    return out.view(1, channels + 1, *dims)
+    return out.view(1, len(out), *dims)
 
 
 def block(c_in: int, c_out: int) -> nn.Sequential:

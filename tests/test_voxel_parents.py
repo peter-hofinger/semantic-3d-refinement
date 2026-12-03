@@ -192,6 +192,20 @@ def test_projected_features_average_the_views_that_see_the_voxel() -> None:
     )
 
 
+def test_spread_is_the_std_over_the_views_that_see_the_voxel() -> None:
+    patches = torch.stack([torch.full((1, 2, 3), 2.0), torch.full((1, 2, 3), 6.0)])
+    k = torch.tensor([[30.0, 0, 21], [0, 30.0, 14], [0, 0, 1]]).expand(2, 3, 3)
+    behind = torch.eye(4)
+    behind[:3, :3] = torch.diag(torch.tensor([-1.0, 1, -1]))
+    for c2w, std in ((torch.stack([torch.eye(4), torch.eye(4)]), 2.0),
+                     (torch.stack([torch.eye(4), behind]), 0.0)):  # fmt: skip
+        lo = torch.tensor([-0.05, -0.05, 1.0], dtype=torch.float64)
+        out = vp.project_features(lo, 0.1, (1, 1, 1), patches, k, c2w, (28, 42),
+                                  spread=True).flatten()  # fmt: skip
+        mean, seen = (4.0, 1.0) if std else (2.0, 0.5)
+        assert torch.allclose(out, torch.tensor([mean, std, seen]), atol=1e-5)
+
+
 def test_octahedral_moves_feature_channels_as_scalars() -> None:
     torch.manual_seed(0)
     x = torch.randn(1, vc.STATS + 3, 4, 6, 8)
