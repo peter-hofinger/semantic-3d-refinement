@@ -21,6 +21,7 @@ uv run python experiments/scripts/e110a_learned_propagation.py --cfg configs/e11
 """
 
 import argparse
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -295,7 +296,10 @@ def main() -> None:
     train_raw = dict(raw)
     cfg |= {"prompts": args.prompts} if args.prompts else {}
     raw |= {k: v for k, v in (("root", args.root), ("views", args.views)) if v}
-    out = Path(raw["output_dir"]) / f"{args.cfg.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
+    out = (
+        Path(raw["output_dir"])
+        / f"{args.cfg.stem}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    )
     out.mkdir(parents=True)
     (out / "run.yaml").write_text(yaml.safe_dump({"config": cfg, "git": git_hash()}))
     net_path = args.net
