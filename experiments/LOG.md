@@ -8078,3 +8078,26 @@ Where the entries break the rules they were given, the record stands as follows:
   low-confidence regions (the far wall, the ceiling). On the slide's scene: Déjà View 3.07, ours 3.42, oracle chain 2.04 cm.
 - **Slide, leaner (03.12.2026, Peter):** the confidence column is dropped from the figure (it stays scored above), the chain's
   title reads "Coarse → fine", numbers are bare "cm".
+
+## Plan: E69h = the coarse stage with DINOv2 features projected to every voxel (issue #69, 03.12.2026)
+- **Name:** this branch's LOG calls the November runs on the old branch X69a-q; their commits used E69h and E69i for
+  other runs. Here E69h is this experiment.
+- **Why:** E69f's coarse stage stalls at val BCE 0.061 whatever its size, optimiser or data (40 or 153 scenes). Its inputs
+  describe only the voxels Déjà View put points in; a surface voxel Déjà View missed looks like empty space. GenRecon (2026,
+  arXiv 2605.23888) and Pixal3D (Li et al. 2026) give every voxel the image features of the pixels it projects to, so a missed
+  voxel still sees what the views show along its rays. Peter asked for this (03.12.) and, as compute is short, to go straight to
+  rung 5 instead of climbing the ladder again.
+- **Change, one:** `gen_n40_aug_dino` = `gen_n40_aug` (the best chain so far, 6.873 cm) plus 33 input channels. DINOv2-B/14
+  (Oquab et al. 2023, Apache-2.0) patch features of the 20 views (`src/backbone/dinov2.py`, now also cached for `train_extra`,
+  0.4 s per scene), reduced to 32 channels by a PCA fitted on the 153 training scenes only and whitened by each channel's std
+  (11.5 down to 3.5 before). They are sampled at the projection of every voxel centre into every view through Déjà View's own
+  pinhole cameras (these put its raw points within 1 px of their pixels: median 0.7-1.0 px, 99th percentile 4-5 px, bedroom
+  views 0 and 7) and averaged over the views that see the centre; the 33rd channel is the fraction of views that see it
+  (`voxel_parents.project_features`). GenRecon learns this fusion; the mean is its simplest permutation-invariant form. No
+  occlusion test. Projected once per scene at load and kept in pinned memory: a step costs 91 ms against 53 ms without
+  (bedroom), so 20,000 steps take about 33 min, over the 30-min limit; Peter allowed it (03.12.). Then the chain exactly as
+  E69g: calibrate on dev, `cloud_eval` on val.
+- **Hypothesis and what refutes it:** image features find surface that Déjà View's statistics cannot. The best val BCE falls
+  below 0.058 (six runs without features: 0.0603-0.0612), and the chain below the 40-scene chain's 6.873 cm. Refuted if best val
+  BCE stays >= 0.058. The bar for issue #69 stays Déjà View per pixel (5.102) and the filter (5.688, same protocol). One seed:
+  a gain inside 0.001 BCE or 0.3 cm is noise.

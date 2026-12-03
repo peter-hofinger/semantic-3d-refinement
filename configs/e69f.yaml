@@ -24,6 +24,8 @@ recompute: false  # gradient checkpointing per block: same gradients, less memor
 eval_every: 100   # steps between full-grid scores
 val_every: 10     # steps between val BCEs of one random val scene (rung 5)
 augment: false    # train on one of the cube's 48 symmetries per step (`octahedral`)
+dino: 0           # E69h: DINOv2 PCA channels projected to every voxel (+1 visibility), 0: none
+dino_cache: dinov2b   # `backbone/dinov2.py`'s cache and PCA (configs/e69c.yaml's `dinov2`)
 
 rungs:
   # rung 0: the bedroom end to end, a few steps
@@ -54,3 +56,5 @@ rungs:
   gen_n40_aug_b8: {train: [train], count: 40, val: [val], steps: 3000, eval_every: 300, betas: [0.9, 0.95], augment: true, batch: 8, lr_schedule: cosine}
   # rung 5, data: gen_n40_aug on all 153 centred train scenes (train + train_extra), one change
   gen_n153_aug: {train: [train, train_extra], val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95], augment: true}
+  # E69h: gen_n40_aug with DINOv2 features projected to every voxel (Peter, 03.12.: straight to rung 5, ~33 min allowed)
+  gen_n40_aug_dino: {train: [train], count: 40, val: [val], steps: 20000, eval_every: 2000, betas: [0.9, 0.95], augment: true, dino: 32}

@@ -9,12 +9,14 @@ patch features f (V, h, w, 768) of DINOv2-B/14 (Apache-2.0) in float16, written 
 DINOv2.
 
 The 768 channels are reduced to `channels` by a PCA, x = W (f - mu), with W the top
-eigenvectors of the covariance of the patch features of the TRAIN split only: the dev
-and val scenes are projected by a basis they did not shape. The covariance is
-accumulated scene by scene in float64, so the fit is exact and needs no subsample.
+eigenvectors of the covariance of the patch features of the training scenes only
+(train and train_extra): the dev and val scenes are projected by a basis they did not
+shape. The covariance is accumulated scene by scene in float64, so the fit is exact and
+needs no subsample.
 
 `uv run python -m src.backbone.dinov2 configs/e69c.yaml` writes the missing caches of
-the train, val and dev scenes and, once, the PCA `<name>_pca<channels>.npz` in the root.
+the train, train_extra, val and dev scenes and, once, the PCA `<name>_pca<channels>.npz`
+in the root.
 """
 
 from __future__ import annotations
@@ -43,10 +45,15 @@ BATCH = 5  # views per forward pass
 
 @dataclasses.dataclass(frozen=True)
 class Pca:
-    """x = W (f - mu): `mean` mu (D,) and `components` W (C, D), orthonormal rows."""
+    """x = W (f - mu): `mean` mu (D,), `components` W (C, D) with orthonormal rows.
+
+    `std` (C,) is each channel's standard deviation over the fitted features, the square
+    root of its eigenvalue: x / std has unit variance on the training scenes.
+    """
 
     mean: np.ndarray
     components: np.ndarray
+    std: np.ndarray
 
     def project(self, features: np.ndarray) -> np.ndarray:
         """Return the features (..., D) reduced to (..., C), float32."""
@@ -57,13 +64,13 @@ class Pca:
 
     def save(self, path: Path) -> None:
         """Write mu and W."""
-        np.savez(path, mean=self.mean, components=self.components)
+        np.savez(path, mean=self.mean, components=self.components, std=self.std)
 
     @classmethod
     def load(cls, path: Path) -> Pca:
         """Read a basis written by `save`."""
         with np.load(path) as f:
-            return cls(f["mean"], f["components"])
+            return cls(f["mean"], f["components"], f["std"])
 
 
 def fit_pca(scenes: Iterable[np.ndarray], channels: int) -> Pca:
@@ -81,9 +88,10 @@ def fit_pca(scenes: Iterable[np.ndarray], channels: int) -> Pca:
     mean = total / n
     cov = outer / n - np.outer(mean, mean)
     values, vectors = np.linalg.eigh(cov)
-    top = vectors[:, np.argsort(values)[::-1][:channels]].T
+    order = np.argsort(values)[::-1][:channels]
+    top = vectors[:, order].T
     sign = np.sign(top[np.arange(channels), np.abs(top).argmax(1)])
-    return Pca(mean, top * sign[:, None])
+    return Pca(mean, top * sign[:, None], np.sqrt(values[order].clip(min=0)))
 
 
 def patch_features(
@@ -126,8 +134,8 @@ def pca_path(root: Path, name: str, channels: int) -> Path:
 
 
 def pca_scenes(split: HypersimConfig) -> list[str]:
-    """Return the scene folders the PCA is fitted on: the train split, no other."""
-    return [f"{s}_{c}" for s, c in split.scenes(["train"]).items()]
+    """Return the scene folders the PCA is fitted on: the training scenes, no other."""
+    return [f"{s}_{c}" for s, c in split.scenes(["train", "train_extra"]).items()]
 
 
 def load_patches(root: Path, scene: str, name: str, views: str, pca: Pca) -> Tensor:
@@ -148,7 +156,7 @@ def main() -> None:
     split = load_config(Path(raw["split_file"]))
     names = [
         f"{s}_{c}"
-        for sp in ("train", "val", "dev")
+        for sp in ("train", "train_extra", "val", "dev")
         for s, c in split.scenes([sp]).items()
     ]
     device = best_device()

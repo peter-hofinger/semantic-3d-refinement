@@ -36,7 +36,6 @@ from src.refinement.voxel_children import (
     to_device,
     window_batches,
 )
-from src.refinement.voxel_parents import dense_inputs
 
 DEVICE = e69e.DEVICE
 
@@ -59,9 +58,9 @@ def load_models(cfg: dict) -> tuple:
 @torch.no_grad()
 def coarse_logits(coarse: torch.nn.Module, coarse_cfg: dict, name: str) -> np.ndarray:
     """Return the coarse stage's logit (X Y Z,) of every voxel of a scene's grid."""
-    s = e69f.load(coarse_cfg, name)
+    x = e69f.load(coarse_cfg, name).inputs(DEVICE)
     with torch.autocast("cuda", torch.bfloat16, enabled=DEVICE.type == "cuda"):
-        return coarse(dense_inputs(s, DEVICE)).reshape(-1).float().cpu().numpy()
+        return coarse(x).reshape(-1).float().cpu().numpy()
 
 
 @torch.no_grad()

@@ -14,8 +14,12 @@ Any argument key=value overrides that setting of the config.
                                empty, and Deja View's own voxels (rung 4's input test)
 
 Same frame, grid and GT as E69e (`experiments/scripts/e69e.py`, `scene_arrays`).
+With `dino` > 0 (E69h) the inputs gain that many whitened DINOv2 PCA channels and the
+fraction of views seeing the voxel (`voxel_parents.project_features`), computed on the
+GPU per step from the cached patch features; the 48 symmetries move them as scalars.
 """
 
+import dataclasses
 import json
 import random
 import sys
@@ -30,8 +34,9 @@ from torch.utils.tensorboard import SummaryWriter
 
 from experiments.scripts.e69e import scale_of, scene_arrays, scenes_of
 from src.analysis.scene_eval import git_hash
+from src.backbone.dinov2 import Pca, load_patches, pca_path
 from src.geometry import Geometry
-from src.refinement.voxel_children import flat, unflat, voxel_of
+from src.refinement.voxel_children import STATS, flat, unflat, voxel_of
 from src.refinement.voxel_parents import (
     ParentScene,
     UNet3d,
@@ -41,6 +46,7 @@ from src.refinement.voxel_parents import (
     init_bias,
     load_parents,
     octahedral,
+    project_features,
     save_parents,
     scores,
 )
@@ -65,15 +71,48 @@ def prep_scene(cfg: dict, name: str) -> dict:
     }
 
 
-def load(cfg: dict, name: str) -> ParentScene:
-    """Load a cached scene."""
-    return load_parents(Path(cfg["root"]) / name / f"{cfg['cache']}.npz")
+@dataclasses.dataclass(frozen=True)
+class Grid:
+    """A cached scene and, with `dino`, its projected image features (float16, CPU).
+
+    The features depend on nothing trained, so they are projected once per scene at load
+    (100 ms on the GPU, two thirds of a step) and kept in pinned memory.
+    """
+
+    scene: ParentScene
+    features: torch.Tensor | None  # (1, dino + 1, X, Y, Z)
+
+    def inputs(self, device: torch.device) -> torch.Tensor:
+        """Return the inputs (1, C, X, Y, Z): statistics, then image features if any."""
+        x = dense_inputs(self.scene, device)
+        if self.features is None:
+            return x
+        f = self.features.to(device, non_blocking=True).float()
+        return torch.cat([x, f], 1)
+
+
+def load(cfg: dict, name: str) -> Grid:
+    """Load a cached scene; with `dino`, project its whitened DINOv2 PCA features."""
+    folder = Path(cfg["root"]) / name
+    s = load_parents(folder / f"{cfg['cache']}.npz")
+    if not cfg.get("dino"):
+        return Grid(s, None)
+    pca = Pca.load(pca_path(Path(cfg["root"]), cfg["dino_cache"], cfg["dino"]))
+    patches = load_patches(
+        Path(cfg["root"]), name, cfg["dino_cache"], cfg["views"], pca
+    ).to(DEVICE)
+    patches = patches.float() / torch.from_numpy(pca.std).to(DEVICE)[:, None, None]
+    geo = Geometry.load(folder / f"{cfg['backbone']}_{cfg['views']}.npz")
+    k, c2w = torch.from_numpy(geo.intrinsics), torch.from_numpy(geo.cam_to_world)
+    f = project_features(s.lo, s.cell, s.dims, patches, k, c2w, geo.depth.shape[1:])
+    pinned = DEVICE.type == "cuda"
+    return Grid(s, f.half().cpu().pin_memory() if pinned else f.half().cpu())
 
 
 def baseline(cfg: dict, names: list[str]) -> None:
     """Score 'occupied iff Deja View has a point in the voxel' on each scene."""
     for name in names:
-        s = load(cfg, name)
+        s = load(cfg, name).scene
         y = dense_target(s, DEVICE)
         rate = float(y.mean())
         x = dense_inputs(s, DEVICE)
@@ -86,16 +125,17 @@ def baseline(cfg: dict, names: list[str]) -> None:
 def build_model(cfg: dict, rate: float) -> UNet3d:
     """Build a config's U-Net, its logit at the occupancy rate."""
     torch.manual_seed(cfg["seed"])
-    model = UNet3d(cfg["width"], cfg["levels"], recompute=cfg["recompute"])
+    inputs = STATS + (cfg["dino"] + 1 if cfg.get("dino") else 0)
+    model = UNet3d(
+        cfg["width"], cfg["levels"], recompute=cfg["recompute"], inputs=inputs
+    )
     init_bias(model, rate)
     return model.to(DEVICE)
 
 
-def step_loss(
-    model: UNet3d, scene: ParentScene, sym: tuple | None = None
-) -> torch.Tensor:
+def step_loss(model: UNet3d, scene: Grid, sym: tuple | None = None) -> torch.Tensor:
     """BCE of one scene's full grid, moved by the cube symmetry (perm, sign) if given."""
-    x, y = dense_inputs(scene, DEVICE), dense_target(scene, DEVICE)
+    x, y = scene.inputs(DEVICE), dense_target(scene.scene, DEVICE)
     if sym is not None:
         x, y = octahedral(x, y, *sym)
     with torch.autocast("cuda", torch.bfloat16, enabled=DEVICE.type == "cuda"):
@@ -104,14 +144,12 @@ def step_loss(
 
 
 @torch.no_grad()
-def evaluate(
-    model: UNet3d, scene: ParentScene, *, empty: bool = False
-) -> dict[str, float]:
+def evaluate(model: UNet3d, scene: Grid, *, empty: bool = False) -> dict[str, float]:
     """BCE, precision, recall and F1 at logit 0 on one scene's full grid.
 
     `empty` gives every voxel the inputs of empty space (empty flag 1, the rest 0).
     """
-    x = dense_inputs(scene, DEVICE)
+    x = scene.inputs(DEVICE)
     if empty:
         x.zero_()
         x[:, 1] = 1
@@ -119,7 +157,7 @@ def evaluate(
     with torch.autocast("cuda", torch.bfloat16, enabled=DEVICE.type == "cuda"):
         logit = model(x)
     model.train()
-    return scores(logit, dense_target(scene, DEVICE))
+    return scores(logit, dense_target(scene.scene, DEVICE))
 
 
 def ablate(cfg: dict, rung_name: str, overrides: dict) -> None:
@@ -131,13 +169,13 @@ def ablate(cfg: dict, rung_name: str, overrides: dict) -> None:
     rows = []
     for name in scenes_of(cfg, cfg["train"]):
         s = load(cfg, name)
-        dv = torch.where(dense_inputs(s, DEVICE)[:, 1:2] > 0, -1.0, 1.0)
+        dv = torch.where(dense_inputs(s.scene, DEVICE)[:, 1:2] > 0, -1.0, 1.0)
         rows.append(
             {
                 "scene": name,
                 "model": evaluate(model, s),
                 "empty_inputs": evaluate(model, s, empty=True),
-                "deja_view_voxels": scores(dv, dense_target(s, DEVICE)),
+                "deja_view_voxels": scores(dv, dense_target(s.scene, DEVICE)),
             }
         )
         print(json.dumps(rows[-1]), flush=True)
@@ -164,7 +202,7 @@ def profile(cfg: dict, name: str, steps: int = 12) -> None:
 
     for _ in range(steps):
         t = time.perf_counter()
-        x, y = dense_inputs(scene, DEVICE), dense_target(scene, DEVICE)
+        x, y = scene.inputs(DEVICE), dense_target(scene.scene, DEVICE)
         t = lap("inputs", t)
         opt.zero_grad(set_to_none=True)
         with torch.autocast("cuda", torch.bfloat16):
@@ -178,7 +216,7 @@ def profile(cfg: dict, name: str, steps: int = 12) -> None:
     ms = {k: 1000 * float(np.median(v[2:])) for k, v in times.items()}
     print(
         json.dumps(
-            {"voxels": int(np.prod(scene.dims))}
+            {"voxels": int(np.prod(scene.scene.dims))}
             | {f"{k}_ms": v for k, v in ms.items()}
             | {"step_ms": sum(ms.values())}
             | {"peak_gib": torch.cuda.max_memory_allocated() / 2**30}
@@ -187,10 +225,10 @@ def profile(cfg: dict, name: str, steps: int = 12) -> None:
     )
 
 
-def val_baselines(scenes: list[ParentScene], rate: float) -> dict[str, float]:
+def val_baselines(grids: list[Grid], rate: float) -> dict[str, float]:
     """Mean over scenes of the constant predictor's BCE (train rate) and Deja View's F1."""
     bce, f1 = [], []
-    for s in scenes:
+    for s in (g.scene for g in grids):
         r = len(s.parents) / np.prod(s.dims)
         bce.append(-(r * np.log(rate) + (1 - r) * np.log(1 - rate)))
         dv = torch.where(dense_inputs(s, DEVICE)[:, 1:2] > 0, -1.0, 1.0)
@@ -215,7 +253,7 @@ def train(cfg: dict, rung_name: str, overrides: dict) -> None:
     scenes = [load(cfg, n) for n in names]
     val = [load(cfg, n) for n in scenes_of(cfg, cfg.get("val", []))]
     rate = float(
-        np.mean([len(s.parents) / np.prod(s.dims) for s in scenes]),
+        np.mean([len(g.scene.parents) / np.prod(g.scene.dims) for g in scenes]),
     )
     model = build_model(cfg, rate)
     opt = torch.optim.AdamW(
@@ -287,7 +325,8 @@ def clouds(cfg: dict, rung_name: str, names: list[str]) -> None:
     model.load_state_dict(torch.load(out / "best_model.pt", map_location=DEVICE))
     model.eval()
     for name in names:
-        s = load(cfg, name)
+        grid = load(cfg, name)
+        s = grid.scene
         folder = Path(cfg["root"]) / name
         geo = Geometry.load(folder / f"{cfg['backbone']}_{cfg['views']}.npz")
         assert geo.ray_origins is not None
@@ -295,7 +334,7 @@ def clouds(cfg: dict, rung_name: str, names: list[str]) -> None:
         raw = geo.ray_origins + geo.depth[..., None] * geo.ray_directions
         raw = raw.reshape(-1, 3).astype(np.float64)
         with torch.autocast("cuda", torch.bfloat16, enabled=DEVICE.type == "cuda"):
-            logit = model(dense_inputs(s, DEVICE))
+            logit = model(grid.inputs(DEVICE))
         kept = (logit.reshape(-1) > 0).cpu().numpy()
         g = (raw - s.lo.numpy()) / s.cell
         index = flat(voxel_of(g, s.dims), s.dims)

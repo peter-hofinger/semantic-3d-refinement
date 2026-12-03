@@ -73,10 +73,16 @@ def test_the_basis_depends_on_the_scenes_it_is_fitted_on_and_on_nothing_else() -
     assert abs(fit_pca([other], 1).components[0, 3]) > 0.9
 
 
-def test_the_pca_is_fitted_on_the_train_scenes_and_on_no_other_split() -> None:
+def test_std_is_the_spread_of_the_projected_training_features() -> None:
+    x = np.random.default_rng(4).normal(size=(400, 5)) * [5, 3, 1, 1, 1]
+    pca = fit_pca([x], 2)
+    assert pca.project(x).std(0) == pytest.approx(pca.std, rel=1e-5)
+
+
+def test_the_pca_is_fitted_on_the_training_scenes_and_on_no_other_split() -> None:
     split = load_config(Path("configs/hypersim.yaml"))
     fitted = set(pca_scenes(split))
-    assert len(fitted) == len(split.scenes(["train"]))
+    assert len(fitted) == len(split.scenes(["train", "train_extra"]))
     for held_out in ("dev", "val", "test", "stress"):
         names = {f"{s}_{c}" for s, c in split.scenes([held_out]).items()}
         assert names and not fitted & names, held_out
@@ -88,6 +94,7 @@ def test_a_saved_basis_loads_back_unchanged(tmp_path: Path) -> None:
     again = Pca.load(tmp_path / "pca.npz")
     assert again.mean == pytest.approx(pca.mean)
     assert again.components == pytest.approx(pca.components)
+    assert again.std == pytest.approx(pca.std)
 
 
 def test_patch_features_have_one_vector_per_patch_without_the_class_token() -> None:

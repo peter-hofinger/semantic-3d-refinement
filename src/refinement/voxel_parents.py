@@ -21,6 +21,19 @@ transposed convolution up, skip concatenation, a 1x1x1 convolution to one logit 
 voxel. Loss: BCE over every voxel of the grid, mean; the logit's bias starts at the
 occupancy rate. Probabilities stay calibrated; the threshold that turns them into
 parents is chosen on dev.
+
+Image features (E69h): the 20 statistics only describe voxels Deja View put points in.
+GenRecon (2026, arXiv 2605.23888) and Pixal3D (Li et al. 2026) instead lift image
+features to every voxel by its camera projection, so a voxel Deja View missed still
+sees what each view shows along its ray. `project_features` samples the PCA-reduced
+DINOv2 patch features (`backbone/dinov2.py`) at the projection pi(K_v, T_v^-1 c) of
+each voxel centre c into each view v (Deja View's own pinhole cameras, which put its
+raw points within 1 px of their pixels on the bedroom), bilinearly between patch
+centres, and averages over the views that see c in front of the camera and inside the
+image: f(c) = sum_v m_v(c) F_v(pi_v(c)) / max(1, sum_v m_v(c)). GenRecon learns this
+fusion; the mean is its simplest permutation-invariant form. The fraction of views
+that see c is one more channel. No occlusion test: whether c lies before, on or behind
+Deja View's surface is left to the statistics around it.
 """
 
 import dataclasses
@@ -119,6 +132,49 @@ def dense_target(scene: ParentScene, device: torch.device) -> Tensor:
     return y.view(1, 1, *scene.dims)
 
 
+def project_features(  # noqa: PLR0913, PLR0917 - one scene's grid, features, cameras
+    lo: Tensor, cell: float, dims: tuple[int, int, int], patches: Tensor,
+    intrinsics: Tensor, cam_to_world: Tensor, size: tuple[int, int],
+) -> Tensor:  # fmt: skip
+    """Mean feature over the views seeing each voxel centre, and their fraction.
+
+    patches (V, C, h, w) float, one per patch of each H x W view, size = (H, W);
+    intrinsics (V, 3, 3) and cam_to_world (V, 4, 4) in the grid's frame (OpenCV axes,
+    pixel corners at integers). Returns (1, C + 1, X, Y, Z) float32 on patches' device.
+    """
+    views, channels = patches.shape[:2]
+    assert intrinsics.shape == (views, 3, 3) and cam_to_world.shape == (views, 4, 4)
+    dev = patches.device
+    axes = [torch.arange(d, device=dev, dtype=torch.float32) + 0.5 for d in dims]
+    centres = torch.stack(torch.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
+    centres = lo.to(dev, torch.float32) + cell * centres
+    height, width = size
+    total = torch.zeros(channels, len(centres), device=dev)
+    seen = torch.zeros(len(centres), device=dev)
+    w2c = torch.linalg.inv(cam_to_world.to(dev, torch.float64)).float()
+    k = intrinsics.to(dev, torch.float32)
+    for v in range(views):
+        p = centres @ w2c[v, :3, :3].T + w2c[v, :3, 3]
+        uvw = p @ k[v].T
+        z = uvw[:, 2]
+        u, w = uvw[:, 0] / z, uvw[:, 1] / z
+        mask = (z > 0) & (u >= 0) & (u <= width) & (w >= 0) & (w <= height)
+        grid = torch.stack([2 * u / width - 1, 2 * w / height - 1], -1)
+        grid = torch.where(mask[:, None], grid, 0.0)
+        sampled = F.grid_sample(
+            patches[v : v + 1].float(),
+            grid.view(1, 1, -1, 2),
+            mode="bilinear",
+            padding_mode="border",
+            align_corners=False,
+        ).view(channels, -1)
+        total += sampled * mask
+        seen += mask
+    out = torch.cat([total / seen.clamp(min=1), (seen / views)[None]])
+    assert out.isfinite().all()
+    return out.view(1, channels + 1, *dims)
+
+
 def block(c_in: int, c_out: int) -> nn.Sequential:
     """Two 3x3x3 convolutions, each followed by a ReLU."""
     return nn.Sequential(
@@ -132,12 +188,14 @@ def block(c_in: int, c_out: int) -> nn.Sequential:
 class UNet3d(nn.Module):
     """3D U-Net: `levels` downsamplings, widths `width` * 2^level, a logit per voxel."""
 
-    def __init__(self, width: int, levels: int, *, recompute: bool = False) -> None:
-        """Width of the first level, number of downsamplings, gradient checkpointing."""
+    def __init__(
+        self, width: int, levels: int, *, recompute: bool = False, inputs: int = STATS
+    ) -> None:
+        """Width of the first level, downsamplings, checkpointing, input channels."""
         super().__init__()
         w = [width * 2**i for i in range(levels + 1)]
         self.enc = nn.ModuleList(
-            [block(STATS, w[0])] + [block(w[i], w[i + 1]) for i in range(levels)]
+            [block(inputs, w[0])] + [block(w[i], w[i + 1]) for i in range(levels)]
         )
         self.down = nn.ModuleList(
             [nn.Conv3d(w[i], w[i], 3, stride=2, padding=1) for i in range(levels)]
@@ -147,7 +205,7 @@ class UNet3d(nn.Module):
         )
         self.dec = nn.ModuleList([block(2 * w[i], w[i]) for i in range(levels)])
         self.head = nn.Conv3d(w[0], 1, 1)
-        self.levels, self.recompute = levels, recompute
+        self.levels, self.recompute, self.inputs = levels, recompute, inputs
 
     def run(self, layer: nn.Module, x: Tensor) -> Tensor:
         """Apply a layer, recomputing its activations in the backward pass if asked."""
@@ -156,8 +214,8 @@ class UNet3d(nn.Module):
         return layer(x)
 
     def forward(self, x: Tensor) -> Tensor:
-        """Logits (1, 1, X, Y, Z) of inputs (1, 20, X, Y, Z), each side k 2^levels."""
-        assert x.ndim == 5 and x.shape[1] == STATS  # noqa: PLR2004
+        """Logits (1, 1, X, Y, Z) of inputs (1, C, X, Y, Z), each side k 2^levels."""
+        assert x.ndim == 5 and x.shape[1] == self.inputs  # noqa: PLR2004
         assert all(d % 2**self.levels == 0 for d in x.shape[2:]), x.shape
         skips = []
         for i in range(self.levels):
@@ -200,10 +258,11 @@ COVARIANCE = ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))  # channels 5-10
 def octahedral(
     x: Tensor, y: Tensor, perm: tuple[int, int, int], sign: tuple[int, int, int]
 ) -> tuple[Tensor, Tensor]:
-    """Apply the cube symmetry p'_j = sign_j p_perm[j] to inputs (1, 20, ...), target.
+    """Apply the cube symmetry p'_j = sign_j p_perm[j] to inputs (1, C, ...), target.
 
     The grid's axes are permuted and flipped; the statistics that are vectors (mean
-    offset - 0.5, mean ray) and the covariance transform with them. Exact when every
+    offset - 0.5, mean ray) and the covariance transform with them; channels past the
+    20 statistics (image features) are scalars and only move. Exact when every
     side of the box is a whole number of voxels; otherwise the rounding to 4 puts the
     padding on the flipped side.
     """
@@ -217,8 +276,8 @@ def octahedral(
         return t.flip(flips) if flips else t
 
     x = move(x)
-    channels = list(range(STATS))
-    scale = torch.ones(STATS, device=x.device, dtype=x.dtype)
+    channels = list(range(x.shape[1]))
+    scale = torch.ones(x.shape[1], device=x.device, dtype=x.dtype)
     for base in VECTORS:
         for j in range(3):
             channels[base[j]], scale[base[j]] = base[perm[j]], sign[j]
