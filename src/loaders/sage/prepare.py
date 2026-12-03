@@ -6,8 +6,9 @@ description per instance) into <output_root>/<room>/. The views are `num_frames`
 poses evenly spaced along the kit's planned path of `path_frames` poses, seeded per
 room. A room
 already written is skipped, so a run can be resumed; `--shard i/n` splits the rooms
-over n processes (one GPU each). `sage-splits` writes the split file once the
-backbone has run.
+over n processes (one GPU each), and a `--reverse` process can meet a forward one in
+the middle (one room rendered twice at most, identically). `sage-splits` writes the
+split file once the backbone has run.
 """
 
 from __future__ import annotations
@@ -17,7 +18,9 @@ import itertools
 import json
 import logging
 import os
+import sys
 import time
+import traceback
 import zlib
 from pathlib import Path
 
@@ -107,24 +110,26 @@ def prepare_room(cfg: SageConfig, folder: Path) -> tuple[Views, GroundTruth, dic
     return views, gt, sage, f"{device} ({stages})"
 
 
-def main() -> None:
+def prepare_rooms() -> None:
     """Prepare every downloaded room of `rooms.txt`; a room that fails is logged."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("configs/sage.yaml"))
     parser.add_argument("--limit", type=int, help="only the first rooms (smoke runs)")
     parser.add_argument("--shard", default="0/1", help="i/n: every n-th room from i")
+    parser.add_argument("--reverse", action="store_true", help="last room first")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     cfg = load_config(args.config)
     names = (cfg.raw_root / "rooms.txt").read_text().split()
     i, n = map(int, args.shard.split("/"))
-    for name in names[: args.limit][i::n]:
+    todo = names[: args.limit][i::n]
+    for name in todo[::-1] if args.reverse else todo:
         if done(cfg, name):
             continue
         start = time.perf_counter()
         try:
             views, gt, sage, device = prepare_room(cfg, cfg.raw_root / name)
-        except (ValueError, OSError) as err:
+        except (ValueError, OSError, RuntimeError) as err:  # RuntimeError: GPU memory
             log.error("%s: not prepared: %s", name, err)  # noqa: TRY400
             continue
         path = output_path(cfg, name)
@@ -145,10 +150,23 @@ def main() -> None:
             100 * (ids == NO_MESH).mean(),
             len(np.unique(ids[(ids >= 0) & (ids < STUFF_BASE)])),
         )
-    logging.shutdown()
-    # bpy's teardown can spin for minutes after the last room (3080: 9+ min at 70% CPU
-    # after two rooms, not reproduced by a bare render); every file is closed by now
-    os._exit(0)
+
+
+def main() -> None:
+    """Run `prepare_rooms` and leave without bpy's teardown, also after an error."""
+    code = 0
+    try:
+        prepare_rooms()
+    except BaseException:  # noqa: BLE001  reported, then the hard exit below
+        traceback.print_exc()
+        code = 1
+    finally:
+        logging.shutdown()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        # bpy's teardown can spin for minutes (3080: 9+ min at 70% CPU after two rooms,
+        # not reproduced by a bare render); every file is closed by now
+        os._exit(code)
 
 
 if __name__ == "__main__":
