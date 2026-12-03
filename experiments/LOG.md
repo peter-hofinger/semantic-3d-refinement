@@ -8108,3 +8108,23 @@ Where the entries break the rules they were given, the record stands as follows:
   first 16 PCA channels, their mean and their std over the views that see the voxel, and the fraction (33 channels, as
   before, so 91 ms per step and about 33 min; 32 + 32 + 1 channels cost 130 ms, 47 min). The mean alone becomes the ablation,
   run only if this one clears the bar. Hypothesis and bar unchanged: best val BCE < 0.058, chain < 6.873 cm.
+
+## E69h result: refuted; DINOv2 features fit the training scenes better and the chain gets worse (03.12.2026)
+- **Training (`runs/e69f/gen_n40_aug_dino_spread`, 20,000 steps, about 33 min):** best val BCE 0.0607 (step 18,000; 0.0623 at
+  the end; val F1 0.43-0.50 at logit 0), inside the band of the runs without features (best 0.0603-0.0612) and above the
+  pre-registered 0.058: refuted. Train BCE (EMA) settles at 0.063-0.065 against 0.066-0.068 without features: the features help
+  fit the 40 scenes, not the unseen ones (`experiments/figures/e69h_curves.png`).
+- **Chain (calibrated on dev: coarse -1, fine -1.5, mpp 0, 4.552 cm, against 4.58 without features; val in one `cloud_eval`
+  run, `runs/e69g_cloud_eval-20261203-174525`, every other row identical to E69g's, cm):** accuracy / completeness / Chamfer
+  8.916 / 6.002 / **7.459** against the 40-scene chain's 7.333 / 6.412 / 6.873. Worse on all 11 val scenes (+0.02 to +3.03 cm,
+  median +0.25). It predicts more voxels (1.97 M points against 1.84 M): completeness improves by 0.4 cm, accuracy loses 1.6.
+  Déjà View per pixel 5.102 and the filter 5.688 stay out of reach; the oracle chain 1.991.
+- **Reading:** image features lifted to every voxel, by their mean and their spread over views, do not tell the coarse stage
+  where surface Déjà View missed lies on unseen scenes; they add capacity to memorise the training scenes. One seed, 40 scenes,
+  16 PCA channels, no occlusion test, a mean (not learned) fusion: "not yet working", not "image features fail". The untried
+  next steps are 153 scenes with the features (train-val gap, about 33 min), an occlusion-aware lifting (only the views where the
+  voxel lies before Déjà View's depth), and a learned fusion as GenRecon's. The mean-only ablation is not run: the full variant
+  did not clear its bar. Test untouched.
+- **Latency (same GPU, median of 3 after warm-up, bedroom and attic):** Déjà View K=16 1.08-1.09 s for 20 views at 504 px; the
+  chain 21.2-21.5 s: voxel statistics 7.4 s and child tokens 7.9 s (CPU numpy, including the GT targets the cache builders also
+  compute), coarse U-Net 0.02 s, fine transformer 5.9-6.1 s. DINOv2 would add 0.4 s and the projection 0.1 s.
