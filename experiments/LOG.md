@@ -9318,3 +9318,32 @@ Interim entry: the check that the plan puts before any table.
   propagating one user-given mask to every view: there the learned propagation beats SAM 3 + linking by 0.09 IoU on
   val. Next: SAGE rooms (#108) in training, and rough prompts (a dilated or eroded GT mask) to test how much prompt
   quality it needs. Test not touched.
+## E110a, follow-ups: rough prompts, 4 views, SAGE in training -> a prompt inside the object is enough (+0.14 IoU over linking on all 11 val scenes); spilling prompts and SAGE data do not help (issue #110, 03.12.2026)
+- **Setting:** rung 2's net (Hypersim-trained, SAM 3 input) scored on val with rough GT prompts (`--prompts`:
+  grown 10 px, shrunk 5 px, filled bounding box) and at N = 4 (E101a's caches, Deja View rerun on 4 views; net
+  trained at N = 20); rung 3 retrains with SAGE's 91 usable train rooms added (`configs/e110a_sage.yaml`, 17,764
+  samples from 236 scenes, same 8 Hypersim rooms held out, best held-out loss 0.425 vs 0.405). 3080; nothing chosen
+  on these runs. `experiments/results/e110a_followups.txt`.
+- **Results** (val, mean over 11 scenes; l - a per scene with range):
+
+  | run | a: linked | l: learned | l - a | l better |
+  |---|---|---|---|---|
+  | prompt shrunk 5 px | 0.634 | 0.775 | +0.140 (+0.008 to +0.373) | 11 of 11 |
+  | prompt grown 10 px | 0.579 | 0.592 | +0.013 (-0.197 to +0.167) | 5 of 11 |
+  | prompt = bounding box | 0.588 | 0.587 | -0.002 (-0.147 to +0.124) | 5 of 11 |
+  | N = 4, GT prompt | 0.690 | 0.792 | +0.102 (-0.028 to +0.228) | 10 of 11 |
+  | N = 4, SAM 3 prompt | 0.777 | 0.791 | +0.014 (-0.127 to +0.195) | 6 of 11 |
+  | + SAGE in training, GT prompt | 0.717 | 0.798 (rung 2: 0.805) | +0.081 | 9 of 11 |
+  | + SAGE in training, SAM 3 prompt | 0.836 | 0.820 (rung 2: 0.822) | -0.017 | 3 of 11 |
+
+  N = 4 on dev: GT +0.072, SAM 3 +0.058, both 3 of 3.
+- **Reading:** a prompt that stays inside the object (shrunk) is carried and re-cut well, better than with the exact
+  mask against linking, because linking needs the prompt to match one linked instance (IoU 0.5) and loses it when
+  the prompt is partial. A prompt that spills onto neighbours (grown, box) is carried onto them too; the net was
+  trained on exact masks only and does not cut the spill away. With 4 views Deja View's depth is worse and the
+  linked masks degrade more than the net does. SAGE's rooms do not help on Hypersim (held-out loss and val both a
+  little worse): its look and its close-up views differ from Hypersim's.
+- **Conclusion:** for the 26 Nov feedback's case (one user mark per object, propagated to every view) the learned
+  propagation beats SAM 3 + linking when the mark lies inside the object, by 0.14 IoU on every val scene, and holds
+  at 4 views. Not yet: spilling marks (train with them), SAM 3's own masks as prompts (refuted, rung 2). Test not
+  touched.
