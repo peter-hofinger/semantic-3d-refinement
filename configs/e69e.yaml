@@ -1,0 +1,66 @@
+# E69e (issue #69): the fine stage on oracle parents (`src/refinement/voxel_children.py`), climbed through the
+# ladder of docs/experiments.md; a rung overrides the shared settings and names its scenes.
+# `uv run python -m experiments.scripts.e69e <command> configs/e69e.yaml ...`
+root: data/processed/hypersim
+views: views_n20_uniform_504
+backbone: dejaview_k16
+split_file: configs/hypersim.yaml
+output_dir: runs/e69e
+cache: e69e_r192   # <root>/<scene>/<cache>.npz: tokens and targets in Deja View's frame
+
+resolution: 192   # voxels along the longest side of the min-max box of the input points, no padding
+
+# rung 0: under 1 M parameters, one transformer layer (a usual start has about five), no dropout, Adam at a
+# constant rate, no weight decay, bf16 autocast
+width: 96
+heads: 4                               # head dim 24 = 3 axes x 4 RoPE pairs
+layers: 1
+wavelengths: [2.0, 5.04, 12.7, 32.0]   # RoPE, child units: geometric from 2 to 32 (a window is 16 wide)
+lr: 1.0e-3
+seed: 0
+recompute: false   # gradient checkpointing per layer: same gradients, less memory, a second forward pass
+budget: 262144     # tokens per training step (random windows of one scene) and per generation chunk
+eval_every: 100    # steps between output scores (Chamfer against the oracle cloud)
+val_every: 10      # steps between random val-batch loss logs
+dropout: 0.0
+weight_decay: 0.0
+lr_schedule: constant
+warmup_steps: 200
+min_lr_ratio: 0.01
+augment: false
+color_jitter: 0.0
+child_stats: false
+
+rungs:
+  # rung 0: the bedroom end to end, a few steps
+  setup: {train: [ai_006_007_cam_00], steps: 20}
+  # rung 3: the bedroom, every window (random windows up to the budget per step)
+  overfit1: {train: [ai_006_007_cam_00], steps: 3000, eval_every: 250}
+  # rung-3 bug check: 8 fixed random windows of the bedroom, all of them every step (one batch, within the model's capacity)
+  overfit_windows8: {train: [ai_006_007_cam_00], steps: 3000, eval_every: 250, windows: 8}
+  # rung-3 diagnostics: the bug check run longer; capacity (width) on the bedroom
+  overfit_windows8_long: {train: [ai_006_007_cam_00], steps: 20000, eval_every: 1000, windows: 8}
+  overfit1_w192: {train: [ai_006_007_cam_00], steps: 3000, eval_every: 250, width: 192, heads: 8}
+  overfit1_w192_l4: {train: [ai_006_007_cam_00], steps: 3000, eval_every: 500, width: 192, heads: 8, layers: 4}
+  overfit1_w192_l8: {train: [ai_006_007_cam_00], steps: 2500, eval_every: 500, width: 192, heads: 8, layers: 8, recompute: true}   # 8 layers exceed 10 GB without recompute
+  # rung 4: overfit all three dev scenes jointly
+  overfit_dev: {train: [ai_006_007_cam_00, ai_010_007_cam_00, ai_044_001_cam_00], steps: 3000, eval_every: 500, width: 192, heads: 8, layers: 4}
+  # rung-4 diagnostic 1: double steps (~2000/scene) to test whether 3000 steps was under-trained
+  overfit_dev_s6000: {train: [ai_006_007_cam_00, ai_010_007_cam_00, ai_044_001_cam_00], steps: 6000, eval_every: 1000, width: 192, heads: 8, layers: 4}
+  # rung 5: generalize from 5 -> 10 -> 40 train scenes to 11 unseen val scenes
+  gen_n5: {train: [train], train_count: 5, val: [val], steps: 3000, eval_every: 500, width: 192, heads: 8, layers: 4}
+  gen_n10: {train: [train], train_count: 10, val: [val], steps: 3000, eval_every: 500, width: 192, heads: 8, layers: 4}
+  gen_n40: {train: [train], val: [val], steps: 6000, eval_every: 1000, width: 192, heads: 8, layers: 4}
+  # rung 6 (phase 2A): regularization, octahedral symmetry augmentation, and per-child local stats
+  r6_reg: {train: [train], val: [val], steps: 4500, eval_every: 1500, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.1, lr_schedule: cosine}
+  r6_reg_aug: {train: [train], val: [val], steps: 4500, eval_every: 1500, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.1, lr_schedule: cosine, augment: true, color_jitter: 0.05}
+  r6_reg_aug_local: {train: [train], val: [val], steps: 4500, eval_every: 1500, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.1, lr_schedule: cosine, augment: true, color_jitter: 0.05, child_stats: true, wavelengths: [1.0, 2.52, 6.35, 16.0]}
+  # rung 6 (phase 2B): underfitting push (drop dropout, scale capacity & data to 153 train+train_extra scenes)
+  r6_aug_nodrop: {train: [train], val: [val], steps: 6000, eval_every: 2000, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.0, lr_schedule: cosine, augment: true, color_jitter: 0.05}
+  r6_scale_w288_l6: {train: [train], val: [val], steps: 4500, eval_every: 1500, width: 288, heads: 12, layers: 6, weight_decay: 0.01, dropout: 0.0, lr_schedule: cosine, augment: true, color_jitter: 0.05}
+  r6_data153_w192: {train: [train, train_extra], val: [val], steps: 6000, eval_every: 2000, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.0, lr_schedule: cosine, augment: true, color_jitter: 0.05}
+  r6_data153_w288: {train: [train, train_extra], val: [val], steps: 4500, eval_every: 1500, width: 288, heads: 12, layers: 6, weight_decay: 0.01, dropout: 0.0, lr_schedule: cosine, augment: true, color_jitter: 0.05}
+  # rung 6 (phase 2C): 3-seed confirmation of winning r6_data153_w192 (seed 0 already trained)
+  r6_data153_w192_s1: {train: [train, train_extra], val: [val], steps: 6000, eval_every: 6000, seed: 1, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.0, lr_schedule: cosine, augment: true, color_jitter: 0.05}
+  r6_data153_w192_s2: {train: [train, train_extra], val: [val], steps: 6000, eval_every: 6000, seed: 2, width: 192, heads: 8, layers: 4, weight_decay: 0.01, dropout: 0.0, lr_schedule: cosine, augment: true, color_jitter: 0.05}
+

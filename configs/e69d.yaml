@@ -1,0 +1,76 @@
+# E69d (issue #69): coarse occupancy on a 192-cell grid, then 64 children per kept voxel with a logit and a point each
+# (`src/refinement/coarse_fine.py`). One design, climbed through the ladder of docs/experiments.md; a rung overrides
+# the shared settings and names its scenes. `uv run python -m experiments.scripts.e69d <command> configs/e69d.yaml ...`
+root: data/processed/hypersim
+views: views_n20_uniform_504
+backbone: dejaview_k16
+split_file: configs/hypersim.yaml
+output_dir: runs/e69d
+cache: e69d_r192_gt20full_1cm   # <root>/<scene>/<cache>.npz: grid, inputs, targets (e69d_r192_gt1cm: all, e69d_r192_gt20_1cm: input_504)
+
+# the representation, fixed by the issue's request of 27.11.2026
+resolution: 192   # voxels along the longest side of the 1-99 % box of the input points, padded 5 % per side
+gt_cell: 0.01     # ground truth: one mean point per occupied 1 cm cube
+child_targets: cubes   # children and points from the 1 cm cube means; "raw": from every GT pixel (rung-3 diagnostic)
+gt_views: input   # the 20 input views at full size (27.11.); "all": every frame; "input_504": the views' 504 px resample
+
+# rung 0: under 1 M parameters, one convolution per level and side (a normal 3D U-Net has two per level and four
+# levels), ReLU, no normalisation, no dropout; Adam at a constant rate, no weight decay, no augmentation
+width: 32               # voxel feature from the point encoder
+heads: 2                # attention heads in the encoder (head dim 16)
+widths: [32, 48, 64]    # U-Net channels per level (full, 1/2, 1/4 resolution)
+depth: 1                # convolutions per U-Net block
+lr: 3.0e-3   # from rung 3's probes: 3e-3 reaches 1e-3's step-3000 loss at step 1000, same floor (overfit1_lr*)
+seed: 0
+eval_every: 100   # steps between output scores (Chamfer of the generated cloud against the all-view GT)
+
+# floors of the 1 cm cube target for a model that knows the surface (LOG, 28.11.2026): rung 4's bar; dashed in the curves
+floors:
+  ai_006_007_cam_00: {coarse: 0.01, child: 0.076, l1: 0.135, oracle_cm: 0.139}
+  ai_010_007_cam_00: {coarse: 0.01, child: 0.120, l1: 0.079, oracle_cm: 0.453}
+  ai_044_001_cam_00: {coarse: 0.01, child: 0.010, l1: 0.022, oracle_cm: 1.058}
+
+rungs:
+  # rung 3: one sample, the bedroom
+  overfit1: {train: [ai_006_007_cam_00], steps: 3000, val: false, lr: 1.0e-3}
+  # rung 3 failed its bar (train loss 0.169 at step 3000, bar 0.01): the optimizer first, the same run at two other
+  # rates for 1000 steps (overfit1 had 0.2095 at step 1000); a rung's keys that the config has override it
+  overfit1_lr3e-4: {train: [ai_006_007_cam_00], steps: 1000, val: false, lr: 3.0e-4}
+  overfit1_lr3e-3: {train: [ai_006_007_cam_00], steps: 1000, val: false, lr: 3.0e-3}
+  # then the heads alone: a free code per voxel (DeepSDF's auto-decoder) in place of encoder and U-Net, same heads,
+  # same loss; at about 0 the heads can carry the targets and the U-Net's features are the limit
+  overfit1_latent: {train: [ai_006_007_cam_00], steps: 2000, val: false, model: latent}
+  # the free codes fit occupancy (coarse 0.0001, child 0.002 nats; L1 0.038) where the full model stays at child 0.077:
+  # the U-Net's features are the limit. Capacity, one change: every U-Net width doubled (1.95 M parameters)
+  overfit1_w2: {train: [ai_006_007_cam_00], steps: 2000, val: false, widths: [64, 96, 128]}
+  # where the loss sits (e69d_figures where): 74 % of the coarse loss on GT voxels without an input point (recall 0.90
+  # there, 1.00 where seen), the child loss half there. Capacity, the plan's second change: two convolutions per block
+  # (receptive field about doubled), on top of the doubled widths
+  overfit1_w2d2: {train: [ai_006_007_cam_00], steps: 2000, val: false, widths: [64, 96, 128], depth: 2}
+  # w2d2 trained best of all to step 1400 (coarse 0.001 nats, output 0.212 cm), then spiked to ~100 and died: a flat line
+  # at the trivial loss, every ReLU off. 3e-3 came from the shallow net; one change, the rate back to 1e-3
+  overfit1_w2d2_lr1e-3: {train: [ai_006_007_cam_00], steps: 3000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3}
+  # rung 3 memorisation check: the same plus Fourier features of the voxel position (Positional in e69d.py)
+  overfit1_pos: {train: [ai_006_007_cam_00], steps: 2000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, model: positional, bands: 8}
+  # --- the targets switch to the 20-view GT (gt_views: input); rung 3 again, one change at a time ---
+  # (run on the 504 px target, cache e69d_r192_gt20_1cm, gt_views input_504; w2d2 stopped at step 312)
+  gt20_overfit1: {train: [ai_006_007_cam_00], steps: 2000, val: false}
+  gt20_overfit1_w2d2: {train: [ai_006_007_cam_00], steps: 3000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3}
+  # --- the 20 views at full size (gt_views: input, cache e69d_r192_gt20full_1cm): rung 3 again from the rung-0 model ---
+  full_overfit1: {train: [ai_006_007_cam_00], steps: 2000, val: false}
+  full_overfit1_w2d2: {train: [ai_006_007_cam_00], steps: 3000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3}
+  # rung-3 diagnostic: children and points from every GT pixel (one median per child) instead of the 1 cm cube means, whose
+  # grid aliases against the 1 cm children (floors 0.076 nats child, 0.135 L1 for a model that knows the surface); cache
+  # built with child_targets: raw, cache: e69d_r192_gt20raw_1cm
+  raw_overfit1: {train: [ai_006_007_cam_00], steps: 2000, val: false, cache: e69d_r192_gt20raw_1cm}
+  # rung 4: the three dev scenes, with rung 3's best model (w2d2 at 1e-3); 3000 steps to stay under the 30-min job limit,
+  # scores every 250 steps (each scores three clouds)
+  overfit_dev: {train: [ai_010_007_cam_00, ai_006_007_cam_00, ai_044_001_cam_00], steps: 3000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, eval_every: 250}
+  # rung-4 diagnostic: ai_044_001 alone (its floors are the smallest: child 0.010, L1 0.022), rung 4's model and steps; does the
+  # L1 still stop near 0.08 child units when one scene gets every step?
+  overfit044: {train: [ai_044_001_cam_00], steps: 3000, val: false, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, eval_every: 250}
+  # rung 5: n train scenes (evenly spaced in the split's order), a random val scene after every step; rung 4's model;
+  # 2400 steps keep each job under 30 min (about 0.7 s per step with the val pass and the per-step transfer)
+  n5: {train: 5, steps: 2400, val: true, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, eval_every: 400}
+  n10: {train: 10, steps: 2400, val: true, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, eval_every: 400}
+  n39: {train: 0, steps: 2400, val: true, widths: [64, 96, 128], depth: 2, lr: 1.0e-3, eval_every: 400}   # 0: every cached train scene
