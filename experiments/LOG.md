@@ -8049,3 +8049,17 @@ Where the entries break the rules they were given, the record stands as follows:
 - **Hypothesis and what refutes it:** the plateau is the 40 scenes' data: best val BCE falls below 0.058 and the chain below
   the 40-scene chain's 6.873 cm. Refuted if best val BCE stays >= 0.058: then data at this scale is not the limit either, and the
   inputs at this resolution are. The bar for issue #69 stays Déjà View per pixel (5.102) and the filter (5.688, same protocol).
+
+## E69f rung 5 on 153 scenes, result: refuted; more data does not move the plateau (03.12.2026)
+- **Training (`runs/e69f/gen_n153_aug`, 2555 s, shared GPU; over the 30-min limit, kept running with Peter's OK):** val BCE
+  (mean of 11 scenes) 0.0732 at step 2000, then 0.060-0.063 from step 6000 to 20,000; best 0.0603, val F1 0.40-0.49 at logit 0.
+  The 40-scene run: 0.061, F1 0.46-0.50. Above the pre-registered 0.058: refuted.
+- **Chain (calibrated on dev: coarse -1, fine -1.5, mpp 1, 4.48 cm against 4.58 with 40 scenes; val in one `cloud_eval` run,
+  `runs/e69g_cloud_eval-20261203-073736`, cm):** the 153-scene chain 8.896 / 5.915 / **7.405** against the 40-scene chain's
+  7.333 / 6.412 / 6.873; the other rows reproduce E69g to the digit. Per scene the 153-scene chain wins 6 of 11, with the median
+  change -0.06 cm; the mean is worse because of one scene (`ai_004_010`, +6.95 cm, floaters in its accuracy).
+- **Reading:** four times the scenes change neither the val BCE nor the chain beyond scene noise. With size, optimiser and now data
+  ruled out at this resolution, the coarse stage's limit is what Déjà View's voxel statistics say about surface it missed. Issue
+  #69's generator stays behind Déjà View per pixel (5.102) and the filter (5.688); its fine stage is not the problem (1.991 on GT
+  voxels). Not yet tried: other inputs (image features, Déjà View's depth uncertainty per pixel), a coarser grid, per-scene spread
+  over seeds. Test untouched.
