@@ -1,0 +1,61 @@
+# E102a (issue #102): the autoresearch run's best method, edge-aware dense photometric
+# bundle adjustment of Déjà View (src/refinement/photo_ba.py), scored on Hypersim by the
+# evaluation of configs/eval_hypersim.yaml: one Umeyama Sim(3) per output on its pixels,
+# accuracy / completeness / Chamfer (src/evaluation/labeled.py). Inputs are cached:
+# Déjà View K = 16, MoGe-3 normals, DepthPro depth and SAM 2.1 instances
+# (experiments/scripts/e102a_priors.py), SAM 3 masks for the semantic arm.
+output_dir: runs
+root: data/processed/hypersim
+dataset: configs/hypersim.yaml
+views: views_n20_uniform_504
+backbone: dejaview_k16
+matmul_precision: highest             # not the protocol's TF32: it rounds the 4 x 4 poses to ~1e-3
+normals: moge3
+prior_depth: depthpro
+segmentations:                        # file stem of each arm's segments
+  sam2: sam2
+  sam3: sam3image-nyu40-t0.3
+
+# the method's settings; every default of PhotoBAConfig is the protocol's, listed here
+photo_ba:
+  levels: [2, 1]
+  steps: 75                           # per level
+  n_src: 4
+  tau: 0.5
+  grid: 2
+  res_down: 4
+  min_segment: 200
+  lr_pose: 3.0e-4
+  lr_focal: 1.0e-3
+  lr_depth: 1.0e-3
+  lr_dense: 1.0e-3
+  lr_edge: 1.0e-2
+  w_prior: 100.0
+  w_tan: 1.0
+  w_edge: 0.3
+  edge_sigma: 0.02
+  edge: true
+
+# each arm overrides `photo_ba` and picks the segments: sam2, sam3 or none (one per view)
+arms:
+  - name: Photometric only (poses, focal)
+    segments: none
+    photo_ba: {lr_depth: 0.0, lr_dense: 0.0, lr_edge: 0.0, w_tan: 0.0, edge: false}
+  - name: + per-segment scale
+    segments: sam2
+    photo_ba: {lr_depth: 3.0e-4, lr_dense: 0.0, lr_edge: 0.0, w_tan: 0.0, edge: false}
+  - name: + dense residual, tangent
+    segments: sam2
+    photo_ba: {edge: false, lr_edge: 0.0}
+  - name: + edge term (the method)
+    segments: sam2
+  - name: Method, SAM 3 segments
+    segments: sam3
+  - name: Method, no semantics (one scale per view)
+    segments: none
+  - name: Method, poses frozen (focal free)
+    segments: sam2
+    photo_ba: {lr_pose: 0.0}
+  - name: Method, poses and focal frozen
+    segments: sam2
+    photo_ba: {lr_pose: 0.0, lr_focal: 0.0}
