@@ -28,6 +28,7 @@ import numpy as np
 import torch
 import yaml
 from matplotlib.colors import TwoSlopeNorm
+from scipy.spatial import cKDTree
 
 from experiments.scripts.e102g_normals import gt_camera_normals
 from src.analysis.filters import keep_top, ranks
@@ -44,6 +45,7 @@ from src.refinement.multiview import points_from_rays, scene_from_geometry
 from src.refinement.normals import closer_tangents
 
 OUT_FIG = Path("experiments/figures/e102g_gradients_ai_006_007.jpg")
+OUT_CMP_FIG = Path("experiments/figures/e102g_mv_comparison_ai_006_007.jpg")
 OUT_MD = Path("experiments/results/e102g_gradients.md")
 
 
@@ -159,6 +161,41 @@ def combined_gradient(
     return g_comb, pinned, lambda_t
 
 
+def multiview_nn_gradient(
+    points_m: np.ndarray, rays_world_dir: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return (g_nn, other_view) pulling each point toward its nearest 3D neighbor from another view.
+
+    Uses `cKDTree(k=2)` across all views; if the nearest other point in 3D belongs to the same
+    view, sets the gradient to 0. Otherwise projects `(x_p - x_nn)` onto the ray direction
+    `r_p` so `D_p - g_nn` minimizes `||x_p(D_p) - x_nn||_2`. Same sign convention as `g_mv`.
+    """
+    assert points_m.ndim == 4
+    assert points_m.shape == rays_world_dir.shape
+    assert points_m.shape[-1] == 3
+    assert points_m.dtype == rays_world_dir.dtype == np.float64
+    assert np.isfinite(points_m).all()
+    assert np.isfinite(rays_world_dir).all()
+
+    v_cnt, h, w, _ = points_m.shape
+    pts = points_m.reshape(-1, 3)
+    rays = rays_world_dir.reshape(-1, 3)
+    view_ids = np.repeat(np.arange(v_cnt, dtype=np.int32), h * w)
+
+    tree = cKDTree(pts, balanced_tree=False, compact_nodes=False)
+    _, idxs = tree.query(pts, k=2, workers=-1)
+    self_idx = np.arange(len(pts), dtype=np.int64)
+    nn_idx = np.where(idxs[:, 0] == self_idx, idxs[:, 1], idxs[:, 0])
+    other_view = view_ids[nn_idx] != view_ids
+
+    ray_norm2 = np.sum(rays * rays, axis=-1)
+    assert (ray_norm2 > 0).all()
+    proj = np.sum((pts - pts[nn_idx]) * rays, axis=-1) / ray_norm2
+    g_nn = np.where(other_view, proj, 0.0)
+    assert np.isfinite(g_nn).all()
+    return g_nn.reshape(v_cnt, h, w), other_view.reshape(v_cnt, h, w)
+
+
 def _quantiles_str(arr: np.ndarray, mask: np.ndarray | None = None) -> str:
     vals = np.abs(arr if mask is None else arr[mask]).ravel()
     qs = np.quantile(vals, [0.5, 0.75, 0.9, 0.95, 0.99])
@@ -226,6 +263,13 @@ def main() -> None:
         gx, gy, g_mv, conf, hit_mask, args.pin_fraction, args.lambda_t
     )
 
+    t0 = time.perf_counter()
+    g_nn, nn_hit = multiview_nn_gradient(
+        deja_w * s_m, scene.rays.double()[..., 3:].numpy()
+    )
+    t_nn = time.perf_counter() - t0
+    nn_share = float(nn_hit.mean())
+
     err_gt = depth_m.numpy() - gt.depth.astype(np.float64)
     unpinned = ~pinned
     hit_share = float(hit_mask.mean())
@@ -235,8 +279,10 @@ def main() -> None:
         "",
         f"- Depth scale to metres (`Umeyama`): `{s_m:.6f}`",
         f"- Tangent gradients runtime (CPU autograd): `{t_tan:.3f} s`",
-        f"- Multi-view gradient runtime ({dev.type}): `{t_mv:.3f} s`",
-        f"- Multi-view hit share (non-NaN pixels): `{hit_share:.4f}` (`{1 - hit_share:.4f}` NaN -> 0)",
+        f"- Multi-view reprojection runtime ({dev.type}): `{t_mv:.3f} s`",
+        f"- Multi-view 3D-NN runtime (CPU cKDTree k=2): `{t_nn:.3f} s`",
+        f"- Multi-view reprojection hit share (non-NaN pixels): `{hit_share:.4f}` (`{1 - hit_share:.4f}` NaN -> 0)",
+        f"- Multi-view 3D-NN other-view share: `{nn_share:.4f}` (`{1 - nn_share:.4f}` same-view -> 0)",
         f"- Confidence pin fraction: `{args.pin_fraction:.2f}` (exact share `{pinned.mean():.4f}`)",
         f"- Balance weight `lambda_t`: `{lambda_t:.6e} m^2`",
         "",
@@ -249,6 +295,9 @@ def main() -> None:
         ("g_x + g_y (m^-1)", gx + gy, unpinned),
         ("g_mv (cm)", g_mv * 100.0, hit_mask),
         ("g_mv (cm, unpinned & hit)", g_mv * 100.0, unpinned & hit_mask),
+        ("g_nn (cm, other-view hits)", g_nn * 100.0, nn_hit),
+        ("g_nn (cm, unpinned & other-view)", g_nn * 100.0, unpinned & nn_hit),
+        ("g_nn (cm, all)", g_nn * 100.0, None),
         ("g_comb (cm, unpinned)", g_comb * 100.0, unpinned),
     ]:
         m = np.ones_like(hit_mask) if subset is None else subset
@@ -334,6 +383,80 @@ def main() -> None:
     fig.savefig(OUT_FIG, dpi=140)
     plt.close(fig)
     print(f"wrote {OUT_FIG}")
+
+    # Side-by-side comparison: reprojection g_mv vs 3D-NN g_nn
+    vmax_nn = _round_scale(float(np.quantile(np.abs(g_nn * 100.0), 0.99)))
+    norm_nn = TwoSlopeNorm(vmin=-vmax_nn, vcenter=0.0, vmax=vmax_nn)
+    cmp_cols = [
+        ("image", None, None),
+        (
+            f"reprojection g_mv (±{vmax_mv:g} cm)\n{t_mv:.2f}s ({dev.type}) · {hit_share:.1%} hits",
+            g_mv * 100.0,
+            norm_mv,
+        ),
+        (
+            f"3D-NN g_nn (±{vmax_mv:g} cm, shared)\n{t_nn:.2f}s (CPU) · {nn_share:.1%} hits",
+            g_nn * 100.0,
+            norm_mv,
+        ),
+        (
+            f"3D-NN g_nn (±{vmax_nn:g} cm, zoomed)\np95={np.quantile(np.abs(g_nn[nn_hit]) * 100, 0.95):.2f} cm on hits",
+            g_nn * 100.0,
+            norm_nn,
+        ),
+    ]
+    fig, axes = plt.subplots(
+        len(views_idx),
+        len(cmp_cols),
+        figsize=(12.0, 1.95 * len(views_idx) + 1.4),
+        layout="constrained",
+    )
+    im_shared = im_zoom = None
+    for row, v in zip(axes, views_idx, strict=True):
+        row[0].imshow(views.images[v])
+        for j, (ax, (_title, field, norm)) in enumerate(
+            zip(row[1:], cmp_cols[1:], strict=True), start=1
+        ):
+            assert field is not None
+            assert norm is not None
+            im = ax.imshow(field[v], cmap=DIVERGING, norm=norm, interpolation="nearest")
+            if j <= 2:
+                im_shared = im
+            else:
+                im_zoom = im
+        for ax in row:
+            ax.set_xticks([])
+            ax.set_yticks([])
+        row[0].set_ylabel(f"view {v}", fontsize=9)
+
+    for ax, (title, _field, _norm) in zip(axes[0], cmp_cols, strict=True):
+        ax.set_title(title, fontsize=8.5)
+
+    assert im_shared is not None
+    assert im_zoom is not None
+    fig.colorbar(
+        im_shared,
+        ax=axes[:, 1:3],
+        location="bottom",
+        shrink=0.75,
+        label=f"shared scale (cm, ±{vmax_mv:g}; red > 0: decrease D, blue < 0: increase D)",
+    )
+    fig.colorbar(
+        im_zoom,
+        ax=axes[:, 3:4],
+        location="bottom",
+        shrink=0.85,
+        label=f"3D-NN zoomed (cm, ±{vmax_nn:g}; same-view -> 0)",
+    )
+    fig.suptitle(
+        f"Bedroom {args.scene}: pixel-perfect reprojection vs 3D nearest-neighbor multi-view gradient",
+        x=0.01,
+        ha="left",
+        fontsize=9.5,
+    )
+    fig.savefig(OUT_CMP_FIG, dpi=140)
+    plt.close(fig)
+    print(f"wrote {OUT_CMP_FIG}")
 
 
 if __name__ == "__main__":

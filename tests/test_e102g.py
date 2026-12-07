@@ -13,6 +13,7 @@ from experiments.scripts.e102g_gluemap_clouds import (
 from experiments.scripts.e102g_gradients import (
     combined_gradient,
     multiview_gradient,
+    multiview_nn_gradient,
     tangent_gradients,
 )
 from experiments.scripts.e102g_normals import fit_ppd_view, gt_camera_normals
@@ -217,6 +218,39 @@ def test_combined_gradient_pins_top_half() -> None:
     assert pinned.sum() == conf.size // 2
     assert np.all(g_comb[pinned] == 0.0)
     assert np.allclose(g_comb[~pinned], (g_mv + lam * (gx + gy))[~pinned])
+
+
+def test_multiview_nn_gradient_same_view_zero_and_ray_projection() -> None:
+    # View 0: dense 1 cm grid at z=2.0 -> same-view NN is <= 0.01 m
+    # View 1: single far-off cluster except one point close to view 0's (0, 0, 2.0)
+    v_cnt, h, w = 2, 4, 4
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    pts = np.zeros((v_cnt, h, w, 3), dtype=np.float64)
+    rays = np.zeros((v_cnt, h, w, 3), dtype=np.float64)
+    rays[..., 2] = 1.0  # rays along +z
+    # View 0: tightly spaced 1 cm grid at z=2.0
+    pts[0, :, :, 0] = xx * 0.01
+    pts[0, :, :, 1] = yy * 0.01
+    pts[0, :, :, 2] = 2.0
+    # View 1: 1.0 m grid at z=5.0, except (0, 0) at 4 mm in front of view 0 (0, 0)
+    pts[1, :, :, 0] = xx * 1.0 + 10.0
+    pts[1, :, :, 1] = yy * 1.0 + 10.0
+    pts[1, :, :, 2] = 5.0
+    pts[1, 0, 0] = np.array([0.001, 0.002, 1.996])
+
+    g_nn, other_view = multiview_nn_gradient(pts, rays)
+    # View 0 (0, 0) has NN in view 1 (dist ~0.0046 < 0.01): g_nn = 2.0 - 1.996 = +0.004
+    assert other_view[0, 0, 0]
+    assert np.isclose(g_nn[0, 0, 0], 0.004, atol=1e-12)
+    # View 1 (0, 0) has NN at view 0 (0, 0): g_nn = 1.996 - 2.0 = -0.004
+    assert other_view[1, 0, 0]
+    assert np.isclose(g_nn[1, 0, 0], -0.004, atol=1e-12)
+    # Updating along -g_nn makes (pts_new - pts_nn) orthogonal to ray
+    pts_new = pts[0, 0, 0] - g_nn[0, 0, 0] * rays[0, 0, 0]
+    assert np.isclose(np.dot(pts_new - pts[1, 0, 0], rays[0, 0, 0]), 0.0, atol=1e-12)
+    # Other view 0 pixels (e.g. (3, 3)) have same-view NN at 0.01 m -> zero gradient
+    assert not other_view[0, 3, 3]
+    assert g_nn[0, 3, 3] == 0.0
 
 
 def test_pose_metrics_recovers_sim3() -> None:
