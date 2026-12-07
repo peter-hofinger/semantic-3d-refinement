@@ -10,8 +10,13 @@ from experiments.scripts.e102g_gluemap_clouds import (
     qvec2rotmat,
     read_colmap_binary,
 )
+from experiments.scripts.e102g_gradients import (
+    combined_gradient,
+    multiview_gradient,
+    tangent_gradients,
+)
 from experiments.scripts.e102g_normals import fit_ppd_view, gt_camera_normals
-from src.refinement.normals import closer_neighbor_normals
+from src.refinement.normals import closer_neighbor_normals, closer_tangents
 
 
 def test_closer_neighbor_normals_slanted_plane() -> None:
@@ -102,6 +107,116 @@ def test_extract_track_rgb_recovers_pixel_color(tmp_path: Path) -> None:
     imgs[0, 7, 5] = (120, 45, 210)
     rgb = extract_track_rgb(model, imgs)
     assert np.allclose(rgb[0], [120 / 255.0, 45 / 255.0, 210 / 255.0])
+
+
+def test_tangent_gradients_zero_on_plane_and_match_finite_diff() -> None:
+    h, w = 16, 20
+    k = np.array([[150.0, 0.0, w / 2], [0.0, 150.0, h / 2], [0.0, 0.0, 1.0]])
+    v_grid, u_grid = np.mgrid[0:h, 0:w] + 0.5
+    x_dir = (u_grid - k[0, 2]) / k[0, 0]
+    y_dir = (v_grid - k[1, 2]) / k[1, 1]
+    rays_cam = torch.from_numpy(
+        np.stack([x_dir, y_dir, np.ones_like(x_dir)], axis=-1)[None]
+    )
+    n_true = np.array([0.15, -0.25, -np.sqrt(1.0 - 0.15**2 - 0.25**2)])
+    z = -2.5 / (n_true[0] * x_dir + n_true[1] * y_dir + n_true[2])
+    depth = torch.from_numpy(z[None])
+    normals = torch.from_numpy(np.broadcast_to(n_true, (1, h, w, 3)).copy())
+
+    gx0, gy0 = tangent_gradients(depth, rays_cam, normals)
+    assert gx0.abs().max() < 1e-10
+    assert gy0.abs().max() < 1e-10
+
+    rng = np.random.default_rng(11)
+    d_pert = depth + torch.from_numpy(rng.normal(0.0, 0.03, size=depth.shape))
+    gx, gy = tangent_gradients(d_pert, rays_cam, normals)
+
+    eps = 1e-6
+    for i, j in ((5, 7), (9, 12)):
+        d_p = d_pert.clone()
+        d_m = d_pert.clone()
+        d_p[0, i, j] += eps
+        d_m[0, i, j] -= eps
+        tx_p, ty_p = closer_tangents(d_p[..., None] * rays_cam)
+        tx_m, ty_m = closer_tangents(d_m[..., None] * rays_cam)
+        lx_p = 0.5 * ((normals * tx_p).sum(-1) / tx_p.norm(dim=-1)).square().sum()
+        lx_m = 0.5 * ((normals * tx_m).sum(-1) / tx_m.norm(dim=-1)).square().sum()
+        ly_p = 0.5 * ((normals * ty_p).sum(-1) / ty_p.norm(dim=-1)).square().sum()
+        ly_m = 0.5 * ((normals * ty_m).sum(-1) / ty_m.norm(dim=-1)).square().sum()
+        assert np.isclose(
+            gx[0, i, j].item(), (lx_p - lx_m).item() / (2 * eps), atol=1e-6
+        )
+        assert np.isclose(
+            gy[0, i, j].item(), (ly_p - ly_m).item() / (2 * eps), atol=1e-6
+        )
+
+
+def test_multiview_gradient_matches_naive_loop_and_recovers_shift() -> None:
+    v_cnt, h, w = 3, 18, 22
+    k_np = np.array([[40.0, 0.0, w / 2], [0.0, 40.0, h / 2], [0.0, 0.0, 1.0]])
+    v_g, u_g = np.mgrid[0:h, 0:w].astype(np.float64)
+    cam_dirs = np.stack(
+        [
+            (u_g - k_np[0, 2]) / k_np[0, 0],
+            (v_g - k_np[1, 2]) / k_np[1, 1],
+            np.ones_like(u_g),
+        ],
+        axis=-1,
+    )
+    centers = np.array([[-0.2, 0.0, 0.0], [0.0, 0.0, 0.0], [0.2, 0.0, 0.0]])
+    rots = np.broadcast_to(np.eye(3), (v_cnt, 3, 3)).copy()
+    # Flat wall at world Z = 3.0, perturb view 1 by +0.15 m
+    depth = np.full((v_cnt, h, w), 3.0, dtype=np.float64)
+    depth[1] = 3.15
+    rays_w = np.broadcast_to(cam_dirs[None], (v_cnt, h, w, 3)).copy()
+    k_all = np.broadcast_to(k_np[None], (v_cnt, 3, 3)).copy()
+
+    g_mv, hit = multiview_gradient(
+        torch.from_numpy(depth),
+        torch.from_numpy(rays_w),
+        torch.from_numpy(centers),
+        torch.from_numpy(rots),
+        torch.from_numpy(k_all),
+    )
+
+    # Naive Python reference
+    ref = np.full((v_cnt, h, w), np.nan, dtype=np.float64)
+    for s in range(v_cnt):
+        xw = centers[s] + depth[s, ..., None] * rays_w[s]
+        for t in range(v_cnt):
+            if s == t:
+                continue
+            pc = (xw.reshape(-1, 3) - centers[t]) @ rots[t]
+            for pt in pc:
+                z = pt[2]
+                if z <= 1e-4:
+                    continue
+                u = round(float(k_all[t, 0, 0] * pt[0] / z + k_all[t, 0, 2]))
+                v = round(float(k_all[t, 1, 1] * pt[1] / z + k_all[t, 1, 2]))
+                if 0 <= u < w and 0 <= v < h:
+                    diff = depth[t, v, u] - z
+                    if np.isnan(ref[t, v, u]) or abs(diff) < abs(ref[t, v, u]):
+                        ref[t, v, u] = diff
+    ref_hit = ~np.isnan(ref)
+    ref_filled = np.nan_to_num(ref, nan=0.0)
+    assert np.array_equal(hit.numpy(), ref_hit)
+    assert np.allclose(g_mv.numpy(), ref_filled, atol=1e-12)
+    # Interior hit pixels of perturbed view 1 should report +0.15 m nudge
+    assert np.allclose(g_mv[1, hit[1]].numpy(), 0.15, atol=1e-12)
+
+
+def test_combined_gradient_pins_top_half() -> None:
+    rng = np.random.default_rng(5)
+    shape = (2, 10, 12)
+    gx = rng.normal(size=shape)
+    gy = rng.normal(size=shape)
+    g_mv = rng.normal(scale=0.05, size=shape)
+    conf = rng.uniform(0.0, 1.0, size=shape)
+    hit = np.ones(shape, dtype=bool)
+    g_comb, pinned, lam = combined_gradient(gx, gy, g_mv, conf, hit, pin_fraction=0.5)
+    assert pinned.sum() == conf.size // 2
+    assert np.all(g_comb[pinned] == 0.0)
+    assert np.allclose(g_comb[~pinned], (g_mv + lam * (gx + gy))[~pinned])
 
 
 def test_pose_metrics_recovers_sim3() -> None:
