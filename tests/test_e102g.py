@@ -14,6 +14,7 @@ from experiments.scripts.e102g_gradients import (
     combined_gradient,
     multiview_gradient,
     multiview_nn_gradient,
+    plane_tangent_gradients,
     tangent_gradients,
 )
 from experiments.scripts.e102g_normals import fit_ppd_view, gt_camera_normals
@@ -251,6 +252,46 @@ def test_multiview_nn_gradient_same_view_zero_and_ray_projection() -> None:
     # Other view 0 pixels (e.g. (3, 3)) have same-view NN at 0.01 m -> zero gradient
     assert not other_view[0, 3, 3]
     assert g_nn[0, 3, 3] == 0.0
+
+
+def test_plane_tangent_gradients_scale_with_depth_and_match_finite_diff() -> None:
+    h, w = 14, 18
+    k = np.array([[150.0, 0.0, w / 2], [0.0, 150.0, h / 2], [0.0, 0.0, 1.0]])
+    v_grid, u_grid = np.mgrid[0:h, 0:w] + 0.5
+    x_dir = (u_grid - k[0, 2]) / k[0, 0]
+    y_dir = (v_grid - k[1, 2]) / k[1, 1]
+    rays_cam = torch.from_numpy(
+        np.stack([x_dir, y_dir, np.ones_like(x_dir)], axis=-1)[None]
+    )
+    n_true = np.array([0.1, -0.2, -np.sqrt(1.0 - 0.1**2 - 0.2**2)])
+    z = -2.0 / (n_true[0] * x_dir + n_true[1] * y_dir + n_true[2])
+    depth = torch.from_numpy(z[None])
+    normals = torch.from_numpy(np.broadcast_to(n_true, (1, h, w, 3)).copy())
+
+    gx0, gy0 = plane_tangent_gradients(depth, rays_cam, normals)
+    assert gx0.abs().max() < 1e-12
+    assert gy0.abs().max() < 1e-12
+
+    rng = np.random.default_rng(19)
+    d_pert = depth * torch.from_numpy(1.0 + rng.normal(0.0, 0.02, size=depth.shape))
+    gx1, gy1 = plane_tangent_gradients(d_pert, rays_cam, normals)
+    # Scaling D -> 3 * D keeps shape fixed, so E_plane scales by 9 -> ∂E/∂D by 3
+    gx3, gy3 = plane_tangent_gradients(3.0 * d_pert, rays_cam, normals)
+    assert torch.allclose(gx3, 3.0 * gx1, rtol=1e-10, atol=1e-12)
+    assert torch.allclose(gy3, 3.0 * gy1, rtol=1e-10, atol=1e-12)
+
+    eps = 1e-6
+    d_p, d_m = d_pert.clone(), d_pert.clone()
+    d_p[0, 5, 7] += eps
+    d_m[0, 5, 7] -= eps
+    tx_p, ty_p = closer_tangents(d_p[..., None] * rays_cam)
+    tx_m, ty_m = closer_tangents(d_m[..., None] * rays_cam)
+    lx_p = 0.5 * (normals * tx_p).sum(-1).square().sum()
+    lx_m = 0.5 * (normals * tx_m).sum(-1).square().sum()
+    ly_p = 0.5 * (normals * ty_p).sum(-1).square().sum()
+    ly_m = 0.5 * (normals * ty_m).sum(-1).square().sum()
+    assert np.isclose(gx1[0, 5, 7].item(), (lx_p - lx_m).item() / (2 * eps), atol=1e-6)
+    assert np.isclose(gy1[0, 5, 7].item(), (ly_p - ly_m).item() / (2 * eps), atol=1e-6)
 
 
 def test_pose_metrics_recovers_sim3() -> None:

@@ -46,13 +46,18 @@ from src.refinement.normals import closer_tangents
 
 OUT_FIG = Path("experiments/figures/e102g_gradients_ai_006_007.jpg")
 OUT_CMP_FIG = Path("experiments/figures/e102g_mv_comparison_ai_006_007.jpg")
+OUT_PLANE_FIG = Path("experiments/figures/e102g_plane_gradients_ai_006_007.jpg")
 OUT_MD = Path("experiments/results/e102g_gradients.md")
 
 
-def tangent_gradients(
-    depth: torch.Tensor, rays_cam: torch.Tensor, target_normals: torch.Tensor
+def _tangent_grad_terms(
+    depth: torch.Tensor,
+    rays_cam: torch.Tensor,
+    target_normals: torch.Tensor,
+    *,
+    normalized: bool,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Return (gx, gy) = ∂(0.5 * sum c_x^2)/∂D and ∂(0.5 * sum c_y^2)/∂D in depth units^-1."""
+    """Return autograd depth gradients of 0.5 * sum(r_x^2) and 0.5 * sum(r_y^2)."""
     assert depth.ndim == 3
     assert rays_cam.shape == (*depth.shape, 3)
     assert target_normals.shape == (*depth.shape, 3)
@@ -64,13 +69,30 @@ def tangent_gradients(
     d_var.requires_grad = True
     pts = d_var[..., None] * rays_cam
     tx, ty = closer_tangents(pts)
-    cx = (target_normals * tx).sum(-1) / tx.norm(dim=-1).clamp_min(1e-12)
-    cy = (target_normals * ty).sum(-1) / ty.norm(dim=-1).clamp_min(1e-12)
-    gx = torch.autograd.grad(0.5 * (cx**2).sum(), d_var, retain_graph=True)[0].detach()
-    gy = torch.autograd.grad(0.5 * (cy**2).sum(), d_var)[0].detach()
+    rx = (target_normals * tx).sum(-1)
+    ry = (target_normals * ty).sum(-1)
+    if normalized:
+        rx = rx / tx.norm(dim=-1).clamp_min(1e-12)
+        ry = ry / ty.norm(dim=-1).clamp_min(1e-12)
+    gx = torch.autograd.grad(0.5 * (rx**2).sum(), d_var, retain_graph=True)[0].detach()
+    gy = torch.autograd.grad(0.5 * (ry**2).sum(), d_var)[0].detach()
     assert torch.isfinite(gx).all()
     assert torch.isfinite(gy).all()
     return gx, gy
+
+
+def tangent_gradients(
+    depth: torch.Tensor, rays_cam: torch.Tensor, target_normals: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return (gx, gy) = ∂(0.5 * sum c_x^2)/∂D and ∂(0.5 * sum c_y^2)/∂D in depth units^-1."""
+    return _tangent_grad_terms(depth, rays_cam, target_normals, normalized=True)
+
+
+def plane_tangent_gradients(
+    depth: torch.Tensor, rays_cam: torch.Tensor, target_normals: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return (gx, gy) = ∂(0.5 * sum (n.t_x)^2)/∂D and ∂(0.5 * sum (n.t_y)^2)/∂D in depth units."""
+    return _tangent_grad_terms(depth, rays_cam, target_normals, normalized=False)
 
 
 def multiview_gradient(
@@ -216,6 +238,7 @@ def main() -> None:
     parser.add_argument("--scene", default=PRESENTATION_SCENE)
     parser.add_argument("--pin-fraction", type=float, default=0.5)
     parser.add_argument("--lambda-t", type=float, default=None)
+    parser.add_argument("--plane-only", action="store_true")
     args = parser.parse_args()
 
     raw = yaml.safe_load(args.cfg.read_text())
@@ -236,6 +259,86 @@ def main() -> None:
     gt_n, _ = gt_camera_normals(gt.depth, views.intrinsics)
     rot = scene.rotation.double()
     rays_cam = torch.einsum("vhwi,vij->vhwj", scene.rays.double()[..., 3:], rot)
+
+    if args.plane_only:
+        t0 = time.perf_counter()
+        gpx_t, gpy_t = plane_tangent_gradients(depth_m, rays_cam, gt_n)
+        t_plane = time.perf_counter() - t0
+        gpx_mm = gpx_t.numpy() * 1000.0
+        gpy_mm = gpy_t.numpy() * 1000.0
+        gp_sum_mm = gpx_mm + gpy_mm
+        err_gt = depth_m.numpy() - gt.depth.astype(np.float64)
+        print(f"Plane tangent gradients runtime (CPU autograd): {t_plane:.3f} s")
+        print("| Gradient | p50 | p75 | p90 | p95 | p99 | Sign agree w/ (D - D_gt) |")
+        print("|---|---|---|---|---|---|---|")
+        for label, arr in [
+            ("g_plane_x (mm)", gpx_mm),
+            ("g_plane_y (mm)", gpy_mm),
+            ("g_plane_x + g_plane_y (mm)", gp_sum_mm),
+        ]:
+            nz = np.abs(arr) > 1e-9
+            agree = float((np.sign(arr[nz]) == np.sign(err_gt[nz])).mean())
+            print(f"| {label} | {_quantiles_str(arr)} | {agree:.4f} |")
+
+        vmax_p = _round_scale(
+            float(
+                np.quantile(
+                    np.abs(
+                        np.concatenate(
+                            [gpx_mm.ravel(), gpy_mm.ravel(), gp_sum_mm.ravel()]
+                        )
+                    ),
+                    0.95,
+                )
+            )
+        )
+        norm_p = TwoSlopeNorm(vmin=-vmax_p, vcenter=0.0, vmax=vmax_p)
+        views_idx = PRESENTATION_VIEWS
+        p_cols = [
+            ("image", None),
+            ("horizontal point-to-plane\n∂(0.5 (n·t_x)²)/∂D (mm)", gpx_mm),
+            ("vertical point-to-plane\n∂(0.5 (n·t_y)²)/∂D (mm)", gpy_mm),
+            ("combined (H + V)\n∂(E_x + E_y)/∂D (mm)", gp_sum_mm),
+        ]
+        fig, axes = plt.subplots(
+            len(views_idx),
+            len(p_cols),
+            figsize=(12.0, 1.95 * len(views_idx) + 1.3),
+            layout="constrained",
+        )
+        im_p = None
+        for row, v in zip(axes, views_idx, strict=True):
+            row[0].imshow(views.images[v])
+            for ax, (_title, field) in zip(row[1:], p_cols[1:], strict=True):
+                assert field is not None
+                im_p = ax.imshow(
+                    field[v], cmap=DIVERGING, norm=norm_p, interpolation="nearest"
+                )
+            for ax in row:
+                ax.set_xticks([])
+                ax.set_yticks([])
+            row[0].set_ylabel(f"view {v}", fontsize=9)
+        for ax, (title, _field) in zip(axes[0], p_cols, strict=True):
+            ax.set_title(title, fontsize=8.5)
+        assert im_p is not None
+        fig.colorbar(
+            im_p,
+            ax=axes[:, 1:],
+            location="bottom",
+            shrink=0.6,
+            label=f"point-to-plane gradient (mm, ±{vmax_p:g}; red > 0: decrease D, blue < 0: increase D)",
+        )
+        fig.suptitle(
+            f"Bedroom {args.scene}: metric point-to-plane tangent gradients against GT normals (scales ∝ D)",
+            x=0.01,
+            ha="left",
+            fontsize=9.5,
+        )
+        OUT_PLANE_FIG.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(OUT_PLANE_FIG, dpi=140)
+        plt.close(fig)
+        print(f"wrote {OUT_PLANE_FIG}")
+        return
 
     t0 = time.perf_counter()
     gx_t, gy_t = tangent_gradients(depth_m, rays_cam, gt_n)
