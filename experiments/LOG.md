@@ -10889,5 +10889,8 @@ Where the entries break the rules they were given, the record stands as follows:
 - **Metric point-to-plane tangent gradients (`ai_006_007_cam_00`, `--plane-only`, `experiments/figures/e102g_plane_gradients_ai_006_007.jpg`):**
   - `plane_tangent_gradients`: exact autograd gradients of `0.5 * sum (n_GT . t_x)^2` and `0.5 * sum (n_GT . t_y)^2` wrt depth `D` (metres; runtime `0.674 s` CPU).
   - Quantiles (mm, p50 / p75 / p90 / p95 / p99, sign agreement with `D - D_gt`): `g_plane_x` `1.01 / 2.94 / 6.48 / 11.34 / 73.68 mm` (`0.5107`), `g_plane_y` `0.94 / 2.60 / 5.70 / 10.24 / 65.72 mm` (`0.5105`), `g_plane_x + g_plane_y` `1.55 / 4.32 / 9.57 / 17.70 / 115.56 mm` (`0.5155`). Scales linearly with `D` (`test_plane_tangent_gradients_scale_with_depth_and_match_finite_diff`, 11 tests total).
+- **Unified depth-delta formulation (`D - D*`, 1:1:1 weight, `--delta`, `experiments/results/e102g_delta_gradients.md`, `experiments/figures/e102g_delta_gradients_ai_006_007.jpg`):**
+  - `plane_depth_deltas`: computes `delta_a = D_p - (n_p* . x_{q_a}) / (n_p* . r_p) = (n_p* . (x_p - x_{q_a})) / (n_p* . r_p)` directly in metres (`0.288 s` CPU; grazing-gated `|n . r| < 0.05` on `0.17%` of pixels), and sums `g_comb = g_mv + delta_x + delta_y` at 1:1:1 weight with the top 50% confidence pixels zeroed.
+  - Quantiles (cm, p50 / p95 / p99, sign agreement with `D - D_gt`): `delta_x` `0.125 / 1.378 / 8.615 cm` (`0.5057`), `delta_y` `0.121 / 1.670 / 8.932 cm` (`0.5123`), `g_mv` `1.081 / 20.638 / 138.751 cm` (`0.5641`), `g_comb` (unpinned) `1.255 / 21.923 / 135.274 cm` (`0.5859`). Added `test_plane_depth_deltas_exact_perpendicular_and_grazing_gate` (12 tests total).
 
 

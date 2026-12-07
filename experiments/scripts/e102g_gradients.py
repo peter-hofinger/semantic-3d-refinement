@@ -42,12 +42,14 @@ from src.geometry import Geometry
 from src.loaders.ground_truth import GroundTruth
 from src.loaders.views import Views
 from src.refinement.multiview import points_from_rays, scene_from_geometry
-from src.refinement.normals import closer_tangents
+from src.refinement.normals import closer_tangents, one_sided
 
 OUT_FIG = Path("experiments/figures/e102g_gradients_ai_006_007.jpg")
 OUT_CMP_FIG = Path("experiments/figures/e102g_mv_comparison_ai_006_007.jpg")
 OUT_PLANE_FIG = Path("experiments/figures/e102g_plane_gradients_ai_006_007.jpg")
+OUT_DELTA_FIG = Path("experiments/figures/e102g_delta_gradients_ai_006_007.jpg")
 OUT_MD = Path("experiments/results/e102g_gradients.md")
+OUT_DELTA_MD = Path("experiments/results/e102g_delta_gradients.md")
 
 
 def _tangent_grad_terms(
@@ -93,6 +95,49 @@ def plane_tangent_gradients(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Return (gx, gy) = ∂(0.5 * sum (n.t_x)^2)/∂D and ∂(0.5 * sum (n.t_y)^2)/∂D in depth units."""
     return _tangent_grad_terms(depth, rays_cam, target_normals, normalized=False)
+
+
+def plane_depth_deltas(
+    depth: torch.Tensor,
+    rays_cam: torch.Tensor,
+    target_normals: torch.Tensor,
+    min_cos: float = 0.05,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return (delta_x, delta_y, valid) = D - D_a* placing each pixel on its closer neighbor's plane.
+
+    For each axis, selects the closer neighbor x_q (left/right or up/down) and forms
+    v = x_p - x_q (negating forward differences so both sides point neighbor -> pixel).
+    Solving (x_p - delta r_p - x_q) . n* = 0 gives delta = (n* . v) / (n* . r_p).
+    Pixels with |n* . r_p| < min_cos (grazing rays) are gated to 0.
+    """
+    assert depth.ndim == 3
+    assert rays_cam.shape == (*depth.shape, 3)
+    assert target_normals.shape == (*depth.shape, 3)
+    assert depth.dtype == rays_cam.dtype == target_normals.dtype == torch.float64
+    assert torch.isfinite(depth).all()
+    assert (depth > 0).all()
+    assert min_cos > 0.0
+
+    pts = depth[..., None] * rays_cam
+    vecs = []
+    for axis, step in (
+        (-2, pts[..., 1:, :] - pts[..., :-1, :]),
+        (-3, pts[..., 1:, :, :] - pts[..., :-1, :, :]),
+    ):
+        back, fwd = one_sided(step, axis)
+        lb = back.square().sum(-1, keepdim=True).nan_to_num(torch.inf)
+        lf = fwd.square().sum(-1, keepdim=True).nan_to_num(torch.inf)
+        # back = x_p - x_{p-1}, while fwd = x_{p+1} - x_p -> negate fwd so v = x_p - x_q
+        vecs.append(torch.where(lb < lf, back, -fwd))
+
+    nr = (target_normals * rays_cam).sum(-1)
+    valid = nr.abs() >= min_cos
+    safe_nr = torch.where(valid, nr, torch.ones_like(nr))
+    dx = torch.where(valid, (target_normals * vecs[0]).sum(-1) / safe_nr, 0.0)
+    dy = torch.where(valid, (target_normals * vecs[1]).sum(-1) / safe_nr, 0.0)
+    assert torch.isfinite(dx).all()
+    assert torch.isfinite(dy).all()
+    return dx, dy, valid
 
 
 def multiview_gradient(
@@ -239,6 +284,7 @@ def main() -> None:
     parser.add_argument("--pin-fraction", type=float, default=0.5)
     parser.add_argument("--lambda-t", type=float, default=None)
     parser.add_argument("--plane-only", action="store_true")
+    parser.add_argument("--delta", action="store_true")
     args = parser.parse_args()
 
     raw = yaml.safe_load(args.cfg.read_text())
@@ -338,6 +384,115 @@ def main() -> None:
         fig.savefig(OUT_PLANE_FIG, dpi=140)
         plt.close(fig)
         print(f"wrote {OUT_PLANE_FIG}")
+        return
+
+    if args.delta:
+        t0 = time.perf_counter()
+        dx_t, dy_t, tan_valid_t = plane_depth_deltas(depth_m, rays_cam, gt_n)
+        t_delta = time.perf_counter() - t0
+        dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        t0 = time.perf_counter()
+        g_mv_t, hit_t = multiview_gradient(
+            depth_m.to(dev),
+            scene.rays.double()[..., 3:].to(dev),
+            (scene.center.double() * s_m).to(dev),
+            rot.to(dev),
+            scene.k.double().to(dev),
+        )
+        if dev.type == "cuda":
+            torch.cuda.synchronize()
+        t_mv = time.perf_counter() - t0
+
+        dx = dx_t.numpy()
+        dy = dy_t.numpy()
+        g_mv = g_mv_t.numpy()
+        hit_mask = hit_t.numpy()
+        tan_valid = tan_valid_t.numpy()
+        conf = scene.conf.double().numpy()
+        pinned = keep_top(ranks(conf), args.pin_fraction)
+        unpinned = ~pinned
+        g_comb = np.where(pinned, 0.0, g_mv + dx + dy)
+
+        err_gt = depth_m.numpy() - gt.depth.astype(np.float64)
+        hit_share = float(hit_mask.mean())
+        grazing_gated = float((~tan_valid).mean())
+        delta_lines = [
+            f"# E102g: Shared-unit depth deltas (D - D*, 1:1:1 weight) on `{args.scene}`",
+            "",
+            f"- Depth scale to metres (`Umeyama`): `{s_m:.6f}`",
+            f"- Tangent depth-delta runtime (CPU): `{t_delta:.3f} s` (grazing-gated `|n.r| < 0.05`: `{grazing_gated:.4f}`)",
+            f"- Multi-view reprojection runtime ({dev.type}): `{t_mv:.3f} s` (hit share `{hit_share:.4f}`, NaN -> 0)",
+            f"- Confidence pin fraction: `{args.pin_fraction:.2f}` (`{pinned.mean():.4f}` zeroed)",
+            "",
+            "| Gradient (cm) | Subset | p50 | p75 | p90 | p95 | p99 | Sign agree w/ (D - D_gt) |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+        for label, arr, subset in [
+            ("delta_x = D - D_x* (cm)", dx * 100.0, tan_valid),
+            ("delta_y = D - D_y* (cm)", dy * 100.0, tan_valid),
+            ("g_mv = D - z_reproj (cm)", g_mv * 100.0, hit_mask),
+            ("g_comb (1:1:1, unpinned, cm)", g_comb * 100.0, unpinned),
+        ]:
+            nz = subset & (np.abs(arr) > 1e-9)
+            agree = float((np.sign(arr[nz]) == np.sign(err_gt[nz])).mean())
+            delta_lines.append(
+                f"| {label} | {subset.mean():.3f} | {_quantiles_str(arr, subset)} | {agree:.4f} |"
+            )
+        OUT_DELTA_MD.parent.mkdir(parents=True, exist_ok=True)
+        OUT_DELTA_MD.write_text("\n".join(delta_lines) + "\n")
+        print("\n".join(delta_lines))
+
+        vmax_d = _round_scale(float(np.quantile(np.abs(g_mv * 100.0), 0.95)))
+        norm_d = TwoSlopeNorm(vmin=-vmax_d, vcenter=0.0, vmax=vmax_d)
+        views_idx = PRESENTATION_VIEWS
+        d_cols = [
+            ("image", None),
+            ("horizontal delta\nD - D_x* (cm)", dx * 100.0),
+            ("vertical delta\nD - D_y* (cm)", dy * 100.0),
+            ("multi-view delta\nD - z_reproj (cm)", g_mv * 100.0),
+            (
+                f"combined 1:1:1 (cm)\ntop {args.pin_fraction:.0%} conf = 0",
+                g_comb * 100.0,
+            ),
+        ]
+        fig, axes = plt.subplots(
+            len(views_idx),
+            len(d_cols),
+            figsize=(14.5, 1.95 * len(views_idx) + 1.3),
+            layout="constrained",
+        )
+        im_d = None
+        for row, v in zip(axes, views_idx, strict=True):
+            row[0].imshow(views.images[v])
+            for ax, (_title, field) in zip(row[1:], d_cols[1:], strict=True):
+                assert field is not None
+                im_d = ax.imshow(
+                    field[v], cmap=DIVERGING, norm=norm_d, interpolation="nearest"
+                )
+            for ax in row:
+                ax.set_xticks([])
+                ax.set_yticks([])
+            row[0].set_ylabel(f"view {v}", fontsize=9)
+        for ax, (title, _field) in zip(axes[0], d_cols, strict=True):
+            ax.set_title(title, fontsize=8.5)
+        assert im_d is not None
+        fig.colorbar(
+            im_d,
+            ax=axes[:, 1:],
+            location="bottom",
+            shrink=0.55,
+            label=f"depth delta D - D* (cm, shared ±{vmax_d:g}; red > 0: decrease D, blue < 0: increase D)",
+        )
+        fig.suptitle(
+            f"Bedroom {args.scene}: unified depth-delta gradients D - D* against GT normals & MV (1:1:1, top 50% conf = 0)",
+            x=0.01,
+            ha="left",
+            fontsize=9.5,
+        )
+        OUT_DELTA_FIG.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(OUT_DELTA_FIG, dpi=140)
+        plt.close(fig)
+        print(f"wrote {OUT_DELTA_FIG}")
         return
 
     t0 = time.perf_counter()

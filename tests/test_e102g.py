@@ -14,6 +14,7 @@ from experiments.scripts.e102g_gradients import (
     combined_gradient,
     multiview_gradient,
     multiview_nn_gradient,
+    plane_depth_deltas,
     plane_tangent_gradients,
     tangent_gradients,
 )
@@ -292,6 +293,56 @@ def test_plane_tangent_gradients_scale_with_depth_and_match_finite_diff() -> Non
     ly_m = 0.5 * (normals * ty_m).sum(-1).square().sum()
     assert np.isclose(gx1[0, 5, 7].item(), (lx_p - lx_m).item() / (2 * eps), atol=1e-6)
     assert np.isclose(gy1[0, 5, 7].item(), (ly_p - ly_m).item() / (2 * eps), atol=1e-6)
+
+
+def test_plane_depth_deltas_exact_perpendicular_and_grazing_gate() -> None:
+    h, w = 12, 16
+    k = np.array([[120.0, 0.0, w / 2], [0.0, 120.0, h / 2], [0.0, 0.0, 1.0]])
+    v_grid, u_grid = np.mgrid[0:h, 0:w] + 0.5
+    x_dir = (u_grid - k[0, 2]) / k[0, 0]
+    y_dir = (v_grid - k[1, 2]) / k[1, 1]
+    rays_cam = torch.from_numpy(
+        np.stack([x_dir, y_dir, np.ones_like(x_dir)], axis=-1)[None]
+    )
+    n_true = np.array([0.15, -0.2, -np.sqrt(1.0 - 0.15**2 - 0.2**2)])
+    z = -2.5 / (n_true[0] * x_dir + n_true[1] * y_dir + n_true[2])
+    depth = torch.from_numpy(z[None])
+    normals = torch.from_numpy(np.broadcast_to(n_true, (1, h, w, 3)).copy())
+
+    dx0, dy0, valid0 = plane_depth_deltas(depth, rays_cam, normals)
+    assert valid0.all()
+    assert dx0.abs().max() < 1e-12
+    assert dy0.abs().max() < 1e-12
+
+    # Perturb border (0, 0) (forward neighbors) and interior (5, 7) (backward)
+    d_pert = depth.clone()
+    eps_border, eps_int = 0.03, -0.025
+    d_pert[0, 0, 0] += eps_border
+    d_pert[0, 5, 7] += eps_int
+    dx, dy, _ = plane_depth_deltas(d_pert, rays_cam, normals)
+    assert np.isclose(dx[0, 0, 0].item(), eps_border, atol=1e-10)
+    assert np.isclose(dy[0, 0, 0].item(), eps_border, atol=1e-10)
+    assert np.isclose(dx[0, 5, 7].item(), eps_int, atol=1e-10)
+    assert np.isclose(dy[0, 5, 7].item(), eps_int, atol=1e-10)
+
+    # Moving D by -dx puts pixel (5, 7) back on its neighbor's target plane
+    pts_new = (d_pert[0, 5, 7] - dx[0, 5, 7]) * rays_cam[0, 5, 7]
+    pts_nb = d_pert[0, 5, 6] * rays_cam[0, 5, 6]
+    assert torch.isclose(
+        ((pts_new - pts_nb) * normals[0, 5, 7]).sum(),
+        torch.tensor(0.0, dtype=torch.float64),
+        atol=1e-12,
+    )
+
+    # Grazing normal (orthogonal to ray at (3, 4)) gets gated to 0
+    normals_graz = normals.clone()
+    r = rays_cam[0, 3, 4]
+    n_g = torch.tensor([r[2], 0.0, -r[0]], dtype=torch.float64)
+    normals_graz[0, 3, 4] = n_g / n_g.norm()
+    dx_g, dy_g, valid_g = plane_depth_deltas(d_pert, rays_cam, normals_graz)
+    assert not valid_g[0, 3, 4]
+    assert dx_g[0, 3, 4] == 0.0
+    assert dy_g[0, 3, 4] == 0.0
 
 
 def test_pose_metrics_recovers_sim3() -> None:
