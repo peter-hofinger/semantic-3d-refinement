@@ -10844,3 +10844,37 @@ Where the entries break the rules they were given, the record stands as follows:
   - "Approach fails" is not claimed: the implementation reached a known answer and matches the reference, but the baseline is untuned here (pose learning rate, view count) and three scenes carry no spread.
 - **Bedroom clouds** (`experiments/figures/e102a_bedroom_clouds.jpg`; ground truth, Déjà View, Déjà View with each view's lowest 50 % of confidence removed, Déjà View + the method; each cloud by its own Umeyama fit, scored pixels): Déjà View 1.85 cm (acc 2.52, comp 1.17); confidence top half 6.95 (acc 1.73, comp 12.18, 50 % kept: not dense); method 1.83 (acc 2.55, comp 1.10). To the eye the method's cloud is Déjà View's with slightly fewer scattered points; a faint lighter patch shows on the back wall left of the door that Déjà View's cloud lacks (not investigated).
 - **README untouched**: a negative first measurement on three scenes is not a headline result.
+
+## Plan: E102g = GLUEMAP and MVSFormer++ baselines against Déjà View, and normal sources on the bedroom (issue #102, 07.12.2026)
+- **Why.** Before optimizing unconfident pixels pinned to confidence-surviving depth with multi-view agreement and tangent-frame normal alignment, we check (a) whether GLUEMAP (Pan et al., CVPR 2026) or MVSFormer++ (Cao et al., ICLR 2024) were ever run against Déjà View and how they compare visually and quantitatively on the bedroom `ai_006_007_cam_00` alongside confidence-thresholded Déjà View, and (b) how DSINE, MoGe-3, and normals reconstructed from Pixel-Perfect Depth compare against ground-truth normals on the bedroom.
+- **Baselines (`ai_006_007_cam_00`, 20 views at 378 x 504).**
+  - Neither GLUEMAP nor MVSFormer++ has been run in this repo before.
+  - **GLUEMAP** (`colmap/gluemap`): run from the 20 PNG views (`--intrinsics_mode SHARED --camera_model SIMPLE_PINHOLE`); aligned onto GT camera centers via Umeyama Sim(3), sparse points scored against GT and rendered alongside GT, uncut Déjà View (reference 1.846 cm Chamfer), and confidence-thresholded Déjà View (top 70% and top 50% per scene).
+  - **MVSFormer++** (`maybeLx/MVSFormerPlusPlus`): pretrained weights are gated on OneDrive login (`https://1drv.ms/f/s!AnZvbwfkzTydkk0TEvkA7M8cRY92?e=ZjncP5`, HTTP 403 unauthenticated); staged up to MVSNet export from GLUEMAP's COLMAP model + scoring script ready for the checkpoint.
+  - **Expectation:** confidence-thresholded Déjà View improves accuracy (below 2.52 cm) while hurting completeness (above 1.17 cm); GLUEMAP gives accurate sparse geometry and camera poses at low completeness.
+- **Normals (`ai_006_007_cam_00`, views 18, 0, 12, 6 and all 20 views).**
+  - Compare camera-frame normals from DSINE, MoGe-3, and `closer_neighbor_normals` of Pixel-Perfect Depth (log-affine RANSAC per view onto Déjà View's metric depth, plus GT-fitted oracle) and Déjà View against GT depth's `closer_neighbor_normals` on valid interior GT pixels.
+  - **Checks before reading results:** every normal source aligns to OpenCV camera frame (`to_world`) with median angle to GT < 45°; `closer_neighbor_normals`, `fit_view`, COLMAP binary reader, and camera-center Sim(3) pass CPU unit tests (`tests/test_e102g.py`).
+
+## E102g: GLUEMAP baseline, confidence-thresholded Déjà View, and DSINE / MoGe-3 / PPD normals on the bedroom (issue #102, 07.12.2026)
+- **Prior runs.** Neither GLUEMAP nor MVSFormer++ had been run in this repo before.
+- **Third-party commits & environment notes (RTX 3080, 10 GB VRAM, `data/third_party/`, git-ignored).**
+  - `colmap/gluemap` @ `adc9e4bb5f41014d3f7c157a879edc278588c829` (`experiments/scripts/e102g_gluemap_setup.sh`, micromamba Python 3.11 + conda-forge Ceres 2.2 / Eigen 3.4 / pytorch-gpu 2.4.1; `pybind11==3.0.1` pinned so `pygluemap` shares `__pybind11_internals_v11` with `pyceres==2.6`, preventing `ceres::CostFunction` `TypeError`). Run with `--num_neighbors 8 --batch_size 8 --intrinsics_mode SHARED --camera_model SIMPLE_PINHOLE` (`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`; default `num_neighbors=100` OOMs VGGSfM star tracker at 1.76 GiB above 7.85 GiB). Timings on cached retrieval: two-view (13 batches) ~29 s, star inference (Pi3 + VGGSfM, 20 batches) 33.4 s (forward 12.6 s, tracking 19.4 s), global mapping + augmented BA (2 iters, 9,103 real / 1,466 virtual tracks) 9.4 s.
+  - `maybeLx/MVSFormerPlusPlus` @ `bdd980cfbae9a863b5489e2ed973612b192d11a5` (`experiments/scripts/e102g_mvsformer.py`): `colmap2mvsnet.py` staged `runs/e102g/ai_006_007_cam_00/mvsnet/` (20 cams, 20 JPGs, `pair.txt`, `scenes.txt`, depth range `0.310`–`1.214` in GLUEMAP units). Inference blocked on OneDrive login for `tnt_ckpt` (`https://1drv.ms/f/s!AnZvbwfkzTydkk0TEvkA7M8cRY92?e=ZjncP5`, HTTP 403 unauthenticated).
+- **Bedroom `ai_006_007_cam_00` poses & clouds** (`experiments/scripts/e102g_gluemap_clouds.py`, `experiments/results/e102g_bedroom.md`, `experiments/figures/e102g_bedroom_clouds.jpg`; GLUEMAP `points3D.bin` stores `[0, 0, 0]` RGB, so colours are averaged from `images.bin` 2D track observations):
+  - **Poses vs GT (`fx = 436.5 px`):** Déjà View `20/20`, camera centre RMSE `2.01 cm` (med `1.62 cm`), rot `0.48°`, `fx = 438.6 px`; GLUEMAP `20/20`, centre RMSE `1.55 cm` (med `0.94 cm`), rot `0.20°`, `fx = 434.8 px`.
+  - **Clouds (GT metric frame, accuracy / completeness / Chamfer in cm):**
+    - Déjà View (100%, 3,810,240 pts, own Umeyama): `2.520 / 1.172 / 1.846`.
+    - Déjà View (conf top 70%, 2,667,168 pts, own Umeyama): `1.901 / 4.147 / 3.024`.
+    - Déjà View (conf top 50%, 1,905,120 pts, own Umeyama): `1.722 / 10.865 / 6.293`.
+    - GLUEMAP sparse SfM (9,103 pts, camera-centre Umeyama): `3.266 (med 0.922) / 31.619 / 17.442`.
+  - **Visual reading (`e102g_bedroom_clouds.jpg`):** Confidence cuts strip flying points around the bed footboard, mirror, and chair cleanly (`2.52 -> 1.90 -> 1.72 cm` acc), leaving smooth holes on textureless walls and ceiling (`1.17 -> 4.15 -> 10.86 cm` comp). GLUEMAP gives accurate sparse structure (`0.92 cm` median accuracy) and tighter poses than Déjà View, but covers only feature tracks (`31.62 cm` completeness).
+- **Normals vs GT depth normals (`ai_006_007_cam_00`, `experiments/scripts/e102g_normals.py`, `experiments/results/e102g_normals.md`, `experiments/figures/e102g_normals{_err,}_ai_006_007.jpg`):**
+  - All 20 views, interior valid pixels (median / 75% / 90% angle to GT `closer_neighbor_normals` / share > 30°):
+    - **MoGe-3** (`to_world` `as_is`): **`6.93°` / `11.94°` / `19.32°` / `4.6%`**. Sharpest edges and thin structures (bedframe scrollwork, door molding, chair spindles) with clean flat surfaces.
+    - **DSINE** (`to_world` `negated`): `8.23°` / `14.71°` / `33.22°` / `11.2%`. Smooth on walls, erases thin ironwork/molding and drifts on view 0's right wall.
+    - **Déjà View** (`closer_neighbor_normals`): `11.60°` / `22.54°` / `45.68°` / `17.2%`. High-frequency surface noise and edge/mirror errors.
+    - **PPD** (`closer_neighbor_normals`, log-affine RANSAC to Déjà View `to_metre = 2.06012`): `22.68°` / `40.51°` / `61.62°` / `38.0%` (oracle fit to GT: `22.64°` / `40.47°` / `61.56°` / `37.9%`). Per-pixel diffusion noise is amplified by 1-px finite differences across flat walls.
+- **Checks:** `tests/test_e102g.py` (6 CPU tests: slanted plane `closer_neighbor_normals`, invalid GT mask boundary, `fit_ppd_view` log-affine recovery, COLMAP binary round-trip, `extract_track_rgb`, `pose_metrics` Sim(3) recovery).
+
+
