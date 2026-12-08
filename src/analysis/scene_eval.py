@@ -35,6 +35,10 @@ it (`surface: pixels`, the default) nothing changes.
 Every variant's `log` holds the refinement's own diagnostics, such as the disagreement
 between overlapping views; it is not a score of the output.
 
+`--dense-ba configs/map_ba.yaml` scores that file's variants instead: `refiner: map_ba`
+runs `refinement.map_ba` up to the variant's `stage` on RoMa v2 matches (cached beside
+the views), with the variant's overrides; its depth and poses replace the backbone's.
+
 `uv run python -m src.analysis.scene_eval --cfg configs/eval_hypersim.yaml --splits dev`
 writes `runs/<cfg>-<time>/{run.yaml, results.npz}`; `scene_figures --run` draws it.
 """
@@ -74,6 +78,8 @@ from src.loaders.kitti360.scene import CLASSES as KITTI360
 from src.loaders.kitti360.scene import SKY
 from src.loaders.splits import scene_folders
 from src.loaders.views import Views
+from src.refinement.cameras import Cameras
+from src.refinement.map_ba import MapBAConfig, MapScene
 from src.refinement.multiview import (
     RefineConfig,
     Scene,
@@ -346,11 +352,67 @@ def keep_ids(inputs: SceneInputs, variant: dict) -> np.ndarray:
     return np.full_like(sam3, NO_INSTANCE) if ids is None else ids
 
 
+def map_scene(raw: dict, name: str, inputs: SceneInputs) -> MapScene | None:
+    """Match the scene for MAP BA if the config has `map_ba`, else None."""
+    if "map_ba" not in raw:
+        return None
+    scene = inputs.scene
+    shared = MapScene(
+        MapBAConfig(**raw["map_ba"]),
+        scene.depth,
+        scene.conf,
+        inputs.views.images,
+        Cameras.from_centres(scene.k, scene.rotation, scene.center),
+        Path(raw["root"]) / name / f"romagrid_{raw['backbone']}_{raw['views']}.npz",
+    )
+    print(f"{name} | {shared.record}", flush=True)  # noqa: T201
+    return shared
+
+
+def moved(scene: Scene, cameras: Cameras) -> tuple[Scene, dict]:
+    """Return the scene's pinholes at the new poses, and how far they moved."""
+    rotation, centre = cameras.rotation_centre()
+    turn = rotation @ scene.rotation.mT
+    angle = ((turn.diagonal(dim1=1, dim2=2).sum(1) - 1) / 2).clamp(-1, 1).acos()
+    directions = torch.einsum("vab,vhwb->vhwa", turn, scene.rays[..., 3:])
+    origins = centre[:, None, None].expand_as(directions)
+    new = dataclasses.replace(
+        scene,
+        rays=torch.cat([origins, directions], -1),
+        rotation=rotation,
+        center=centre,
+    )
+    return new, {
+        "pose_translation_mean": float((centre - scene.center).norm(dim=-1).mean()),
+        "pose_rotation_mean_deg": float(angle.rad2deg().mean()),
+        "rotation": rotation.cpu().tolist(),
+        "center": centre.cpu().tolist(),
+    }
+
+
+def bundled(
+    inputs: SceneInputs, variant: dict, shared: MapScene
+) -> tuple[torch.Tensor, Scene, dict, float]:
+    """Run the variant's bundle adjustment: depth, moved scene, diagnostics, seconds."""
+    cfg = dataclasses.replace(shared.cfg, **variant.get("map_ba", {}))
+    depth, cameras, record = shared.run(variant["stage"], cfg)
+    scene, poses = moved(inputs.scene, cameras)
+    confident = keep_top(ranks(inputs.scene.conf.cpu().numpy()), 0.5)
+    change = (depth.log() - inputs.scene.depth.log()).abs().cpu().numpy()
+    record |= {
+        "abs_log_depth_change_top50": float(change[confident].mean()),
+        "abs_log_depth_change_bottom50": float(change[~confident].mean()),
+    }
+    seconds = record["stage1_s"] + record.get("stage2_s", 0.0)
+    return depth, scene, record | poses, seconds
+
+
 def refine_variant(
     inputs: SceneInputs,
     variant: dict,
     base: RefineConfig,
     keep_score: np.ndarray | None = None,
+    shared: MapScene | None = None,
 ) -> tuple[float, dict, np.ndarray, np.ndarray]:
     """Refine (or not) as the variant says: runtime, log, depth and per-pixel points.
 
@@ -373,6 +435,9 @@ def refine_variant(
             "energy_initial": log[0],
             "energy_final": log[-1],
         }
+    elif variant["refiner"] == "map_ba":
+        assert shared is not None, "map_ba variants need a map_ba block"
+        depth, scene, log_record, seconds = bundled(inputs, variant, shared)
     else:
         assert variant["refiner"] == "none", variant
     scale = scene.depth.median()
@@ -422,6 +487,25 @@ def fill_variant(
             raise ValueError(msg)
 
 
+def report_bundle(name: str, variant: str, log: dict, seconds: float) -> None:
+    """Print a bundle adjustment's diagnostics and runtime split; others: nothing."""
+    if "before" not in log:
+        return
+    long = ("solves", "rotation", "center", "before", "after")
+    rest = {k: v for k, v in log.items() if k not in long and not k.endswith("_s")}
+    for when in ("before", "after"):
+        shown = {k: round(v, 3) for k, v in log[when].items()}
+        print(f"{name} | {variant} | {when}: {shown}", flush=True)  # noqa: T201
+    print(f"{name} | {variant} | {rest}", flush=True)  # noqa: T201
+    for block in log["solves"]:
+        values = block["values"]
+        done = {k: block[k] for k in ("block", "iterations", "evaluations", "rejected")}
+        span = f"E {values[0]:.5f} -> {min(values):.5f}"
+        print(f"{name} | {variant} | {done} {span}", flush=True)  # noqa: T201
+    times = {k: round(v, 1) for k, v in log.items() if k.endswith("_s")}
+    print(f"{name} | {variant} | {times}, total {seconds:.1f} s", flush=True)  # noqa: T201
+
+
 def evaluate_scenes(
     raw: dict,
     splits: dict[str, list[str]],
@@ -451,6 +535,7 @@ def evaluate_scenes(
                 scoring = Scoring(
                     inputs.truth, inputs.labels, evaluated, fusion(raw, inputs)
                 )
+                shared = map_scene(raw, name, inputs)
                 keep = split in raw["per_scene"]
                 if keep:
                     arrays[f"{name}/labels"] = inputs.labels.instance_ids
@@ -464,13 +549,14 @@ def evaluate_scenes(
                         np.load(score_file)["keep"] if "keep_by" in variant else None
                     )
                     seconds, log, depth, points = refine_variant(
-                        inputs, variant, base, keep_score
+                        inputs, variant, base, keep_score, shared
                     )
                     if keep:
                         arrays[f"{name}/{i}"] = depth.astype(np.float32)
                         arrays[f"{name}/{i}/kept"] = np.isfinite(points).all(-1)
                     scores[name, variants[i]] = {"refinement_s": seconds}
                     logs[name, variants[i]] = log
+                    report_bundle(name, variants[i], log, seconds)
                     jobs[name, i] = pool.submit(score, scoring, points)
         for (name, i), job in jobs.items():
             result = job.result()
@@ -517,9 +603,14 @@ def main() -> None:
     parser.add_argument(
         "--splits", nargs="+", default=["dev"], help="dev val test stress"
     )
+    parser.add_argument(
+        "--dense-ba", type=Path, help="score this file's bundle adjustment variants"
+    )
     args = parser.parse_args()
     cfg_path: Path = args.cfg
     raw = yaml.safe_load(cfg_path.read_text())
+    if args.dense_ba:
+        raw |= yaml.safe_load(args.dense_ba.read_text())
     refine_raw = yaml.safe_load(Path(raw["refine"]).read_text())
     base = RefineConfig(**refine_raw["refine"])
     cuda = base.device == "cuda" and torch.cuda.is_available()
@@ -527,7 +618,8 @@ def main() -> None:
     evaluated = list(VOCABULARIES[raw["vocabulary"]])
     splits = split_scenes(raw, args.splits)
 
-    out = Path(raw["output_dir"]) / f"{cfg_path.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
+    stem = args.dense_ba.stem if args.dense_ba else cfg_path.stem
+    out = Path(raw["output_dir"]) / f"{stem}-{time.strftime('%Y%m%d-%H%M%S')}"
     out.mkdir(parents=True)
     scores, logs, arrays = evaluate_scenes(raw, splits, base, evaluated)
     summary = {

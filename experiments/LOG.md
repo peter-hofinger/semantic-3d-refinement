@@ -10893,4 +10893,325 @@ Where the entries break the rules they were given, the record stands as follows:
   - `plane_depth_deltas`: computes `delta_a = D_p - (n_p* . x_{q_a}) / (n_p* . r_p) = (n_p* . (x_p - x_{q_a})) / (n_p* . r_p)` directly in metres (`0.288 s` CPU; grazing-gated `|n . r| < 0.05` on `0.17%` of pixels), and sums `g_comb = g_mv + delta_x + delta_y` at 1:1:1 weight with the top 50% confidence pixels zeroed.
   - Quantiles (cm, p50 / p95 / p99, sign agreement with `D - D_gt`): `delta_x` `0.125 / 1.378 / 8.615 cm` (`0.5057`), `delta_y` `0.121 / 1.670 / 8.932 cm` (`0.5123`), `g_mv` `1.081 / 20.638 / 138.751 cm` (`0.5641`), `g_comb` (unpinned) `1.255 / 21.923 / 135.274 cm` (`0.5859`). Added `test_plane_depth_deltas_exact_perpendicular_and_grazing_gate` (12 tests total).
 
+## E102h: variational dense bundle adjustment on RoMa v2 matches (07.12.)
 
+Peter's specification (issue #102): log-depth per pixel and SE(3) poses,
+Huber reprojection on precision-weighted RoMa v2 matches, Huber log-depth
+agreement, confidence-weighted prior, image-weighted TV on log-depth, pose
+damping; Adam 1e-2 / 1e-4 with cosine decay (`configs/dense_ba.yaml`,
+`src/refinement/dense_ba.py`). 20 views, seed 42, dev scenes only.
+
+Hypothesis, default weights: all pixels with joint poses lowers the dev-mean
+Chamfer below Déjà View's 3.500 cm, with at least 2 of 3 scenes lower.
+Refuted otherwise. Second: the COLMAP-style consistency filter (k = 2,
+2 px, 3 %) lowers Chamfer further; refuted if it does not.
+
+Choices the specification leaves open, mine: covisibility counts a pixel
+whose depth agrees within 10 %; 300 iterations; maps are sampled with border
+padding; |grad I|_1 sums channels and both directions; matches behind the
+target camera (z < 1 % of the median depth) are left out; the filter is the
+round trip i -> j -> i with bilinear depth. RoMa v2 @ 95c9968, `precise`
+setting, bidirectional; its precision is in pixels of the 1280 px stage
+(median squared Mahalanobis distance to ground-truth correspondences of four
+bedroom pairs 0.5-3.2, against 0.05-0.4 if read as image pixels) and is
+converted to the 504 px image before clamping to [0.1, 10].
+
+Result, default weights (`runs/dense_ba-20261207-150412`, one seed, dev;
+accuracy / completeness / Chamfer in cm): **both hypotheses refuted.**
+
+| variant | bedroom | dev mean |
+|---|---|---|
+| Déjà View, all pixels | 2.52 / 1.17 / 1.85 | 4.68 / 2.32 / 3.50 |
+| Déjà View, top 50 % confidence | 1.72 / 10.87 / 6.29 | 2.22 / 48.53 / 25.38 |
+| Dense BA, joint poses | 4.05 / 1.07 / 2.56 | 6.54 / 1.63 / 4.09 |
+| A: Dense BA, frozen poses | 7.89 / 1.46 / 4.68 | 10.96 / 2.18 / 6.57 |
+| B: Dense BA + filter | 2.30 / 4.98 / 3.64 | 4.00 / 11.16 / 7.58 |
+| Déjà View + filter (added) | 2.15 / 5.78 / 3.97 | 4.43 / 12.52 / 8.47 |
+
+Chamfer per scene, Déjà View -> joint: 010_007 1.60 -> 3.07, 006_007
+1.85 -> 2.56, 044_001 7.05 -> 6.63. Median reprojection error on the
+matches, before -> after joint (frozen): 006_007 2.97 -> 0.35 (1.15) px;
+010_007 1.11 -> 0.25 (0.49) px. Poses move 0.12-0.28 deg on average.
+Time per scene: matching 107-158 s (129-190 pairs, 2.0-3.0 M matches),
+optimization 56-70 s joint, 12-18 s frozen, RTX 3080.
+
+Why the matches improve and the surface does not (bedroom,
+`e102h_figures.py`): the typical point does get better (median distance to
+the GT surface 1.85 -> 1.73 cm on matched pixels, 1.72 -> 1.57 on the
+others) but a tail is thrown off it: pixels beyond 10 cm go from 0.9 / 2.5 %
+to 9.3 / 6.8 %, which the mean-based accuracy reports. At the start the
+reprojection term's depth gradient is 100-1000x any regularizer's; the
+prior's is below Adam's eps (1e-8) on every pixel and TV's on 74 %
+(`e102h_bedroom_gradients.jpg`), so with about one match per pixel the
+depth follows single matches. Figures:
+`e102h_{curves,bedroom_clouds,bedroom_maps,bedroom_gradients}.jpg`.
+
+Sensitivity of E102h to (lambda_prior, lambda_TV), factors of 100
+(`configs/dense_ba_sensitivity.yaml`,
+`runs/dense_ba_sensitivity-20261207-151912`; Chamfer cm, scenes 010_007 /
+006_007 / 044_001, then dev mean; Déjà View 1.60 / 1.85 / 7.05, 3.50):
+
+| prior, TV | scenes | dev |
+|---|---|---|
+| 50, 0.05 | 2.22 / 2.16 / 5.74 | 3.37 |
+| 5000, 0.05 | 1.35 / 1.51 / 5.23 | 2.69 |
+| 0.5, 5 | 1.90 / 2.08 / 4.78 | 2.92 |
+| 0.5, 500 | 1.47 / 1.54 / 4.51 | 2.51 |
+| 50, 5 | 1.68 / 1.79 / 4.70 | 2.72 |
+
+The failure above is the weights, not the energy: with either regularizer
+strong enough every dev scene beats Déjà View. Chosen by looking at dev;
+val not run.
+
+## E102i: two-stage MAP bundle adjustment with L-BFGS (07.12.)
+
+Peter's specification (issue #102): stride-2 RoMa v2 correspondences, a
+summed negative log-posterior with Cauchy M-estimators, log-depth as
+prediction + per-view scale + residual, Gaussian prior and edge-weighted
+smoothness on the residual, L-BFGS with strong Wolfe in blocks: poses and
+scales (stage 1), then residual / poses twice (stage 2). 2x3 grid over
+sigma_0 {0.04, 0.08} and sigma_grad {0.002, 0.005, 0.015}, dev only, best by
+dev-mean Chamfer (`configs/map_ba*.yaml`, `src/refinement/map_ba.py`).
+
+Hypothesis: stage 1 and the best stage 2 lower Chamfer below Déjà View on
+every dev scene (dev mean < 3.50 cm, bedroom < 1.85 cm) and the bedroom's
+share of points beyond 10 cm does not rise. Refuted otherwise. A second bar,
+mine: E102h's best swept setting, dev mean 2.51 cm.
+
+Choices the specification leaves open, mine: each neighbour pair counted
+once in the smoothness; the gauge term scaled by NHW / N; the per-view
+scale fixed in stage 2; a match behind the target camera keeps its Cauchy
+cost at z = 1e-3 instead of being dropped; L-BFGS keeps torch's max_eval
+(1.25 max_iter). float16 target coordinates, as specified, round by up to
+0.06 px.
+
+Result (dev, 20 views, `runs/map_ba-20261207-154115` and
+`runs/map_ba_grid-20261207-154939`, `e102i_report.py`). Best of the grid by
+dev mean: sigma_0 0.08, sigma_grad 0.005. Chamfer / share of points beyond
+10 cm:
+
+| scene | Déjà View | stage 1 | stage 2 |
+|---|---|---|---|
+| 010_007 | 1.60 cm / 1.96 % | 1.59 / 1.85 | 1.17 / 1.25 |
+| 006_007 | 1.85 / 1.71 | 1.65 / 1.60 | 1.45 / 1.38 |
+| 044_001 | 7.05 / 30.61 | 7.09 / 28.70 | 5.23 / 19.47 |
+| mean | 3.50 / 11.43 | 3.44 / 10.72 | 2.62 / 7.37 |
+
+Accuracy / completeness, dev mean: 4.68 / 2.32, 4.39 / 2.49, 3.11 / 2.12.
+Grid, dev-mean Chamfer (sigma_grad 0.002 / 0.005 / 0.015): sigma_0 0.04:
+2.621 / 2.620 / 2.635; sigma_0 0.08: 2.621 / 2.616 / 2.628.
+
+Hypothesis: **holds for stage 2, refuted for stage 1** (044_001 +0.03 cm).
+**The second bar is not met**: E102h with TV 500 reached 2.51; it is behind
+on 010_007 (1.47) and the bedroom (1.54) and ahead on 044_001 (4.51).
+
+Checks. Median reprojection / relative depth error on the matches falls on
+all three scenes (bedroom 2.19 -> 0.44 px, 0.56 -> 0.13 %). RMS gradient in
+the residual, bedroom, end of stage 2: reproj 3.7e-5, smooth 1.2e-5, depth
+4.3e-6, prior 4.2e-7, so the prior hardly acts (and sigma_0 does not
+matter); at the start prior and smooth are exactly zero, as the residual is.
+No speckle in the bedroom's error maps; thin structures (bed frame) keep
+their errors, and one faint rectangular seam shows on the back wall. L-BFGS
+stops on max_iter in stage 1 and the depth blocks. The gauge term counted
+once per variable instead of times H W gives the same stage 1 (3.441 vs
+3.442), although it shrinks a recovered scale by 18 % in the synthetic test.
+Stride 2 gives 3.0-8.2 M matches; 53 % of the bedroom's pixels start or end
+one. Time per scene: matching 107-157 s once (cached), stage 1 4-8 s, stage
+2 7-14 s. Chosen on dev; val not run; terms not ablated one by one. Figures:
+`e102i_{bedroom_clouds,bedroom_maps,curves}.jpg`.
+
+### E102i on val (07.12.)
+
+Peter asks for val. The setting is the one dev chose (sigma_0 0.08,
+sigma_grad 0.005), unchanged (`configs/map_ba_val.yaml`). Hypothesis: stage 2
+lowers the val-mean Chamfer below Déjà View's. Refuted if it does not; the
+per-scene differences say how far beyond the scene spread a gain is.
+
+Result (`runs/map_ba_val-20261207-165331`, 11 scenes, one run,
+`e102i_report --val`): **holds.** Val means, accuracy / completeness /
+Chamfer cm, then share of points beyond 10 cm:
+
+| variant | acc / comp / Chamfer | >10 cm |
+|---|---|---|
+| Déjà View | 6.06 / 4.14 / 5.10 | 13.09 % |
+| stage 1 | 5.99 / 4.19 / 5.09 | 12.88 % |
+| stage 2 | 4.60 / 3.77 / 4.18 | 9.74 % |
+
+Per scene, stage 2 minus Déjà View: Chamfer lower on 10 of 11, mean -0.92,
+median -0.42, std 1.63; 004_003 (bathroom) is worse by 0.47. The share
+beyond 10 cm falls on all 11. The mean gain leans on 009_009 (16.36 ->
+10.93); without it -0.47. So the direction holds across scenes, the size of
+the mean gain is below the scene spread. Stage 1 alone adds nothing on val
+(-0.01, 7 of 11). Match errors fall on every scene. Figure: `e102i_val.jpg`.
+
+### E102h's TV 500 on val, against E102i (07.12.)
+
+Peter asks for it, to decide which of the two to keep. lambda_TV 500 (prior
+0.5), E102h's best swept dev setting, unchanged
+(`configs/dense_ba_val.yaml`); it reproduces on the bedroom after the later
+refactoring (Chamfer 1.5392 vs 1.5393 cm). Hypothesis, from dev (2.51 vs
+2.62): its val-mean Chamfer is below stage 2's 4.18 cm. Refuted if not.
+
+Result (`runs/dense_ba_val-20261207-201654`, figure
+`experiments/figures/e102i_val.jpg`): val's 11 scenes, means of the per-scene
+values. Median error and >10 cm share: predicted points to the GT surface after
+the eval's alignment.
+
+| | acc cm | comp cm | Chamfer cm | median error cm | >10 cm % |
+|---|---|---|---|---|---|
+| Deja View, all pixels | 6.06 | 4.14 | 5.10 | 3.44 | 13.09 |
+| E102i stage 2 | 4.60 | 3.77 | 4.18 | 2.63 | 9.74 |
+| E102h TV 500 | 4.75 | 3.31 | 4.03 | 2.69 | 10.20 |
+
+Against Deja View, TV 500's Chamfer changes by -1.07 cm on average (std 1.96,
+lower on 9/11, worst +0.21); stage 2's by -0.92 cm (std 1.63, lower on 10/11,
+worst +0.47). The hypothesis holds on the mean only. TV 500 minus stage 2 is
+-0.15 cm on average, median -0.005, std 0.78, lower on 6/11: a tie. The mean
+gap comes from `ai_004_003` (-1.85) and `ai_009_009` (-1.31); on the other 9
+scenes stage 2 is lower by 0.16 cm on average. Stage 2 has the smaller >10 cm
+share on 9/11 and takes 14.7 s per scene against 64.3 s (matching excluded).
+TV 500's better mean completeness is mostly `ai_004_003` (7.13 vs 11.34 cm).
+Both settings were chosen on dev's 3 scenes, and neither uses semantics.
+
+## E102j: multi-grid TGV2 + GNC-Welsch MAP BA and free-space carving (07.12.)
+
+Peter's specification, on top of E102i. Four changes to the energy and solver
+(stride-1 matches; Welsch for reprojection and depth, annealed; image-guided TGV2
+on normalized inverse depth instead of the residual smoothness; per-view scale
+free in stage 2, gauge once per variable), a 3-level multi-grid, and negative-
+evidence free-space carving as a second output mode (Merrell et al. 2007).
+No semantics.
+
+Step 0, the bathroom `ai_004_003` where E102i's stage 2 rose from 9.12 to 9.59 cm
+(`experiments/scripts/e102j_bathroom.py`, figure `e102j_bathroom_debug.jpg`):
+not mirrors. Accuracy is almost flat (7.77 to 7.84 cm); completeness rises on
+nearly all 20 views, as a broad shift on plain walls. The camera centres are
+7-31 cm from GT after the eval's alignment, before and after BA, with the focal
+length within 0.6 %. So no robust kernel is expected to repair this scene.
+
+Choices the specification leaves open, all mine:
+- Multi-grid: only the unknowns are coarse. delta = P delta_L and
+  p = P p_L / (grid ratio), P bilinear; the energy and every match stay at full
+  resolution. Level 0 is 95 x 126 (378 / 4 rounded up).
+- p starts as w grad(rho) of the stage 1 state, averaged onto the level's grid.
+- TGV2 differences are forward; the first-order term counts only pixels with a
+  forward neighbour, and grad p is zero across the last row and column.
+- Carving looks up the nearest pixel of the 5 x 5 min-pooled depth.
+- Carving cell: the lowest dev-mean Chamfer among those whose completeness rises
+  by at most 0.10 cm; if none does, the one with the smallest rise.
+- sigma_0 stays 0.08; L-BFGS tolerances and pose history as in E102i.
+
+Hypotheses. H1: with alpha_1 chosen from {5, 20, 80}, dev-mean all-pixels
+Chamfer is below 2.51 cm (E102h TV 500; E102i has 2.62). Refuted if not.
+H2: with that setting frozen, val-mean all-pixels Chamfer is below 4.03 cm
+(TV 500; E102i has 4.18). Refuted if not. H3: carving lowers mean accuracy on
+dev and val while completeness rises by at most 0.10 cm. Refuted if not.
+Not planned: an ablation of the single changes, so a gain would not yet count as
+a result under the project rules. Watched: TGV2 on exp(-d) is not invariant to a
+global scale, so with s free it could lower its cost by growing the scene; mean s
+is logged.
+
+Result, dev (`runs/tgv_ba-20261207-215036`, `configs/tgv_ba.yaml`), means of 3
+scenes, all pixels: Deja View 3.50, alpha_1 5 / 20 / 80 give 2.55 / 2.56 / 2.57 cm
+Chamfer (points beyond 10 cm 11.43, then 6.02 / 6.02 / 5.98 %). H1 is refuted:
+2.55 beats E102i (2.62) and not TV 500 (2.51). alpha_1 hardly matters and the
+chosen 5 is the low edge of the sweep.
+Carving on alpha_1 5 (`runs/tgv_ba_carve-20261207-221700`): tau 0.04, 2 views is
+chosen, 2.55 to 2.44 cm, 6.02 to 4.91 % beyond 10 cm; the most aggressive cell of
+the grid. Completeness there even falls by 0.04 cm, which removing points cannot
+do alone: the eval refits its alignment on the kept pixels.
+
+Result, val (`runs/tgv_ba_val-20261207-222655`, frozen; E102i and TV 500 from
+their earlier runs), means of 11 scenes; median error and >10 cm share over the
+kept points:
+
+| | acc cm | comp cm | Chamfer cm | median error cm | >10 cm % |
+|---|---|---|---|---|---|
+| Deja View, all pixels | 6.06 | 4.14 | 5.10 | 3.44 | 13.09 |
+| Deja View + carving | 5.75 | 4.36 | 5.06 | 3.41 | 12.10 |
+| E102i stage 2 | 4.60 | 3.77 | 4.18 | 2.63 | 9.74 |
+| E102h TV 500 | 4.75 | 3.31 | 4.03 | 2.69 | 10.20 |
+| E102j, all pixels | 4.23 | 3.76 | 4.00 | 2.46 | 8.54 |
+| E102j + carving | 3.94 | 3.83 | 3.88 | 2.40 | 7.82 |
+
+H2 holds on the mean only, by 0.03 cm. Per scene, E102j minus E102i: mean -0.19,
+median +0.02, std 0.72, lower on 5/11; the whole mean gain is `ai_009_009`
+(8.50 vs 10.93), without it E102j is 0.03 cm above E102i. Minus TV 500: mean
+-0.03, median -0.12, lower on 9/11, worst +2.02. The >10 cm share is lower than
+E102i's on 8/11 and than TV 500's on 11/11. `ai_004_003` gets 9.76 (E102i 9.59,
+Deja View 9.12), as step 0 expected.
+H3 holds on the means for E102j (accuracy -0.30, completeness +0.07 cm, worst
+scene +0.29) and not for raw Deja View (completeness +0.22 cm). Of the gain over
+Deja View, optimization gives 1.11 cm and carving then 0.11.
+
+Bedroom (figures `e102j_bedroom_{clouds,zoom,views}.jpg`): Chamfer 1.44 (E102i
+1.45), points beyond 10 cm 1.50 % (E102i 1.38). The close-up shows no cleaner
+bedframe from TGV2 than from E102i. Carving removes the mid-air points and most
+of the real iron scrollwork: of its 57457 pixels 33.8 % were beyond 10 cm and
+25.3 % within 2 cm of GT, and it catches 33.9 % of all points beyond 10 cm
+(0.9 / 10.4 / 33.8 % of the pixels with 0 / 1 / 2+ violating views are beyond
+10 cm). One artefact is new: a wall patch of view 0 moves 9 % nearer; each of its
+pixels has a single match, all to view 9, so nothing outvotes it (the residual
+smoothness of E102i presumably held it).
+
+Solver (`e102j_curves.jpg`): every L-BFGS block of all 14 scenes stops on its
+iteration limit, none on tolerance, though E is flat by then. Mean s stays within
+0.002, so the scale drift seen on the synthetic plane does not matter here.
+Stride 1 gives 32.7 M matches on `ai_010_007` and covers at least 81 % of the
+bedroom's pixels (E102i: 53 %). Per val scene: matching 139 s once, stage 1 19 s,
+stage 2 87 s (E102i: 14.7 s for both); GPU memory about 7 GB.
+
+Conclusion: no decisive gain over E102i or TV 500 in all-pixels Chamfer, at seven
+times E102i's solve time. The lower >10 cm share and median error are real on most
+scenes, but which of the bundled changes gives them is not known (no ablation), and
+nothing here uses semantics.
+
+## E102k: GNC-Welsch inside E102i, then lock the geometric baseline (08.12.)
+
+Peter's specification. E102j gave a lower >10 cm share than E102i at seven times
+the solve time and with a new wall artefact; this tests whether its robust kernel
+alone gives that gain at E102i's cost. E102i's energy, stride-2 matches,
+sigma_0 0.08 and sigma_grad 0.005 stay. Changed: (1) Welsch instead of Cauchy,
+annealed (stage 1: 40 iterations at c 9, then 40 at c 3; stage 2: cycle 1 at c 6,
+cycle 2 at c 3, each 40 depth and 20 pose iterations); (2) the pose and scale
+priors counted once per variable (in E102i they were scaled by H W; on dev's
+stage 1 that made no difference, 3.441 vs 3.442 cm).
+
+Keep rule, fixed before the run, on val's 11 scenes (model selection, which val is
+for): keep E102k only if its mean Chamfer is below E102i's 4.18 cm, its mean
+>10 cm share below 9.74 %, it is lower or tied on at least 7 / 11 scenes (tie: less
+than 0.005 cm apart, my definition) and the bedroom's view 0 shows no new
+artefact. Otherwise E102i stays.
+
+Result (`runs/e102k-20261208-073047` dev, `runs/e102k_val-20261208-073224` val,
+the stride-2 matches from E102i's cache): **E102k is not kept; E102i stays.** On
+val its mean Chamfer is 4.29 cm (needed below 4.18), its mean >10 cm share
+10.10 % (needed below 9.74), and it is lower on 2 scenes, tied on 3 and higher on
+6 (needed 7 lower or tied). On dev it is higher on 3 / 3. The bedroom's view 0
+is clean, no speckle and no wall pop-out (`e102k_bedroom_views.jpg`); view 12
+shows a small blotchy patch on the pink wall that E102i does not have.
+`ai_009_009` rises from 10.93 to 12.11 cm, so E102j's gain there (8.50) did not
+come from the Welsch kernel; which of its other changes gave it is not known.
+
+Final comparison of the geometric baseline, means over the scenes; median error
+and >10 cm share are predicted points to the GT surface after the eval's
+alignment; solve time per scene after RoMa matching (136-138 s once, cached):
+
+| | acc cm | comp cm | Chamfer cm | median error cm | >10 cm % | solve s |
+|---|---|---|---|---|---|---|
+| dev, Deja View | 4.68 | 2.32 | 3.50 | 2.77 | 11.43 | - |
+| dev, E102i (kept) | 3.11 | 2.12 | 2.62 | 1.77 | 7.37 | 17.5 |
+| dev, E102k | 3.15 | 2.18 | 2.66 | 1.80 | 7.56 | 21.6 |
+| val, Deja View | 6.06 | 4.14 | 5.10 | 3.44 | 13.09 | - |
+| val, E102i (kept) | 4.60 | 3.77 | 4.18 | 2.63 | 9.74 | 14.7 |
+| val, E102k | 4.73 | 3.86 | 4.29 | 2.73 | 10.10 | 17.4 |
+
+dev chose E102i's two sigmas, so only val is an unseen check of it; val has now
+also chosen between E102i and E102k. Against Deja View, E102i is lower on 10 / 11
+val scenes (mean -0.92 cm, median -0.42, std 1.63, much of it `ai_009_009`). It
+uses no semantics, so it is the geometric baseline a semantic method has to beat.
+
+What is kept: `src/refinement/{map_ba,cameras,roma_matches}.py`,
+`configs/map_ba{,_val}.yaml`. Not kept, though the entries above name them: E102h's
+Adam solver, E102j's TGV2 / multi-grid / stride-1 / carving code and E102k's
+schedule, with their configs, scripts and tests.
