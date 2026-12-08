@@ -11609,3 +11609,16 @@ Run `runs/map_ba-20261208-222533` (3080, `configs/map_ba.yaml`, dev, dirty tree 
   0.950 -> 0.974 (ai_010_007), 0.590 -> 0.640 (ai_044_001).
 - RoMa v2 runs on the 3080 (10 GB) with the strip-wise correlation: 107-157 s per scene
   for matching, as on Peter's machine.
+
+Val (`runs/map_ba-20261209-001102`, 11 scenes, same setting): Chamfer reproduces E102i's
+val entry (5.102 / 5.089 / 4.178).
+
+| val, 11 scenes | Chamfer mean / median cm | F@5 cm (P / R) | NC | AUC@3 / @30 |
+|---|---|---|---|---|
+| Deja View | 5.102 / 2.610 | 0.760 (0.695 / 0.848) | 0.852 | 0.963 / 0.996 |
+| stage 1 | 5.089 / 2.614 | 0.761 (0.702 / 0.838) | 0.851 | 0.979 / 0.997 |
+| E102i | 4.178 / 2.199 | 0.806 (0.770 / 0.851) | 0.861 | 0.981 / 0.998 |
+
+- Per scene, E102i against Deja View: Chamfer lower on 10 of 11, F@5 higher on 10, NC on
+  9, AUC@3 on all 11. On val recall does not fall (0.848 -> 0.851); the gain at 5 cm is
+  precision (0.695 -> 0.770).
