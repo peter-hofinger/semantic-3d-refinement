@@ -11519,3 +11519,54 @@ shrinks to 0.15 cm on 6 of 11 val scenes, within the spread. What is missing: ma
 consistent across views, and a signal for errors inside a silhouette. The optimizer
 itself was not run on val, since its SAM 3 arm did not beat Deja View on dev; no part
 was ablated (by request), so nothing here is a claim about the single parts.
+
+## E102o: E86a's voxel density cut on top of E102i (issue #102, 08.12.)
+
+E102i's output (depth and poses of the locked `configs/map_ba.yaml`), then E86a's
+instance voxel density cut, the voxel count taken on E102i's own points
+(`keep_on: output`, new; for Deja View it is E86a's cut unchanged). Arms: no ids (plain
+voxel density) and SAM 3's linked ids. The setting is E27a / E86a's q = 0.5; q = 0.7 and
+0.9 are a sweep of mine, and a q read off it would be chosen on dev.
+
+**Hypotheses, dev mean Chamfer over 3 scenes, q = 0.5:**
+- H1: E102i + cut, no ids, is below E102i uncut (2.62). Refuted at >= 2.62.
+- H2: E102i + cut is below Deja View + the same cut, in both arms. Refuted if not.
+- H3: SAM 3's ids give a lower value than no ids. Refuted if not.
+- Expected from E86a: without ids q = 0.5 sits past the lobby's cliff on dev, so H1 is
+  likely refuted there.
+
+### E102o results (08.12., dev only)
+
+Run `runs/map_ba_density-20261208-124109` (dirty tree on 1bbfc96, one run); E102i uncut
+reproduces at 2.62. Chamfer in cm, one Sim(3) per output, table and figures by
+`e102m_report`.
+
+| output | acc / comp / Chamfer | kept % | bedroom | ai_010_007 | ai_044_001 |
+|---|---|---|---|---|---|
+| Deja View | 4.68 / 2.32 / 3.50 | 100 | 1.85 | 1.60 | 7.05 |
+| DV, q 0.7, no ids | 3.86 / 2.67 / 3.26 | 70 | 1.76 | 1.46 | 6.57 |
+| DV, q 0.5, SAM 3 | 3.00 / 3.60 / 3.30 | 50 | 1.69 | 1.73 | 6.47 |
+| E102i | 3.11 / 2.13 / 2.62 | 100 | 1.45 | 1.17 | 5.25 |
+| E102i, q 0.9, no ids / SAM 3 | 2.83 / 2.15 / 2.49, 2.86 / 2.15 / 2.51 | 90 | 1.41 | 1.04 / 1.05 | 5.03 / 5.07 |
+| E102i, q 0.7, no ids | 2.16 / 2.58 / 2.37 | 70 | 1.29 | 1.19 | 4.63 |
+| E102i, q 0.7, SAM 3 | 2.27 / 2.41 / 2.34 | 70 | 1.31 | 1.09 | 4.62 |
+| E102i, q 0.5, no ids | 1.85 / 10.53 / 6.19 | 50 | 1.51 | 3.92 | 13.15 |
+| E102i, q 0.5, SAM 3 | 1.88 / 8.01 / 4.94 | 50 | 1.57 | 2.99 | 10.27 |
+
+- **H1 refuted** (6.19 against 2.62): at q 0.5 accuracy improves to 1.85 but whole
+  regions of the living room and the lobby go (completeness 7.16 and 22.52 without ids).
+- **H2 refuted:** at q 0.5 the cut on E102i is worse than on Deja View in both arms
+  (6.19 against 5.10, 4.94 against 3.30). At q 0.7 and 0.9 it is far better (2.34-2.51
+  against 3.26-3.43).
+- **H3 holds at q 0.5** (4.94 against 6.19) and is not a semantic gain elsewhere: SAM 3
+  against no ids is -0.04 cm at q 0.7 and +0.02 at q 0.9.
+- **q = 0.7 helps, chosen on dev:** 2.62 to 2.34-2.37, lower on the bedroom and the
+  lobby, no gain on the living room without ids (1.19 against 1.17). Still above
+  LoopMap + E102i uncut (2.12). Val has not been run.
+- Bedroom (`figures/e102o_bedroom_{render,error}.jpg`): q 0.7 thins the floating
+  spray but does not remove it and opens speckled holes in the far walls and the floor;
+  the headboard's ornament is smeared into haze before the cut and the cut does not
+  recover it; q 0.5 tears out wall regions. Median distance of the kept pixels 1.11 cm
+  uncut, 0.92 / 0.94 at q 0.7.
+- **Not adopted** (Peter, 08.12.): the clouds are not good enough to justify stacking the
+  two methods.

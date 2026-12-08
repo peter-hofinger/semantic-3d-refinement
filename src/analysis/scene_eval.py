@@ -40,6 +40,7 @@ runs `refinement.map_ba` up to the variant's `stage` on RoMa v2 matches (cached 
 the views), with the variant's overrides; its depth and poses replace the backbone's.
 A `dmap` block and `refiner: dmap` run `refinement.dmap` the same way (E102m).
 `refiner: file` scores a saved output, `file` with `{scene}` in its path (E102n).
+The density cut counts the input depth's points, `keep_on: output` the refiner's (E102o).
 
 `uv run python -m src.analysis.scene_eval --cfg configs/eval_hypersim.yaml --splits dev`
 writes `runs/<cfg>-<time>/{run.yaml, results.npz}`; `scene_figures --run` draws it.
@@ -557,10 +558,11 @@ def refine_variant(
     if "keep" in variant:
         ids = keep_ids(inputs, variant)
         if keep_score is None or variant.get("keep_with") == "density":
-            start = points_from_rays(scene.depth.double(), scene.rays.double())
+            ranked = depth if variant.get("keep_on") == "output" else scene.depth
+            start = points_from_rays(ranked.double(), scene.rays.double())
             density = instance_voxel_density(
                 start.cpu().numpy(),
-                scene.depth.cpu().numpy(),
+                ranked.cpu().numpy(),
                 scene.k.cpu().numpy(),
                 ids,
             )
