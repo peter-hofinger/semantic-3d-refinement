@@ -32,6 +32,8 @@ The config names the splits that get an aggregate (`split_scores`) and those tha
 per-scene records. `surface: tsdf` with `tsdf: {voxel, trunc}` (metres) adds the fused
 surface scores (`fused_*`, `evaluation.labeled`) next to the per-pixel ones; without
 it (`surface: pixels`, the default) nothing changes.
+Each output is also scored on its poses: pose AUC@3 and @30 against the GT cameras
+(`evaluation.labeled.pose_auc`), the backbone's poses unless the variant moves them.
 Every variant's `log` holds the refinement's own diagnostics, such as the disagreement
 between overlapping views; it is not a score of the output.
 
@@ -70,6 +72,7 @@ from src.evaluation.labeled import (
     LabeledCloud,
     fused_metrics,
     ground_truth_cloud,
+    pose_auc,
     score_output,
     split_scores,
     tsdf_points,
@@ -106,6 +109,9 @@ HEADLINE = (
     "accuracy_cm",
     "completeness_cm",
     "chamfer_cm",
+    "fscore_5cm",
+    "normal_consistency",
+    "pose_auc_3",
     "miou",
     "pq",
     "ap",
@@ -210,14 +216,21 @@ class Scoring:
     labels: Segmentation
     evaluated: list[str]
     fusion: Fusion | None = None  # `surface: tsdf` only
+    cam_to_world: np.ndarray | None = None  # (V, 4, 4) GT poses, for the pose AUC
 
 
-def score(scoring: Scoring, points: np.ndarray) -> dict:
+def score(
+    scoring: Scoring, points: np.ndarray, cam_to_world: np.ndarray | None = None
+) -> dict:
     """Score per-pixel points (V, H, W, 3) with the SAM 3 labels; `align` is s R | t.
 
     The fused score fuses the same pixels as the per-pixel one, those with GT depth.
+    With the output's poses `cam_to_world` (V, 4, 4) and the GT's, the pose AUC too.
     """
     out = score_output(scoring.truth, points, scoring.labels, scoring.evaluated)
+    if cam_to_world is not None:
+        assert scoring.cam_to_world is not None, "the pose AUC needs the GT poses"
+        out |= pose_auc(cam_to_world, scoring.cam_to_world)
     f = scoring.fusion
     if f is not None:
         cameras = (f.k, f.cam_to_world)
@@ -245,17 +258,14 @@ def fusion(raw: dict, inputs: SceneInputs) -> Fusion | None:
         tsdf["trunc"],
     )
     scene = inputs.scene
-    cam_to_world = np.tile(np.eye(4), (len(scene.k), 1, 1))
-    cam_to_world[:, :3, :3] = scene.rotation.double().cpu().numpy()
-    cam_to_world[:, :3, 3] = scene.center.double().cpu().numpy()
-    return Fusion(truth, scene.k.double().cpu().numpy(), cam_to_world, tsdf)
+    return Fusion(truth, scene.k.double().cpu().numpy(), poses_of(scene), tsdf)
 
 
 def tiers(scores: dict) -> dict[str, dict]:
-    """Sort a variant's flat scores into the three tiers (see HEADLINE)."""
+    """Sort a variant's flat scores into the three tiers (see HEADLINE), NaN if absent."""
     debug = {k: v for k, v in scores.items() if isinstance(v, dict) or k == "scale"}
     return {
-        "headline": {k: scores[k] for k in HEADLINE},
+        "headline": {k: scores.get(k, float("nan")) for k in HEADLINE},
         "supplementary": {
             k: v for k, v in scores.items() if k not in {*HEADLINE, *debug}
         },
@@ -265,7 +275,7 @@ def tiers(scores: dict) -> dict[str, dict]:
 
 def summary_line(label: str, variant: str, scores: dict) -> str:
     """One variant's headline scores and runtime, for the console."""
-    values = " | ".join(f"{k} {scores[k]:.3f}" for k in HEADLINE)
+    values = " | ".join(f"{k} {scores.get(k, float('nan')):.3f}" for k in HEADLINE)
     return f"{label} | {variant} | {values} | {scores['refinement_s']:.1f} s"
 
 
@@ -524,8 +534,11 @@ def refine_variant(
     base: RefineConfig,
     keep_score: np.ndarray | None = None,
     shared: MapScene | DMapScene | None = None,
-) -> tuple[float, dict, np.ndarray, np.ndarray]:
-    """Refine (or not) as the variant says: runtime, log, depth and per-pixel points.
+) -> tuple[float, dict, np.ndarray, np.ndarray, np.ndarray]:
+    """Refine (or not) as the variant says: runtime, log, depth, points, poses.
+
+    The points are per pixel; the poses (V, 4, 4) camera-to-world, the backbone's
+    unless the variant moves the cameras.
 
     `keep_score` (V, H, W) replaces instance voxel density as the cut's ranking.
     """
@@ -578,7 +591,15 @@ def refine_variant(
             points = points_from_rays(depth.double(), scene.rays.double()).cpu().numpy()
         else:
             points[~kept] = np.nan
-    return seconds, log_record, depth.cpu().numpy(), points
+    return seconds, log_record, depth.cpu().numpy(), points, poses_of(scene)
+
+
+def poses_of(scene: Scene) -> np.ndarray:
+    """Return the scene's camera-to-world poses (V, 4, 4), float64."""
+    cam_to_world = np.tile(np.eye(4), (len(scene.k), 1, 1))
+    cam_to_world[:, :3, :3] = scene.rotation.double().cpu().numpy()
+    cam_to_world[:, :3, 3] = scene.center.double().cpu().numpy()
+    return cam_to_world
 
 
 def fill_variant(
@@ -645,7 +666,11 @@ def evaluate_scenes(
                         inputs.normals,
                     )
                 scoring = Scoring(
-                    inputs.truth, inputs.labels, evaluated, fusion(raw, inputs)
+                    inputs.truth,
+                    inputs.labels,
+                    evaluated,
+                    fusion(raw, inputs),
+                    inputs.views.cam_to_world.astype(np.float64),
                 )
                 shared = map_scene(raw, name, inputs) or dmap_scene(raw, name, inputs)
                 keep = split in raw["per_scene"]
@@ -660,7 +685,7 @@ def evaluate_scenes(
                     keep_score = (
                         np.load(score_file)["keep"] if "keep_by" in variant else None
                     )
-                    seconds, log, depth, points = refine_variant(
+                    seconds, log, depth, points, poses = refine_variant(
                         inputs, variant, base, keep_score, shared
                     )
                     if keep:
@@ -673,7 +698,7 @@ def evaluate_scenes(
                         skip = ("rotation", "center")
                         shown = {k: v for k, v in log.items() if k not in skip}
                         print(f"{name} | {variants[i]} | {shown}", flush=True)  # noqa: T201
-                    jobs[name, i] = pool.submit(score, scoring, points)
+                    jobs[name, i] = pool.submit(score, scoring, points, poses)
         for (name, i), job in jobs.items():
             result = job.result()
             align = result.pop("align")

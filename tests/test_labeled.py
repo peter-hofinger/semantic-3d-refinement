@@ -18,8 +18,10 @@ from src.analysis.scene_eval import (
 from src.evaluation.labeled import (
     NONE,
     LabeledCloud,
+    grid_normals,
     ground_truth_cloud,
     label_metrics,
+    pose_auc,
     score_output,
     split_scores,
     surface_metrics,
@@ -388,3 +390,72 @@ def test_shifting_moves_every_mask_by_the_same_pixels() -> None:
         ]
         assert moved, view
         assert (view == NO_INSTANCE).sum() >= 2 * min(view.shape)
+
+
+def test_thresholds_see_a_uniform_shift_between_them() -> None:
+    truth = room()
+    same = surface_metrics(truth.points, truth, EVALUATED)
+    assert same["fscore_1cm"] == same["precision_10cm"] == same["recall_10cm"] == 1.0
+    shifted = surface_metrics(truth.points + np.array([0, 0, 0.03]), truth, EVALUATED)
+    assert shifted["precision_2cm"] == shifted["recall_2cm"] == 0.0
+    assert shifted["fscore_2cm"] == 0.0
+    assert shifted["precision_5cm"] == shifted["recall_5cm"] == 1.0
+
+
+def plate(tilt_deg: float) -> np.ndarray:
+    """Return a 20 x 20 point map (1, 20, 20, 3) of a plane tilted about x."""
+    g = np.arange(20) * 0.01
+    x, y = np.meshgrid(g, g)
+    t = np.radians(tilt_deg)
+    return np.stack([x, y * np.cos(t), y * np.sin(t)], -1)[None]
+
+
+def test_grid_normals_of_a_plane_are_its_normal_inside_the_border() -> None:
+    normals = grid_normals(plate(0.0))
+    inside = normals[0, 1:-1, 1:-1]
+    np.testing.assert_allclose(np.abs(inside[..., 2]), 1.0)
+    assert np.isnan(normals[0, 0]).all() and np.isnan(normals[0, :, -1]).all()
+    hole = plate(0.0)
+    hole[0, 5, 5] = np.nan
+    assert np.isnan(grid_normals(hole)[0, 5, 6]).all()
+
+
+def test_normal_consistency_is_the_cosine_of_a_tilt() -> None:
+    points = plate(0.0).reshape(-1, 3)
+    pixels = np.ones((1, 20, 20), dtype=bool)
+    truth = LabeledCloud(
+        points, np.zeros(len(points), dtype=np.int64), {0: "floor"}, pixels
+    )
+    assert surface_metrics(points, truth, EVALUATED)["normal_consistency"] == 1.0
+    tilted = plate(30.0).reshape(-1, 3)
+    np.testing.assert_allclose(
+        surface_metrics(tilted, truth, EVALUATED)["normal_consistency"],
+        np.cos(np.radians(30)),
+    )
+
+
+def rig(rng: np.random.Generator, n: int) -> np.ndarray:
+    """n random camera-to-world poses (n, 4, 4)."""
+    poses = np.tile(np.eye(4), (n, 1, 1))
+    for p in poses:
+        q, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+        p[:3, :3] = q * np.sign(np.linalg.det(q))
+        p[:3, 3] = rng.normal(size=3)
+    return poses
+
+
+def test_pose_auc_is_one_under_a_similarity_and_sees_a_turned_view() -> None:
+    rng = np.random.default_rng(0)
+    truth = rig(rng, 5)
+    assert pose_auc(truth, truth) == {"pose_auc_3": 1.0, "pose_auc_30": 1.0}
+    similar = np.eye(4)
+    similar[:3, :3] = 2.5 * rotation_z(0.7)
+    similar[:3, 3] = [1.0, -2.0, 3.0]
+    moved = similar @ truth
+    moved[:, :3, :3] /= 2.5  # a similarity scales centres, not rotations
+    auc = pose_auc(moved, truth)
+    np.testing.assert_allclose(list(auc.values()), 1.0)
+    turned = truth.copy()
+    turned[0, :3, :3] = turned[0, :3, :3] @ rotation_z(np.radians(1.5))
+    # 4 of 10 pairs off by 1.5 degrees: shares 0.6, 1, 1 below 1, 2, 3 degrees
+    np.testing.assert_allclose(pose_auc(turned, truth)["pose_auc_3"], 2.6 / 3)
