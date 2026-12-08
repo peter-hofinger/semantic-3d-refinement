@@ -39,6 +39,7 @@ between overlapping views; it is not a score of the output.
 runs `refinement.map_ba` up to the variant's `stage` on RoMa v2 matches (cached beside
 the views), with the variant's overrides; its depth and poses replace the backbone's.
 A `dmap` block and `refiner: dmap` run `refinement.dmap` the same way (E102m).
+`refiner: file` scores a saved output, `file` with `{scene}` in its path (E102n).
 
 `uv run python -m src.analysis.scene_eval --cfg configs/eval_hypersim.yaml --splits dev`
 writes `runs/<cfg>-<time>/{run.yaml, results.npz}`; `scene_figures --run` draws it.
@@ -435,6 +436,44 @@ def moved(scene: Scene, cameras: Cameras) -> tuple[Scene, dict]:
     }
 
 
+def filed(
+    inputs: SceneInputs, variant: dict
+) -> tuple[torch.Tensor, Scene, torch.Tensor, dict, float]:
+    """Load a refiner's saved output: depth, moved scene, kept pixels, log, seconds.
+
+    `file` is an npz of E102n; `output` picks its refined cloud (`refined`), the input
+    depth under its pose warm-up (`warm`), the input on its working grid (`working`) or
+    the input under the density cut without ids keeping as many pixels as the refined
+    cloud (`density`, the non-semantic baseline of E86a).
+    """
+    saved = np.load(variant["file"])
+    scene, depth = inputs.scene, inputs.scene.depth
+    kept = np.ones(tuple(depth.shape), dtype=bool)
+    record, seconds = {}, 0.0
+    output = variant["output"]
+    if output in {"refined", "warm"}:
+        name = "world_to_cam" if output == "refined" else "world_to_cam_warm"
+        pose = torch.from_numpy(saved[name]).to(depth)
+        scene, record = moved(scene, Cameras(scene.k, pose))
+        if output == "refined":
+            depth = torch.from_numpy(saved["depth"]).to(depth)
+            kept, seconds = saved["keep"], float(saved["seconds"])
+    elif output == "working":
+        kept = saved["sampled"]
+    else:
+        assert output == "density", variant
+        start = points_from_rays(scene.depth.double(), scene.rays.double())
+        density = instance_voxel_density(
+            start.cpu().numpy(),
+            depth.cpu().numpy(),
+            scene.k.cpu().numpy(),
+            np.full_like(inputs.labels.instance_ids, NO_INSTANCE),
+        )
+        kept = keep_top(ranks(density), float(saved["keep"].mean()))
+    record["kept_share"] = float(kept.mean())
+    return depth, scene, torch.from_numpy(kept), record, seconds
+
+
 def bundled(
     inputs: SceneInputs, variant: dict, shared: MapScene
 ) -> tuple[torch.Tensor, Scene, dict, float]:
@@ -450,6 +489,32 @@ def bundled(
     }
     seconds = record["stage1_s"] + record.get("stage2_s", 0.0)
     return depth, scene, record | poses, seconds
+
+
+def solved(
+    inputs: SceneInputs, variant: dict, shared: MapScene | DMapScene | None
+) -> tuple[torch.Tensor, Scene, torch.Tensor | None, dict, float]:
+    """Run or load a solver that moves cameras: depth, scene, mask, log, seconds."""
+    if variant["refiner"] == "file":
+        return filed(inputs, variant)
+    if variant["refiner"] == "map_ba":
+        assert isinstance(shared, MapScene), "map_ba variants need a map_ba block"
+        depth, scene, record, seconds = bundled(inputs, variant, shared)
+        return depth, scene, None, record, seconds
+    assert variant["refiner"] == "dmap", variant
+    assert isinstance(shared, DMapScene), "dmap variants need a dmap block"
+    depth, rig, certain, record = shared.run(variant["stage"])
+    scene, cameras = calibrated(inputs.scene, rig)
+    seconds = sum(v for k, v in record.items() if k.endswith("_s"))
+    return depth, scene, certain, record | cameras, seconds
+
+
+def per_scene(variants: list[dict], name: str) -> list[dict]:
+    """Return the variants with `{scene}` in a saved output's path filled in."""
+    return [
+        v | {"file": v["file"].format(scene=name)} if "file" in v else v
+        for v in variants
+    ]
 
 
 def refine_variant(
@@ -480,23 +545,14 @@ def refine_variant(
             "energy_initial": log[0],
             "energy_final": log[-1],
         }
-    elif variant["refiner"] == "dmap":
-        assert isinstance(shared, DMapScene), "dmap variants need a dmap block"
-        depth, rig, certain, record = shared.run(variant["stage"])
-        scene, cameras = calibrated(scene, rig)
-        log_record = record | cameras
-        seconds = sum(v for k, v in record.items() if k.endswith("_s"))
-    elif variant["refiner"] == "map_ba":
-        assert isinstance(shared, MapScene), "map_ba variants need a map_ba block"
-        depth, scene, log_record, seconds = bundled(inputs, variant, shared)
-    else:
-        assert variant["refiner"] == "none", variant
+    elif variant["refiner"] != "none":
+        depth, scene, certain, log_record, seconds = solved(inputs, variant, shared)
     scale = scene.depth.median()
     matches = find_matches(scene, scale / scene.depth, scale, base.neighbors)
     log_record["disagreement_pct"] = disagreement_pct(depth, scene, matches)
     points = points_from_rays(depth.double(), scene.rays.double()).cpu().numpy()
     if variant.get("certain"):
-        assert certain is not None, "only fused outputs have a finite-sigma mask"
+        assert certain is not None, "only fused and saved outputs have a mask"
         points[~certain.cpu().numpy()] = np.nan
     if "keep" in variant:
         ids = keep_ids(inputs, variant)
@@ -593,7 +649,7 @@ def evaluate_scenes(
                 keep = split in raw["per_scene"]
                 if keep:
                     arrays[f"{name}/labels"] = inputs.labels.instance_ids
-                for i, variant in enumerate(raw["variants"]):
+                for i, variant in enumerate(per_scene(raw["variants"], name)):
                     score_file = (
                         Path(raw["root"])
                         / name

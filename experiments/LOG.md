@@ -11405,3 +11405,117 @@ DMap* = DMap's solver and fusion on RoMa-Omega matches.
 - **Still not tested:** DMap's own match decoder, and the HR setting at native
   resolution.
 - Figures: `e102m_omega_bedroom_{error,render}.jpg`.
+
+## E102n: multi-view silhouette consistency with Gaussians (issue #102, 08.12.)
+
+Peter's specification: Deja View points as isotropic Gaussians free to move only along
+their source ray, refined with poses so that their rendered instance maps match the
+linked SAM 3 masks (visual-hull carving), then pruned at opacity 0.5. The premise:
+DINO already puts semantics into the backbone, so silhouettes are the remaining
+leverage semantics have after the fact. No ablations by request, so by CLAUDE.md a gain
+here would not yet be a result about the single parts.
+
+**Known answer first:** ground-truth depth, cameras and instance ids with 1 % of the
+pixels moved 15 % towards their camera. Refuted if fewer than 80 % of those floaters
+are pruned or more than 2 % of the untouched pixels.
+
+**Hypotheses, dev mean Chamfer over 3 scenes:**
+- H1: below Deja View's 3.50 cm. Refuted at >= 3.50.
+- H2: below the non-semantic density cut keeping the same share of pixels. Refuted if
+  not.
+- H3: ground-truth instance ids give a lower value than SAM 3's. Refuted if not.
+- Budget: 1.5-3.5 s of refinement per scene on the RTX 3080.
+
+**Choices of mine, where the specification is silent:** working grid every 2nd pixel
+(20 x 378 x 504 points do not fit); the full-resolution output takes, per pixel, the
+move, opacity and id of the neighbouring Gaussian closest in depth; Gaussians ride
+with their source camera; logits only over the (at most 8) ids a point got votes for;
+unlabelled pixels are the background; tau_z 2 %, IoU floor 0.25, dropped below 0.05,
+unmatched masks with no 3D instance are ignored (w = 0); the view weights use the
+previous step's losses.
+
+### E102n results (08.12.)
+
+Code: `src/refinement/silhouette.py`, `configs/silhouette.yaml`,
+`tests/test_silhouette.py`, `experiments/scripts/e102n_{run,fit,report,ceiling}.py` and
+`refiner: file` in `scene_eval`. gsplat 1.5.3 in `data/third_party/gsplat/.venv`; its
+pixel convention and its gradient to the poses (34.15 against 34.15 by finite
+differences) are checked before every fit. Chamfer in cm, one Sim(3) per output.
+
+**Known answer: refuted** (`runs/e102n-20261208-121537`, tuned settings; starting
+settings `-113822`). Of the injected floaters 43-48 % of the Gaussians are pruned (bar
+80 %), and 3.0-5.0 % of the untouched ones (bar 2 %); on all full-resolution pixels
+14-17 %, because an off-grid floater takes the opacity of a surface neighbour. The bar
+was out of reach by construction: 53-67 % of the floaters fall off their instance's
+mask in any view even ignoring occlusion, and 69-75 % of those are pruned.
+
+**Tuning on dev**, five configurations, one `--set` each (`-114125`, `-115212`,
+`-115810`, `-120403`, `-120945`); Deja View is 3.500:
+
+| change | poses only | SAM 3 | GT ids |
+|---|---|---|---|
+| starting settings (gamma 1, eps2d 0.3, lr pose 1e-3, depth 2e-3) | 3.959 | 4.232 | 3.780 |
+| poses and depth frozen (diagnostic) | 3.500 | 3.720 | 3.523 |
+| lr pose 1e-4 | 3.505 | 3.771 | 3.526 |
+| + gamma 0.5, eps2d 0.1 | 3.498 | 3.588 | 3.376 |
+| + lr depth 5e-4 (chosen) | 3.498 | 3.509 | 3.360 |
+
+At the starting settings the warm-up moved the poses by 0.5-1.8 cm and cost 0.46 cm.
+
+**Dev, chosen settings** (`-120945`; `e102n_report`):
+
+| output | acc / comp / Chamfer | kept % | bedroom | ai_010_007 | ai_044_001 |
+|---|---|---|---|---|---|
+| Deja View | 4.68 / 2.32 / 3.50 | 100 | 1.85 | 1.60 | 7.05 |
+| DV, working grid | 4.67 / 2.91 / 3.79 | 25 | 1.98 | 1.81 | 7.58 |
+| DV + density cut, no ids | 4.48 / 2.38 / 3.43 | 91 | 1.82 | 1.56 | 6.91 |
+| silhouette, SAM 3 | 4.72 / 2.29 / 3.51 | 91 | 1.82 | 1.90 | 6.81 |
+| silhouette, GT ids | 4.54 / 2.18 / 3.36 | 97 | 1.78 | 1.74 | 6.57 |
+
+- **H1 refuted** (3.509 against 3.500). **H2 refuted** (the density cut is 3.431).
+- **H3 holds** (3.360 against 3.509), tuned on these scenes, so val has not seen it.
+- **Budget refuted:** 30-56 s per scene against 1.5-3.5 s, peak 3.5-5.1 GB. A step is
+  about 0.3 s, mostly gsplat's backward over 950 k Gaussians; all 20 views in one call
+  do not fit in 10 GB, so views are rendered four at a time.
+- **Bedroom, around the bed** (`figures/e102n_bed.jpg`, `figures/e102n_masks.jpg`): points more
+  than 25 cm off fall from 3630 (DV; density cut 2943) to 855 with SAM 3 and 1027 with
+  GT ids; more than 10 cm off from 13329 (10973) to 5566 and 5696. SAM 3 removes 15 %
+  of the box's points for it, GT ids and the density cut 6 %. The haze above the bed
+  thins but does not vanish. With GT ids the headboard's ornament stays; with SAM 3
+  its top rail frays and holes open in the wall behind.
+- Whole scene, of DV's pixels more than 5 cm off, SAM 3 silhouettes remove 12 % (25.6 %
+  of what they remove is such a pixel, the base rate is 23.7 %); the density cut 13 %
+  (31 %), GT ids 6 % (36 %).
+
+**Ceiling without an optimizer** (`e102n_ceiling`, diagnostic of mine): remove the
+pixels whose point, in at least n views where it is frontmost (2 %), falls on another
+id; next to the density cut without ids keeping as many.
+
+| cut | dev (3) | val (11) | val scenes below DV / below density |
+|---|---|---|---|
+| Deja View | 3.500 | 5.102 | |
+| SAM 3, n = 1 (kept 74-75 %) | 3.944 | 5.525 | 2 / 0 |
+| density, same share | 3.231 | 4.457 | |
+| SAM 3, n = 3 (kept 90 %) | 3.503 | 5.230 | 5 / 0 |
+| density, same share | 3.396 | 4.894 | |
+| GT ids, n = 1 (kept 93 %) | 3.205 | 4.823 | 7 / 6 |
+| density, same share | 3.454 | 4.976 | |
+| GT ids, n = 3 (kept 97-98 %) | 3.248 | 4.902 | 9 / 7 |
+| density, same share | 3.480 | 5.056 | |
+
+| share violating any view, val (dev) | DV pixels > 5 cm off | < 2 cm off |
+|---|---|---|
+| SAM 3 | 32.1 % (33.1) | 24.5 % (23.3) |
+| GT ids | 10.2 % (11.9) | 7.4 % (4.8) |
+
+Ceiling tables: `results/e102n_ceiling_{val,dev}.txt`.
+
+**Reading: not yet working.** Silhouettes see little of Deja View's error: with perfect
+ids only a tenth of its bad pixels violate any mask, barely more often than good ones
+on val. Most of the error lies along rays within one instance. SAM 3's linked masks
+add violations on good pixels, and every SAM 3 cut loses to the id-free density cut on
+all 11 val scenes. The dev gain of ground-truth ids over the density cut (0.25 cm)
+shrinks to 0.15 cm on 6 of 11 val scenes, within the spread. What is missing: masks
+consistent across views, and a signal for errors inside a silhouette. The optimizer
+itself was not run on val, since its SAM 3 arm did not beat Deja View on dev; no part
+was ablated (by request), so nothing here is a claim about the single parts.

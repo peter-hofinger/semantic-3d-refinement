@@ -1,0 +1,15 @@
+| cut | Chamfer cm | kept % | beats Deja View | beats density |
+|---|---|---|---|---|
+| Deja View | 3.500 | 100 | 0/3 | - |
+| SAM 3, violates >= 1 | 3.944 | 75 | 0/3 | 0/3 |
+| density, same share (SAM 3 >= 1) | 3.231 | 75 | 3/3 | - |
+| SAM 3, violates >= 3 | 3.503 | 90 | 2/3 | 2/3 |
+| density, same share (SAM 3 >= 3) | 3.396 | 90 | 3/3 | - |
+| GT ids, violates >= 1 | 3.205 | 93 | 3/3 | 3/3 |
+| density, same share (GT ids >= 1) | 3.454 | 93 | 3/3 | - |
+| GT ids, violates >= 3 | 3.248 | 97 | 3/3 | 3/3 |
+| density, same share (GT ids >= 3) | 3.480 | 97 | 3/3 | - |
+| ids | bad violating % | good violating % |
+|---|---|---|
+| SAM 3 | 33.1 | 23.3 |
+| GT ids | 11.9 | 4.8 |
