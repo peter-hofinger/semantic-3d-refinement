@@ -1,4 +1,4 @@
-"""Dense correspondences of RoMa v2 (Edstedt et al., arXiv 2511.15706) for map_ba.
+"""Dense correspondences of RoMa v2 (Edstedt et al., arXiv 2511.15706) for BA.
 
 Each pair is matched once in both directions (`precise` setting: 800 then 1280 px,
 bidirectional). Every `stride`-th pixel u of view i keeps its match v = W_ij(u) if v is
@@ -11,8 +11,16 @@ RoMa (MIT) lives in `data/third_party/romav2` at a pinned commit
 (`experiments/scripts/e102h_setup.sh`). Without its compiled extension the local
 correlation needs 3.6 GB at once, so it is computed in strips of `STRIP` rows here,
 which gives the same values.
+
+`cached_dense_matches` instead keeps every pixel's warp and overlap, unfiltered, which
+is what `refinement.dmap` reads. It takes RoMa v2 or RoMa-Omega (Nordstrom et al., arXiv
+2609.09507; MIT, in `data/third_party/romaomega` at 24c693a), whose encoder is
+VGGT-Omega (FAIR Noncommercial), in its default `precise` setting.
 """
 
+import contextlib
+import importlib
+import os
 import sys
 import time
 from collections.abc import Callable
@@ -25,6 +33,8 @@ from torch import Tensor
 from torch.nn import functional as F  # noqa: N812
 
 ROMA_SOURCE = Path("data/third_party/romav2/src")
+OMEGA = Path("data/third_party/romaomega")
+MATCHERS = {"romav2": "romadense", "romaomega": "romaomegadense"}  # name: cache stem
 STRIP = 40  # rows of the local correlation computed at once
 
 
@@ -87,6 +97,19 @@ def load_roma() -> torch.nn.Module:
         local_correlation.native_torch_local_corr
     )
     return RoMaV2()
+
+
+def load_roma_omega() -> torch.nn.Module:
+    """Return the released RoMa-Omega on the GPU, local correlation in strips."""
+    assert (OMEGA / "vggtomega.pt").is_file(), f"link VGGT-Omega's weights in {OMEGA}"
+    os.environ["COMPILE"] = "0"  # torch.compile changes only the speed
+    sys.path.insert(0, str(OMEGA.resolve() / "src"))
+    with contextlib.chdir(OMEGA):  # its encoder's code and weights are relative paths
+        correlation = importlib.import_module("romaomega.local_correlation")
+        correlation.native_torch_local_corr = in_strips(
+            correlation.native_torch_local_corr
+        )
+        return importlib.import_module("romaomega.vggtroma").VGGTRoMa()
 
 
 def normalized_grid(height: int, width: int, device: torch.device) -> Tensor:
@@ -253,3 +276,53 @@ def cached_grid_matches(
     del model
     torch.cuda.empty_cache()
     return matches.check(len(images), pixels), seconds
+
+
+def cached_dense_matches(
+    cache: Path, images: np.ndarray, matcher: str
+) -> tuple[tuple[Tensor, Tensor, Tensor], float]:
+    """Return every directed pair's per-pixel match and the seconds matching took.
+
+    Pairs (P, 2), targets (P, H, W, 2) as pixel indices of view j, centres at integers,
+    and the matcher's overlap (P, H, W) in [0, 1], zero where the target leaves the
+    image. `matcher` is a key of `MATCHERS`.
+    """
+    assert images.ndim == 4 and images.dtype == np.uint8, (images.shape, images.dtype)  # noqa: PLR2004
+    views, height, width = images.shape[:3]
+    pairs = torch.tensor([(i, j) for i in range(views) for j in range(views) if i != j])
+    if cache.is_file():
+        with np.load(cache) as f:
+            if f["images"] == np.array(images.sum(dtype=np.int64)):
+                target = torch.from_numpy(f["target"])
+                overlap = torch.from_numpy(f["overlap"]).float()
+                return (pairs, target, overlap), float(f["seconds"])
+    assert matcher in MATCHERS, matcher
+    model = load_roma() if matcher == "romav2" else load_roma_omega()
+    target = torch.zeros(len(pairs), height, width, 2)
+    overlap = torch.zeros(len(pairs), height, width)
+    position = {tuple(p): n for n, p in enumerate(pairs.tolist())}
+    size = torch.tensor([width, height], dtype=torch.float32)
+    start = time.perf_counter()
+    for i in range(views):
+        for j in range(i + 1, views):
+            out = model.match(images[i], images[j])
+            for d, key in (("AB", (i, j)), ("BA", (j, i))):
+                warp = out[f"warp_{d}"][0]
+                grid = normalized_grid(height, width, warp.device)
+                there = sampled(warp, grid).float().cpu()
+                sure = sampled(out[f"overlap_{d}"][0], grid)[..., 0].float().cpu()
+                n = position[key]
+                target[n] = (there + 1) / 2 * size - 0.5
+                overlap[n] = sure * (there.abs() <= 1).all(-1)
+    seconds = time.perf_counter() - start
+    assert target.isfinite().all() and (overlap >= 0).all() and (overlap <= 1).all()
+    np.savez(
+        cache,
+        images=np.array(images.sum(dtype=np.int64)),
+        seconds=seconds,
+        target=target.numpy(),
+        overlap=overlap.half().numpy(),
+    )
+    del model
+    torch.cuda.empty_cache()
+    return (pairs, target, overlap), seconds

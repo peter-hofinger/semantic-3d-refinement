@@ -38,6 +38,7 @@ between overlapping views; it is not a score of the output.
 `--dense-ba configs/map_ba.yaml` scores that file's variants instead: `refiner: map_ba`
 runs `refinement.map_ba` up to the variant's `stage` on RoMa v2 matches (cached beside
 the views), with the variant's overrides; its depth and poses replace the backbone's.
+A `dmap` block and `refiner: dmap` run `refinement.dmap` the same way (E102m).
 
 `uv run python -m src.analysis.scene_eval --cfg configs/eval_hypersim.yaml --splits dev`
 writes `runs/<cfg>-<time>/{run.yaml, results.npz}`; `scene_figures --run` draws it.
@@ -79,6 +80,8 @@ from src.loaders.kitti360.scene import SKY
 from src.loaders.splits import scene_folders
 from src.loaders.views import Views
 from src.refinement.cameras import Cameras
+from src.refinement.dmap import DMapConfig, DMapScene, Rig, pixel_grid
+from src.refinement.dmap import rays as pinhole_rays
 from src.refinement.map_ba import MapBAConfig, MapScene
 from src.refinement.multiview import (
     RefineConfig,
@@ -90,6 +93,7 @@ from src.refinement.multiview import (
     scene_from_geometry,
     scene_normals,
 )
+from src.refinement.roma_matches import MATCHERS, cached_dense_matches
 from src.segmentation.base import NO_INSTANCE, Segmentation
 from src.segmentation.linked import working_associator
 
@@ -369,6 +373,47 @@ def map_scene(raw: dict, name: str, inputs: SceneInputs) -> MapScene | None:
     return shared
 
 
+def dmap_scene(raw: dict, name: str, inputs: SceneInputs) -> DMapScene | None:
+    """Match the scene for DMap's solver if the config has `dmap`, else None."""
+    if "dmap" not in raw:
+        return None
+    scene = inputs.scene
+    matcher = raw.get("matcher", "romav2")
+    cache = Path(raw["root"]) / name / f"{MATCHERS[matcher]}_{raw['views']}.npz"
+    matches, seconds = cached_dense_matches(cache, inputs.views.images, matcher)
+    print(f"{name} | {matcher} on all pairs: {seconds:.0f} s", flush=True)  # noqa: T201
+    return DMapScene(
+        DMapConfig(**raw["dmap"]),
+        scene.depth,
+        scene.conf,
+        Cameras.from_centres(scene.k, scene.rotation, scene.center),
+        matches,
+    )
+
+
+def calibrated(scene: Scene, rig: Rig) -> tuple[Scene, dict]:
+    """Return the scene under DMap's cameras, with its rays, and the cameras."""
+    rotation = rig.poses[:, :3, :3].mT
+    centre = -(rotation @ rig.poses[:, :3, 3:])[..., 0]
+    ray = pinhole_rays(pixel_grid(*scene.depth.shape[1:], scene.depth), rig.intr)
+    directions = torch.einsum("vab,hwb->vhwa", rotation, ray)
+    k = torch.zeros_like(scene.k)
+    k[:, 0, 0] = k[:, 1, 1] = rig.intr[0]
+    k[:, 0, 2], k[:, 1, 2], k[:, 2, 2] = rig.intr[1], rig.intr[2], 1
+    new = dataclasses.replace(
+        scene,
+        rays=torch.cat([centre[:, None, None].expand_as(directions), directions], -1),
+        k=k,
+        rotation=rotation,
+        center=centre,
+    )
+    return new, {
+        "intr": rig.intr.cpu().tolist(),
+        "rotation": rotation.cpu().tolist(),
+        "center": centre.cpu().tolist(),
+    }
+
+
 def moved(scene: Scene, cameras: Cameras) -> tuple[Scene, dict]:
     """Return the scene's pinholes at the new poses, and how far they moved."""
     rotation, centre = cameras.rotation_centre()
@@ -412,7 +457,7 @@ def refine_variant(
     variant: dict,
     base: RefineConfig,
     keep_score: np.ndarray | None = None,
-    shared: MapScene | None = None,
+    shared: MapScene | DMapScene | None = None,
 ) -> tuple[float, dict, np.ndarray, np.ndarray]:
     """Refine (or not) as the variant says: runtime, log, depth and per-pixel points.
 
@@ -420,7 +465,7 @@ def refine_variant(
     """
     scene = inputs.scene
     seconds, log_record = 0.0, {}
-    depth = scene.depth
+    depth, certain = scene.depth, None
     if variant["refiner"] == "joint":
         cfg = dataclasses.replace(base, **variant.get("refine", {}))
         segments = variant_segments(inputs, variant)
@@ -435,8 +480,14 @@ def refine_variant(
             "energy_initial": log[0],
             "energy_final": log[-1],
         }
+    elif variant["refiner"] == "dmap":
+        assert isinstance(shared, DMapScene), "dmap variants need a dmap block"
+        depth, rig, certain, record = shared.run(variant["stage"])
+        scene, cameras = calibrated(scene, rig)
+        log_record = record | cameras
+        seconds = sum(v for k, v in record.items() if k.endswith("_s"))
     elif variant["refiner"] == "map_ba":
-        assert shared is not None, "map_ba variants need a map_ba block"
+        assert isinstance(shared, MapScene), "map_ba variants need a map_ba block"
         depth, scene, log_record, seconds = bundled(inputs, variant, shared)
     else:
         assert variant["refiner"] == "none", variant
@@ -444,6 +495,9 @@ def refine_variant(
     matches = find_matches(scene, scale / scene.depth, scale, base.neighbors)
     log_record["disagreement_pct"] = disagreement_pct(depth, scene, matches)
     points = points_from_rays(depth.double(), scene.rays.double()).cpu().numpy()
+    if variant.get("certain"):
+        assert certain is not None, "only fused outputs have a finite-sigma mask"
+        points[~certain.cpu().numpy()] = np.nan
     if "keep" in variant:
         ids = keep_ids(inputs, variant)
         if keep_score is None or variant.get("keep_with") == "density":
@@ -535,7 +589,7 @@ def evaluate_scenes(
                 scoring = Scoring(
                     inputs.truth, inputs.labels, evaluated, fusion(raw, inputs)
                 )
-                shared = map_scene(raw, name, inputs)
+                shared = map_scene(raw, name, inputs) or dmap_scene(raw, name, inputs)
                 keep = split in raw["per_scene"]
                 if keep:
                     arrays[f"{name}/labels"] = inputs.labels.instance_ids
@@ -557,6 +611,10 @@ def evaluate_scenes(
                     scores[name, variants[i]] = {"refinement_s": seconds}
                     logs[name, variants[i]] = log
                     report_bundle(name, variants[i], log, seconds)
+                    if variant["refiner"] == "dmap":
+                        skip = ("rotation", "center")
+                        shown = {k: v for k, v in log.items() if k not in skip}
+                        print(f"{name} | {variants[i]} | {shown}", flush=True)  # noqa: T201
                     jobs[name, i] = pool.submit(score, scoring, points)
         for (name, i), job in jobs.items():
             result = job.result()

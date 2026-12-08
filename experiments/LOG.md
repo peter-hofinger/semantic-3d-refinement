@@ -11280,3 +11280,128 @@ Deja View. Chamfer in cm, same protocol as E102i.
   0.5 % of depth; they are not the adapter's resize.
 - Figures: `e102l_bedroom_{error,render,gaussians}.jpg`,
   `e102l_ai_00{4_010,5_005}_debug.jpg`.
+
+## E102m: DMap's dense bundle adjustment and fusion (issue #102, 08.12.)
+
+Reproduce the best solution of "DMap: Efficient Dense Matching and Bundle Adjustment
+for Accurate 3D Reconstruction" (anonymous, under review at ICLR 2027): the HR setting
+with depth fusion. Dev only.
+
+**Not reproducible.** Code and weights are unreleased. The match decoder (51.1 M
+parameters, 49 h on four RTX 5090) is the paper's main contribution and is not
+rebuilt. VGGT-Omega, its default start, is gated and not yet granted.
+
+**Substitutes** (agreed with Peter, 08.12.): RoMa v2 matches, with its overlap as the
+confidence W; starts from Deja View (the paper's DVLT row) and from LoopMap. To be
+rerun with VGGT-Omega + RoMa-Omega once access is granted.
+
+**From the paper:** pose BA (LM, Schur complement, shared f, c, k1) on stride-4
+matches, Cauchy 2 px, log-depth prior with lambda 1, 20 iterations, 8-16 edges per
+view by Laplacian leverage; then depth per pixel with the poses fixed, uncertainty
+calibration (App. B) and fusion (App. C).
+
+**My choices, where the paper is silent:** 16 edges, seed 0; prior loss Cauchy 0.3
+(App. C's scale); prior confidence = confidence over its view's mean; gauge: view 0's
+pose and scale; n in App. B's s^2 = the pixel's summed W; beta fitted on pairs with
+|Delta| < 5 %; refuse look-ups with a ray cosine below 0.1; Newton with a numeric
+derivative, converged below 0.002; images stay 378 x 504 (what every other method
+here gets), so "HR" is only RoMa's internal 1280 px refinement.
+
+**Hypotheses, dev mean Chamfer over 3 scenes, all pixels:**
+- H1: from Deja View, fusion is below E102i's 2.62 cm. Refuted at >= 2.62.
+- H2: from LoopMap, fusion is below our best, LoopMap + E102i, 2.12 cm. Refuted at
+  >= 2.12.
+- H3: fusion is below the direct BA depth from both starts. Refuted otherwise.
+
+**Changed after the first run crashed, before any score existed:** App. B with the
+paper's W gives kappa = 5.2e5 px^2 on `ai_010_007` (occluded pixels keep a small RoMa
+overlap and residuals beyond 1000 px), and no pixel fell below sigma_cal = 1 %. All of
+App. B now uses the Hessian's weights w = W rho'(|r|^2), the Cauchy IRLS weights.
+
+Also mine: the shared camera starts at the median of the start's per-view intrinsics.
+`tests/test_dmap.py`: Jacobians against finite differences, corrupted cameras and
+depth recovered from exact matches, a wrong depth patch repaired by the fusion.
+
+### E102m results (08.12., dev only)
+
+Chamfer cm, one Sim(3) per output, all pixels unless stated; full table with accuracy,
+completeness and the other stages in `results/e102m_dev.txt`.
+
+| output | dev mean | bedroom | ai_010_007 | ai_044_001 |
+|---|---|---|---|---|
+| Deja View | 3.50 | 1.85 | 1.60 | 7.05 |
+| LoopMap | 2.30 | 1.31 | 1.46 | 4.13 |
+| E102i on LoopMap (our best) | **2.12** | 1.28 | 1.34 | 3.75 |
+| DMap* from DV, fusion | 2.82 | 0.98 | 1.53 | 5.94 |
+| DMap* from DV, fusion, finite sigma (91 % kept) | 2.65 | 1.06 | 1.44 | 5.46 |
+| DMap* from LoopMap, fusion | 3.84 | 1.14 | 1.50 | 8.90 |
+| diagnostic: W >= 0.5, from DV, direct BA | 2.09 | 1.05 | 1.05 | 4.16 |
+| diagnostic: W >= 0.5, from LoopMap, direct BA | 2.18 | 1.04 | 1.18 | 4.32 |
+
+DMap* = DMap's solver and fusion on RoMa v2 matches, not DMap.
+
+- **H1 refuted** (2.82 vs 2.62) and **H2 refuted** (3.84 vs 2.12). **H3 holds** (2.82
+  below 2.99, 3.84 below 4.59).
+- DMap* is below our best on the bedroom only (from DV, median point error 0.47 cm
+  against 1.13) and far above it on `ai_044_001`. Its bedroom cloud has fewer floating
+  points; the finite-sigma cut also removes the bed's iron frame.
+- **Why `ai_044_001` fails:** view 19 looks 167 deg away from view 0 and only 35 % of
+  its pixels have a match with W > 0.5. Its point error goes from 13 to 70 cm in the
+  direct BA from LoopMap. With W below 0.5 set to zero (added after seeing this;
+  `configs/dmap_w05.yaml`) the divergence is gone from both starts. So RoMa v2's
+  overlap is not a drop-in for DMap's confidence under its very weak prior.
+- The diagnostic's 2.09 is 0.03 cm below our best, was found on dev and is higher on
+  `ai_044_001`: not a result. With W >= 0.5 the fusion is worse than the direct BA.
+- Time per scene on one RTX 3080: matching all 190 pairs 160 s, pose BA 10 s, dense
+  BA 23 s, calibration and fusion 31 s.
+- **Not yet tested:** DMap itself. Missing: its match decoder (unreleased) and, for the
+  closest substitute, access to VGGT-Omega for RoMa-Omega.
+- Figures: `e102m_bedroom_{error,render}.jpg`, `e102m_ai_044_001_debug.jpg`.
+
+### E102m rerun: VGGT-Omega start and RoMa-Omega matches (08.12.)
+
+VGGT-Omega access was granted. RoMa-Omega (Nordstrom et al. 2026, MIT; its released
+refiner is the one DMap uses) replaces RoMa v2, with `configs/dmap.yaml` unchanged (no
+filtering of W). Starts: VGGT-Omega (DMap's default), and Deja View and LoopMap again
+to separate the matcher from the start. Still not DMap's match decoder.
+
+- H4: DMap* fusion from VGGT-Omega is below our best, 2.12 cm. Refuted at >= 2.12.
+- H5: from the same start, RoMa-Omega gives a lower fusion Chamfer than RoMa v2 did
+  (Deja View 2.82, LoopMap 3.84). Refuted if either is not lower.
+- If H4 holds, E102i from VGGT-Omega is run as the control that separates DMap* from
+  the better start.
+
+#### Results of the rerun (dev only)
+
+Chamfer cm, one Sim(3) per output, all pixels unless stated; full table in
+`results/e102m_omega_dev.txt`.
+
+| output | dev mean | bedroom | ai_010_007 | ai_044_001 |
+|---|---|---|---|---|
+| E102i on LoopMap (our best) | **2.12** | 1.28 | 1.34 | 3.75 |
+| VGGT-Omega | 3.19 | 1.44 | 1.72 | 6.42 |
+| DMap* from VGGT-Omega, fusion | 2.46 | 0.94 | 1.44 | 5.01 |
+| DMap* from VGGT-Omega, fusion, finite sigma (90 % kept) | 2.46 | 1.03 | 1.37 | 4.98 |
+| DMap* from DV, fusion | 2.42 | 1.00 | 1.26 | 5.00 |
+| DMap* from LoopMap, fusion | 3.31 | 1.29 | 1.33 | 7.31 |
+
+DMap* = DMap's solver and fusion on RoMa-Omega matches.
+
+- **H4 refuted** (2.46 vs 2.12), so the E102i control from VGGT-Omega was not run.
+- **H5 holds:** DV 2.42 against 2.82 with RoMa v2, LoopMap 3.31 against 3.84.
+- DMap* from DV is below our best on 2 of 3 scenes and 1.25 cm above it on
+  `ai_044_001`, which decides the mean. From VGGT-Omega only the bedroom is lower
+  (median point error 0.54 cm against 1.13, fewer floating points; blotches on the
+  walls of view 0).
+- View 19 of `ai_044_001` stays weakly matched (35 % of pixels with W > 0.5, as with
+  RoMa v2); from LoopMap it still diverges (38 cm against 12 for our best).
+- **The direct BA's means (26, 16, 9 cm) are an alignment artefact:** on `ai_010_007`
+  0.3 % of pixels run to up to 388 times their pose-BA depth, and the single all-pixel
+  Sim(3) follows them. The fusion's prior blend pulls them back. Nothing in the paper
+  bounds a depth.
+- Matching all 190 pairs takes 204 s per scene (RoMa v2: 160 s).
+- RoMa-Omega's training script loads Hypersim, and DMap's data list includes it; so,
+  as far as known, may VGGT-Omega's lineage. Dev scenes may not be unseen for them.
+- **Still not tested:** DMap's own match decoder, and the HR setting at native
+  resolution.
+- Figures: `e102m_omega_bedroom_{error,render}.jpg`.
