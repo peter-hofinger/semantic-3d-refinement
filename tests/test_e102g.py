@@ -369,6 +369,10 @@ def test_pose_metrics_recovers_sim3() -> None:
     assert rmse < 1e-10
     assert med < 1e-10
     assert rot_err < 1e-10
+    angle = 1e-4  # one of the five cameras turned about its own axis
+    cos, sin = np.cos(angle), np.sin(angle)
+    pred[0, :3, :3] = pred[0, :3, :3] @ [[cos, -sin, 0], [sin, cos, 0], [0, 0, 1]]
+    assert abs(pose_metrics(pred, gt)[2] - np.degrees(angle) / 5) < 1e-10
     assert np.isclose(s, s_true)
     assert np.allclose(r, r_true)
     assert np.allclose(t, t_true)

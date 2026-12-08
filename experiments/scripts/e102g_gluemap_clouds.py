@@ -225,8 +225,9 @@ def pose_metrics(
     rot_errs = []
     for r_pred, r_gt in zip(pred_c2w[:, :3, :3], gt_c2w[:, :3, :3], strict=True):
         r_rel = (rot @ r_pred) @ r_gt.T
-        cos_a = np.clip((np.trace(r_rel) - 1.0) * 0.5, -1.0, 1.0)
-        rot_errs.append(float(np.degrees(np.arccos(cos_a))))
+        # |R - I|_F = 2 sqrt(2) sin(a / 2); arccos of the trace loses a near zero
+        half = min(np.linalg.norm(r_rel - np.eye(3)) / np.sqrt(8.0), 1.0)
+        rot_errs.append(float(np.degrees(2.0 * np.arcsin(half))))
     return rmse_cm, med_cm, float(np.mean(rot_errs)), (scale, rot, trans)
 
 
