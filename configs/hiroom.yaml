@@ -1,0 +1,13 @@
+# HiRoom, the 30 synthetic rooms of Depth Anything 3's benchmark (DA3-BENCH on Hugging Face,
+# hiroom.zip, 683 MB; "follow the original licences"). In no published training list of
+# Deja View, VGGT, VGGT-Omega, LoopMap, Pi3, DA3, MapAnything or RoMa v2 (issue #119).
+#   curl -L -o data/hiroom/raw/hiroom.zip \
+#     https://huggingface.co/datasets/depth-anything/DA3-BENCH/resolve/main/hiroom.zip
+#   unzip -q data/hiroom/raw/hiroom.zip -d data/hiroom/raw && uv run hiroom-prepare
+raw_root: data/hiroom/raw/hiroom   # data/<date>/<room>/<camera set>/, selected_scene_list_val.txt
+output_root: data/processed/hiroom
+prepare:
+  num_frames: 20       # as Hypersim; rooms have 10 to 23 views, those with fewer keep all
+  sampling: uniform    # over the views' numeric file-name order
+  long_side: 504       # Deja View input size; the 1024 px squares become 504 px
+  patch_size: 14

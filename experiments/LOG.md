@@ -11654,3 +11654,34 @@ plane. Refuted if the interquartile range of the offsets does not fall.
   the walls darken most in view 6 (back wall from about 8 cm to 2 cm) and view 12 (back
   wall); view 0's mirror wall keeps its error, as do the bed's iron frame and the
   object edges.
+
+## E122a: Deja View against the MAP BA on HiRoom, held out (issue #122, 08.12.)
+
+Hypersim is in Deja View's and RoMa v2's training (#119); HiRoom (DA3-BENCH, 30 synthetic
+rooms) is in no published training list of either. `hiroom-prepare` (new): up to 20
+views per room uniformly over the numeric view order (rooms have 10 to 23, so most keep
+all), 1024 px squares resized to 504 px, GT depth nearest under each pixel centre,
+DA3's aliasing mask left without GT. Format checked by reprojection (0.05 % median depth
+error, OpenCV world-to-camera). `experiments/scripts/e122a_heldout_eval.py` runs
+`configs/map_ba.yaml` unchanged (chosen on Hypersim dev, nothing tuned here) and scores
+as the eval does, label scores left out.
+
+**Hypothesis:** the MAP BA's mean Chamfer is below Deja View's, and lower on most rooms.
+Refuted if the mean is not lower or it is lower on fewer than 20 of 30.
+
+Run `runs/e122a_hiroom-20261208-233556` (3080, dirty tree on 3bac80e): **holds.**
+
+| HiRoom, 30 rooms | Chamfer mean / median cm | acc / comp cm | F@5 cm (P / R) | NC | AUC@3 / @30 |
+|---|---|---|---|---|---|
+| Deja View | 1.995 / 1.273 | 2.41 / 1.58 | 0.919 (0.900 / 0.940) | 0.898 | 0.827 / 0.979 |
+| stage 1 | 1.958 / 1.242 | 2.33 / 1.59 | 0.922 (0.906 / 0.939) | 0.899 | 0.849 / 0.982 |
+| E102i | 1.876 / 1.161 | 2.18 / 1.57 | 0.924 (0.911 / 0.939) | 0.905 | 0.852 / 0.982 |
+
+- Per room, E102i minus Deja View: Chamfer lower on 25 of 30 (sign test, two-sided
+  p = 0.0003), mean -0.12 cm, median -0.16, std 0.26, best -0.48 (828750, 1.46 -> 0.99).
+  F@5 higher on 22, NC on 24, AUC@3 on 19.
+- Smaller than on Hypersim (-6 % against -18 % on val): Deja View is already better here
+  (median 1.27 cm), and the gain is again mostly accuracy (2.41 -> 2.18), recall flat.
+- One room gets clearly worse: 828815 (1.78 -> 2.82), the room whose GT reaches 24 m
+  (through an opening). Not investigated yet. Without it the mean change is -0.16.
+- 828745 sits at 7.95 cm for both; Deja View fails there and the BA cannot repair it.

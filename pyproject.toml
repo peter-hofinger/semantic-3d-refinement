@@ -38,6 +38,8 @@ hypersim-prepare = "src.loaders.hypersim.prepare:main"
 sage-download = "src.loaders.sage.download:main"
 sage-prepare = "src.loaders.sage.prepare:main"
 sage-splits = "src.loaders.sage.usable:main"
+hiroom-prepare = "src.loaders.hiroom.prepare:main"
+nrgbd-prepare = "src.loaders.nrgbd.prepare:main"
 eth3d-download = "src.loaders.eth3d.download:main"
 eth3d-prepare = "src.loaders.eth3d.prepare:main"
 kitti360-prepare = "src.loaders.kitti360.prepare:main"
@@ -162,9 +164,9 @@ ignore = [
 "src/analysis/*.py" = [
     "E501",     # figure captions, slide text and README tables as long f-strings
 ]
-# the ETH3D, KITTI-360 and Tanks and Temples loaders state their calibration and depth
-# contracts the same way
-"src/loaders/{eth3d,kitti360,tanksandtemples}/*.py" = [
+# the ETH3D, KITTI-360, Tanks and Temples, HiRoom and NRGBD loaders state their
+# calibration and depth contracts the same way
+"src/loaders/{eth3d,kitti360,tanksandtemples,hiroom,nrgbd}/*.py" = [
     "S101",     # contract asserts
 ]
 "src/loaders/kitti360/*.py" = [

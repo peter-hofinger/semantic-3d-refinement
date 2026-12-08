@@ -1,0 +1,10 @@
+# E122b (issue #122): Deja View against the MAP BA (configs/map_ba.yaml, chosen on Hypersim
+# dev, unchanged) on NRGBD's 9 rooms, held out from every published training list.
+#   uv run python experiments/scripts/e122a_heldout_eval.py --cfg configs/e122b_nrgbd.yaml
+output_dir: runs
+root: data/processed/nrgbd
+dataset: data/processed/nrgbd/splits.yaml   # written by nrgbd-prepare
+split: val
+views: views_n20_uniform_504
+backbone: dejaview_k16
+dense_ba: configs/map_ba.yaml   # its map_ba block and variants
