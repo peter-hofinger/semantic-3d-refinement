@@ -11215,3 +11215,68 @@ What is kept: `src/refinement/{map_ba,cameras,roma_matches}.py`,
 `configs/map_ba{,_val}.yaml`. Not kept, though the entries above name them: E102h's
 Adam solver, E102j's TGV2 / multi-grid / stride-1 / carving code and E102k's
 schedule, with their configs, scripts and tests.
+
+## E102l: LoopMap in place of Deja View (issue #102, 08.12.)
+
+Plan, written before any LoopMap output exists. The weights (`facebook/loopmap`,
+d589868) are gated and access is not yet granted; code at 55eeb37.
+
+Setting: `configs/eval_hypersim.yaml`'s protocol, 20 views, dev then val, released
+LoopMap defaults (adaptive stop, cutoff 0.2, at most 32 passes), 512 x 384 input,
+depth read back by nearest neighbour (my choice, `src/backbone/loopmap.py`). LoopMap
+predicts no confidence, so it is one everywhere.
+
+- H1: LoopMap's val-mean Chamfer, all pixels, is below Deja View's 5.10 cm. Refuted
+  if not.
+- H2: E102i's two-stage bundle adjustment, settings unchanged (its depth prior then
+  weights every pixel alike), lowers LoopMap's val mean on at least 6 of 11 scenes.
+  Refuted if not.
+- H3: Gaussians started from LoopMap (E102f's setting, dev) reach a higher held-out
+  PSNR than E102f's 19.21 dB from Deja View. Refuted if not.
+- The filter arm waits for a decision: E98b's head reads log confidence, which
+  LoopMap does not give.
+- H4 (added before any output): E86a's training-free cut with the tangent refiner,
+  q 0.5, lowers LoopMap's val mean; SAM 3's ids do not beat no ids. Refuted if the cut
+  raises it, or if SAM 3's ids are lower than none by more than 0.05 cm.
+- Caveat: LoopMap descends from VGGT, whose training data lists Hypersim, so these
+  val rooms may not be unseen to it.
+
+### E102l results (08.12.)
+
+Runs: `eval_loopmap-20261208-091540` (dev), `eval_loopmap_val-20261208-092014`,
+`map_ba_loopmap-20261208-092940` (dev BA), E102f's unmerged code `e102f-20261208-093819`
+(Gaussians); dirty tree, one run each. LoopMap stopped after 4-11 passes. DV =
+Deja View. Chamfer in cm, same protocol as E102i.
+
+| output | dev (3) | val (11) | val scenes below DV |
+|---|---|---|---|
+| DV | 3.50 | 5.10 | |
+| LoopMap | 2.30 | 6.28 | 7 |
+| LoopMap + tangent refiner | 2.32 | 6.18 | 8 |
+| LoopMap, cut q 0.5, no ids | 4.92 | 4.00 | 9 |
+| LoopMap, tangent + cut, no ids | 4.78 | 3.93 | 10 |
+| LoopMap, tangent + cut, SAM 3 | 4.45 | 4.10 | 9 |
+
+- **H1 refuted.** LoopMap's val mean is 1.18 cm above DV's although it is lower on 7
+  of 11 scenes; per-scene medians are 3.87 and 3.97. `ai_005_005` (mirrors and a city
+  mural) scores 28.74 against 4.44, and `ai_004_004` and `ai_004_010` double.
+- **Diagnostic, not the evaluation** (`e102l_alignment.py`, 400 000 pixels per scene):
+  under a Sim(3) fitted on the closest 80 % of pixel pairs LoopMap is 3.91 and DV
+  4.83 (medians 2.80 and 4.35, lower on 8 of 11). Under the same subsample with the
+  evaluation's fit they are 6.97 and 5.85. Much of the val loss is the all-pixel fit
+  dragged by far-off regions; `ai_005_005` stays bad (12.47).
+- **H4 holds on val and fails on dev.** The cut takes val from 6.28 to 4.00 / 3.93 but
+  dev from 2.30 to 4.92 / 4.78 (completeness 1.9 to 7.9). SAM 3's ids do not beat no
+  ids on val (4.10 vs 3.93). The same arm on DV gave 3.61 on val (E86a), so LoopMap
+  plus this cut is not better than DV plus it.
+- **H2 holds, barely.** E102i takes LoopMap's val mean from 6.28 to 6.09 cm
+  (6.77 acc / 5.40 comp), lower on 6 of 11 scenes. E102i on DV is 4.18, so the
+  best dev pair (LoopMap + BA, 2.12) is not the best on val.
+- **H3 holds.** Gaussians from LoopMap reach 20.37 dB held out against 19.21 from DV
+  (SSIM 0.795 vs 0.732, LPIPS 0.209 vs 0.244), higher on 2 of 3 scenes (living room
+  -0.37 dB). The depth-anchored fit's geometry is 2.72 cm, worse than LoopMap's 2.30.
+  Each backbone's held-out cameras are its own estimates.
+- LoopMap's raw 384 x 512 depth carries vertical bands with a 32 px period, below
+  0.5 % of depth; they are not the adapter's resize.
+- Figures: `e102l_bedroom_{error,render,gaussians}.jpg`,
+  `e102l_ai_00{4_010,5_005}_debug.jpg`.
