@@ -1,0 +1,14 @@
+Déjà View | point splat | 14.503 | 0.353 | 0.801
+Déjà View | initial Gaussians | 16.253 | 0.598 | 0.515
+Déjà View | fitted Gaussians | 19.212 | 0.732 | 0.244
+Déjà View | fitted held-out PSNR per scene {'ai_006_007': 16.78, 'ai_010_007': 18.82, 'ai_044_001': 22.04}
+LoopMap | point splat | 15.245 | 0.386 | 0.765
+LoopMap | initial Gaussians | 17.244 | 0.633 | 0.470
+LoopMap | fitted Gaussians | 20.370 | 0.795 | 0.209
+LoopMap | fitted held-out PSNR per scene {'ai_006_007': 19.39, 'ai_010_007': 18.45, 'ai_044_001': 23.27}
+ai_010_007_cam_00 geometry: {'accuracy_cm': 40.23999915825163, 'completeness_cm': 13.888966561830532, 'chamfer_cm': 27.064482860041082, 'covered': 0.9999643067103384}
+ai_010_007_cam_00 anchored: {'accuracy_cm': 3.135907263105029, 'completeness_cm': 1.163990790291048, 'chamfer_cm': 2.1499490266980383, 'covered': 0.9999645691609977}
+ai_006_007_cam_00 geometry: {'accuracy_cm': 9.640703316576994, 'completeness_cm': 2.4130604448911095, 'chamfer_cm': 6.026881880734052, 'covered': 0.9994068615100361}
+ai_006_007_cam_00 anchored: {'accuracy_cm': 1.6093051438220103, 'completeness_cm': 0.6741623604849137, 'chamfer_cm': 1.141733752153462, 'covered': 0.9977332136558327}
+ai_044_001_cam_00 geometry: {'accuracy_cm': 14.212884322172883, 'completeness_cm': 7.259939435867844, 'chamfer_cm': 10.736411879020363, 'covered': 0.9984809355841102}
+ai_044_001_cam_00 anchored: {'accuracy_cm': 5.602505763184438, 'completeness_cm': 4.1598332108475145, 'chamfer_cm': 4.881169487015976, 'covered': 0.9976292831947594}

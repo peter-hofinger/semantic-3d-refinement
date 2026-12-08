@@ -1,0 +1,30 @@
+# E102n: multi-view silhouette consistency (src/refinement/silhouette.py), dev:
+#   uv run python -m experiments.scripts.e102n_run --cfg configs/silhouette.yaml --splits dev
+# "spec" marks the specification's value, "mine" a choice where it is silent, "dev" a
+# value changed on dev (starting value in brackets; every run tried is in LOG, E102n).
+# gsplat 1.5.3 (Apache-2.0) runs in its own environment:
+#   uv venv --no-config -p 3.10 data/third_party/gsplat/.venv, then uv pip install
+#   --no-config torch==2.4.1 (cu124 index), the gsplat release wheel
+#   gsplat-1.5.3+pt24cu124-cp310, "numpy<2" scipy==1.15.3
+eval: configs/eval_hypersim.yaml   # the scenes' cached inputs: Deja View and SAM 3
+silhouette:
+  stride: 2                # mine: every 2nd pixel is a Gaussian (3.8 M do not fit)
+  depth_tolerance: 0.02    # mine: tau_z of the visibility-gated vote
+  iou_match: 0.25          # mine: IoU floor of the Hungarian remap
+  iou_dropped: 0.05        # mine: below it with every mask, a 3D instance was missed
+  candidates: 8            # mine: ids a point may take, those with most votes
+  vote_floor: 1.0e-3       # mine: logits start at log(votes + this)
+  gamma: 0.5               # dev (1.0, the spec's start): radius gamma d / f, working grid
+  eps2d: 0.1               # dev (0.3, gsplat's default)
+  rasterize_mode: classic  # spec: classic or antialiased
+  opacity_start: 0.9       # spec
+  pose_steps: 25           # spec: 20-25
+  joint_steps: 50          # spec: 40-55
+  lr_pose: 1.0e-4          # dev (1.0e-3): Adam
+  lr_opacity: 0.1          # mine
+  lr_depth: 5.0e-4         # dev (2.0e-3): relative depth
+  lr_logit: 0.1            # mine
+  joint_pose_factor: 0.1   # spec
+  anchor_weight: 100.0     # mine: lambda_d
+  view_batch: 4            # mine: views per render call, gradients summed
+  keep_above: 0.5          # spec

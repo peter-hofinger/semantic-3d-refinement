@@ -35,6 +35,13 @@ it (`surface: pixels`, the default) nothing changes.
 Every variant's `log` holds the refinement's own diagnostics, such as the disagreement
 between overlapping views; it is not a score of the output.
 
+`--dense-ba configs/map_ba.yaml` scores that file's variants instead: `refiner: map_ba`
+runs `refinement.map_ba` up to the variant's `stage` on RoMa v2 matches (cached beside
+the views), with the variant's overrides; its depth and poses replace the backbone's.
+A `dmap` block and `refiner: dmap` run `refinement.dmap` the same way (E102m).
+`refiner: file` scores a saved output, `file` with `{scene}` in its path (E102n).
+The density cut counts the input depth's points, `keep_on: output` the refiner's (E102o).
+
 `uv run python -m src.analysis.scene_eval --cfg configs/eval_hypersim.yaml --splits dev`
 writes `runs/<cfg>-<time>/{run.yaml, results.npz}`; `scene_figures --run` draws it.
 """
@@ -74,6 +81,10 @@ from src.loaders.kitti360.scene import CLASSES as KITTI360
 from src.loaders.kitti360.scene import SKY
 from src.loaders.splits import scene_folders
 from src.loaders.views import Views
+from src.refinement.cameras import Cameras
+from src.refinement.dmap import DMapConfig, DMapScene, Rig, pixel_grid
+from src.refinement.dmap import rays as pinhole_rays
+from src.refinement.map_ba import MapBAConfig, MapScene
 from src.refinement.multiview import (
     RefineConfig,
     Scene,
@@ -84,6 +95,7 @@ from src.refinement.multiview import (
     scene_from_geometry,
     scene_normals,
 )
+from src.refinement.roma_matches import MATCHERS, cached_dense_matches
 from src.segmentation.base import NO_INSTANCE, Segmentation
 from src.segmentation.linked import working_associator
 
@@ -346,11 +358,172 @@ def keep_ids(inputs: SceneInputs, variant: dict) -> np.ndarray:
     return np.full_like(sam3, NO_INSTANCE) if ids is None else ids
 
 
+def map_scene(raw: dict, name: str, inputs: SceneInputs) -> MapScene | None:
+    """Match the scene for MAP BA if the config has `map_ba`, else None."""
+    if "map_ba" not in raw:
+        return None
+    scene = inputs.scene
+    shared = MapScene(
+        MapBAConfig(**raw["map_ba"]),
+        scene.depth,
+        scene.conf,
+        inputs.views.images,
+        Cameras.from_centres(scene.k, scene.rotation, scene.center),
+        Path(raw["root"]) / name / f"romagrid_{raw['backbone']}_{raw['views']}.npz",
+    )
+    print(f"{name} | {shared.record}", flush=True)  # noqa: T201
+    return shared
+
+
+def dmap_scene(raw: dict, name: str, inputs: SceneInputs) -> DMapScene | None:
+    """Match the scene for DMap's solver if the config has `dmap`, else None."""
+    if "dmap" not in raw:
+        return None
+    scene = inputs.scene
+    matcher = raw.get("matcher", "romav2")
+    cache = Path(raw["root"]) / name / f"{MATCHERS[matcher]}_{raw['views']}.npz"
+    matches, seconds = cached_dense_matches(cache, inputs.views.images, matcher)
+    print(f"{name} | {matcher} on all pairs: {seconds:.0f} s", flush=True)  # noqa: T201
+    return DMapScene(
+        DMapConfig(**raw["dmap"]),
+        scene.depth,
+        scene.conf,
+        Cameras.from_centres(scene.k, scene.rotation, scene.center),
+        matches,
+    )
+
+
+def calibrated(scene: Scene, rig: Rig) -> tuple[Scene, dict]:
+    """Return the scene under DMap's cameras, with its rays, and the cameras."""
+    rotation = rig.poses[:, :3, :3].mT
+    centre = -(rotation @ rig.poses[:, :3, 3:])[..., 0]
+    ray = pinhole_rays(pixel_grid(*scene.depth.shape[1:], scene.depth), rig.intr)
+    directions = torch.einsum("vab,hwb->vhwa", rotation, ray)
+    k = torch.zeros_like(scene.k)
+    k[:, 0, 0] = k[:, 1, 1] = rig.intr[0]
+    k[:, 0, 2], k[:, 1, 2], k[:, 2, 2] = rig.intr[1], rig.intr[2], 1
+    new = dataclasses.replace(
+        scene,
+        rays=torch.cat([centre[:, None, None].expand_as(directions), directions], -1),
+        k=k,
+        rotation=rotation,
+        center=centre,
+    )
+    return new, {
+        "intr": rig.intr.cpu().tolist(),
+        "rotation": rotation.cpu().tolist(),
+        "center": centre.cpu().tolist(),
+    }
+
+
+def moved(scene: Scene, cameras: Cameras) -> tuple[Scene, dict]:
+    """Return the scene's pinholes at the new poses, and how far they moved."""
+    rotation, centre = cameras.rotation_centre()
+    turn = rotation @ scene.rotation.mT
+    angle = ((turn.diagonal(dim1=1, dim2=2).sum(1) - 1) / 2).clamp(-1, 1).acos()
+    directions = torch.einsum("vab,vhwb->vhwa", turn, scene.rays[..., 3:])
+    origins = centre[:, None, None].expand_as(directions)
+    new = dataclasses.replace(
+        scene,
+        rays=torch.cat([origins, directions], -1),
+        rotation=rotation,
+        center=centre,
+    )
+    return new, {
+        "pose_translation_mean": float((centre - scene.center).norm(dim=-1).mean()),
+        "pose_rotation_mean_deg": float(angle.rad2deg().mean()),
+        "rotation": rotation.cpu().tolist(),
+        "center": centre.cpu().tolist(),
+    }
+
+
+def filed(
+    inputs: SceneInputs, variant: dict
+) -> tuple[torch.Tensor, Scene, torch.Tensor, dict, float]:
+    """Load a refiner's saved output: depth, moved scene, kept pixels, log, seconds.
+
+    `file` is an npz of E102n; `output` picks its refined cloud (`refined`), the input
+    depth under its pose warm-up (`warm`), the input on its working grid (`working`) or
+    the input under the density cut without ids keeping as many pixels as the refined
+    cloud (`density`, the non-semantic baseline of E86a).
+    """
+    saved = np.load(variant["file"])
+    scene, depth = inputs.scene, inputs.scene.depth
+    kept = np.ones(tuple(depth.shape), dtype=bool)
+    record, seconds = {}, 0.0
+    output = variant["output"]
+    if output in {"refined", "warm"}:
+        name = "world_to_cam" if output == "refined" else "world_to_cam_warm"
+        pose = torch.from_numpy(saved[name]).to(depth)
+        scene, record = moved(scene, Cameras(scene.k, pose))
+        if output == "refined":
+            depth = torch.from_numpy(saved["depth"]).to(depth)
+            kept, seconds = saved["keep"], float(saved["seconds"])
+    elif output == "working":
+        kept = saved["sampled"]
+    else:
+        assert output == "density", variant
+        start = points_from_rays(scene.depth.double(), scene.rays.double())
+        density = instance_voxel_density(
+            start.cpu().numpy(),
+            depth.cpu().numpy(),
+            scene.k.cpu().numpy(),
+            np.full_like(inputs.labels.instance_ids, NO_INSTANCE),
+        )
+        kept = keep_top(ranks(density), float(saved["keep"].mean()))
+    record["kept_share"] = float(kept.mean())
+    return depth, scene, torch.from_numpy(kept), record, seconds
+
+
+def bundled(
+    inputs: SceneInputs, variant: dict, shared: MapScene
+) -> tuple[torch.Tensor, Scene, dict, float]:
+    """Run the variant's bundle adjustment: depth, moved scene, diagnostics, seconds."""
+    cfg = dataclasses.replace(shared.cfg, **variant.get("map_ba", {}))
+    depth, cameras, record = shared.run(variant["stage"], cfg)
+    scene, poses = moved(inputs.scene, cameras)
+    confident = keep_top(ranks(inputs.scene.conf.cpu().numpy()), 0.5)
+    change = (depth.log() - inputs.scene.depth.log()).abs().cpu().numpy()
+    record |= {
+        "abs_log_depth_change_top50": float(change[confident].mean()),
+        "abs_log_depth_change_bottom50": float(change[~confident].mean()),
+    }
+    seconds = record["stage1_s"] + record.get("stage2_s", 0.0)
+    return depth, scene, record | poses, seconds
+
+
+def solved(
+    inputs: SceneInputs, variant: dict, shared: MapScene | DMapScene | None
+) -> tuple[torch.Tensor, Scene, torch.Tensor | None, dict, float]:
+    """Run or load a solver that moves cameras: depth, scene, mask, log, seconds."""
+    if variant["refiner"] == "file":
+        return filed(inputs, variant)
+    if variant["refiner"] == "map_ba":
+        assert isinstance(shared, MapScene), "map_ba variants need a map_ba block"
+        depth, scene, record, seconds = bundled(inputs, variant, shared)
+        return depth, scene, None, record, seconds
+    assert variant["refiner"] == "dmap", variant
+    assert isinstance(shared, DMapScene), "dmap variants need a dmap block"
+    depth, rig, certain, record = shared.run(variant["stage"])
+    scene, cameras = calibrated(inputs.scene, rig)
+    seconds = sum(v for k, v in record.items() if k.endswith("_s"))
+    return depth, scene, certain, record | cameras, seconds
+
+
+def per_scene(variants: list[dict], name: str) -> list[dict]:
+    """Return the variants with `{scene}` in a saved output's path filled in."""
+    return [
+        v | {"file": v["file"].format(scene=name)} if "file" in v else v
+        for v in variants
+    ]
+
+
 def refine_variant(
     inputs: SceneInputs,
     variant: dict,
     base: RefineConfig,
     keep_score: np.ndarray | None = None,
+    shared: MapScene | DMapScene | None = None,
 ) -> tuple[float, dict, np.ndarray, np.ndarray]:
     """Refine (or not) as the variant says: runtime, log, depth and per-pixel points.
 
@@ -358,7 +531,7 @@ def refine_variant(
     """
     scene = inputs.scene
     seconds, log_record = 0.0, {}
-    depth = scene.depth
+    depth, certain = scene.depth, None
     if variant["refiner"] == "joint":
         cfg = dataclasses.replace(base, **variant.get("refine", {}))
         segments = variant_segments(inputs, variant)
@@ -373,19 +546,23 @@ def refine_variant(
             "energy_initial": log[0],
             "energy_final": log[-1],
         }
-    else:
-        assert variant["refiner"] == "none", variant
+    elif variant["refiner"] != "none":
+        depth, scene, certain, log_record, seconds = solved(inputs, variant, shared)
     scale = scene.depth.median()
     matches = find_matches(scene, scale / scene.depth, scale, base.neighbors)
     log_record["disagreement_pct"] = disagreement_pct(depth, scene, matches)
     points = points_from_rays(depth.double(), scene.rays.double()).cpu().numpy()
+    if variant.get("certain"):
+        assert certain is not None, "only fused and saved outputs have a mask"
+        points[~certain.cpu().numpy()] = np.nan
     if "keep" in variant:
         ids = keep_ids(inputs, variant)
         if keep_score is None or variant.get("keep_with") == "density":
-            start = points_from_rays(scene.depth.double(), scene.rays.double())
+            ranked = depth if variant.get("keep_on") == "output" else scene.depth
+            start = points_from_rays(ranked.double(), scene.rays.double())
             density = instance_voxel_density(
                 start.cpu().numpy(),
-                scene.depth.cpu().numpy(),
+                ranked.cpu().numpy(),
                 scene.k.cpu().numpy(),
                 ids,
             )
@@ -422,6 +599,25 @@ def fill_variant(
             raise ValueError(msg)
 
 
+def report_bundle(name: str, variant: str, log: dict, seconds: float) -> None:
+    """Print a bundle adjustment's diagnostics and runtime split; others: nothing."""
+    if "before" not in log:
+        return
+    long = ("solves", "rotation", "center", "before", "after")
+    rest = {k: v for k, v in log.items() if k not in long and not k.endswith("_s")}
+    for when in ("before", "after"):
+        shown = {k: round(v, 3) for k, v in log[when].items()}
+        print(f"{name} | {variant} | {when}: {shown}", flush=True)  # noqa: T201
+    print(f"{name} | {variant} | {rest}", flush=True)  # noqa: T201
+    for block in log["solves"]:
+        values = block["values"]
+        done = {k: block[k] for k in ("block", "iterations", "evaluations", "rejected")}
+        span = f"E {values[0]:.5f} -> {min(values):.5f}"
+        print(f"{name} | {variant} | {done} {span}", flush=True)  # noqa: T201
+    times = {k: round(v, 1) for k, v in log.items() if k.endswith("_s")}
+    print(f"{name} | {variant} | {times}, total {seconds:.1f} s", flush=True)  # noqa: T201
+
+
 def evaluate_scenes(
     raw: dict,
     splits: dict[str, list[str]],
@@ -451,10 +647,11 @@ def evaluate_scenes(
                 scoring = Scoring(
                     inputs.truth, inputs.labels, evaluated, fusion(raw, inputs)
                 )
+                shared = map_scene(raw, name, inputs) or dmap_scene(raw, name, inputs)
                 keep = split in raw["per_scene"]
                 if keep:
                     arrays[f"{name}/labels"] = inputs.labels.instance_ids
-                for i, variant in enumerate(raw["variants"]):
+                for i, variant in enumerate(per_scene(raw["variants"], name)):
                     score_file = (
                         Path(raw["root"])
                         / name
@@ -464,13 +661,18 @@ def evaluate_scenes(
                         np.load(score_file)["keep"] if "keep_by" in variant else None
                     )
                     seconds, log, depth, points = refine_variant(
-                        inputs, variant, base, keep_score
+                        inputs, variant, base, keep_score, shared
                     )
                     if keep:
                         arrays[f"{name}/{i}"] = depth.astype(np.float32)
                         arrays[f"{name}/{i}/kept"] = np.isfinite(points).all(-1)
                     scores[name, variants[i]] = {"refinement_s": seconds}
                     logs[name, variants[i]] = log
+                    report_bundle(name, variants[i], log, seconds)
+                    if variant["refiner"] == "dmap":
+                        skip = ("rotation", "center")
+                        shown = {k: v for k, v in log.items() if k not in skip}
+                        print(f"{name} | {variants[i]} | {shown}", flush=True)  # noqa: T201
                     jobs[name, i] = pool.submit(score, scoring, points)
         for (name, i), job in jobs.items():
             result = job.result()
@@ -517,9 +719,14 @@ def main() -> None:
     parser.add_argument(
         "--splits", nargs="+", default=["dev"], help="dev val test stress"
     )
+    parser.add_argument(
+        "--dense-ba", type=Path, help="score this file's bundle adjustment variants"
+    )
     args = parser.parse_args()
     cfg_path: Path = args.cfg
     raw = yaml.safe_load(cfg_path.read_text())
+    if args.dense_ba:
+        raw |= yaml.safe_load(args.dense_ba.read_text())
     refine_raw = yaml.safe_load(Path(raw["refine"]).read_text())
     base = RefineConfig(**refine_raw["refine"])
     cuda = base.device == "cuda" and torch.cuda.is_available()
@@ -527,7 +734,8 @@ def main() -> None:
     evaluated = list(VOCABULARIES[raw["vocabulary"]])
     splits = split_scenes(raw, args.splits)
 
-    out = Path(raw["output_dir"]) / f"{cfg_path.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
+    stem = args.dense_ba.stem if args.dense_ba else cfg_path.stem
+    out = Path(raw["output_dir"]) / f"{stem}-{time.strftime('%Y%m%d-%H%M%S')}"
     out.mkdir(parents=True)
     scores, logs, arrays = evaluate_scenes(raw, splits, base, evaluated)
     summary = {

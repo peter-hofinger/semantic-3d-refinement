@@ -1,0 +1,16 @@
+# E102m: configs/eval_hypersim.yaml's protocol with VGGT-Omega's geometry (`python -m
+# src.backbone.vggt_omega <scene>/views_n20_uniform_504.npz` first). The DSINE normals
+# are the cached ones, predicted with Deja View's intrinsics.
+output_dir: runs
+root: data/processed/hypersim
+dataset: configs/hypersim.yaml       # the scenes of each split
+aggregated: [dev, val, test]         # splits that get a split aggregate
+per_scene: [dev, val, stress]        # splits that also keep per-scene scores
+views: views_n20_uniform_504
+backbone: vggtomega
+segmentation: sam3image-nyu40-t0.3
+vocabulary: hypersim   # evaluated classes: the dataset's full label set, all 40 NYU40 classes
+refine: configs/refine.yaml          # the refined variant: every weight 1 but λ_n (E40, E21a)
+variants:
+  - name: VGGT-Omega
+    refiner: none

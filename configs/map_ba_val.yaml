@@ -1,0 +1,44 @@
+# configs/map_ba.yaml on val. `root` holds the standard preprocessed val scenes, here
+# as links to a teammate's bit-identical caches, so that the match caches are written
+# to our own folders.
+#   uv run python -m src.analysis.scene_eval --cfg configs/eval_hypersim.yaml \
+#       --splits val --dense-ba configs/map_ba_val.yaml
+root: data/processed/hypersim_val
+map_ba:
+  covis_min: 0.10          # keep a pair if either direction's covisible share reaches it
+  covis_depth: 0.10        # relative depth agreement that counts as covisible
+  stride: 2                # every second pixel of both axes is a match's source
+  overlap_min: 0.5         # RoMa overlap, both directions
+  cycle_px: 1.5            # forward-backward error, image pixels
+  precision_min: 0.1       # clamp of the precision's eigenvalues, 1 / px^2
+  precision_max: 10.0
+  c_reproj: 3.0            # Cauchy scales, in standard deviations
+  c_depth: 3.0
+  sigma_depth: 0.02        # log-depth agreement of a match
+  sigma_prior: 0.08        # residual at mean confidence
+  sigma_smooth: 0.005      # residual step between same-colour neighbours
+  sigma_image: 0.05        # colour difference that still counts as the same
+  sigma_pose: 0.2
+  sigma_scale: 0.1
+  confidence_min: 0.1      # clamp of confidence over its view's mean
+  confidence_max: 10.0
+  delta_max: 2.0           # a trial step beyond this is rejected
+  behind_max: 0.01         # ... or with more of the matches behind their camera
+  stage1_iters: 50
+  stage1_history: 20
+  depth_iters: 40
+  depth_history: 10
+  pose_iters: 20
+  pose_history: 20
+  cycles: 2
+  tolerance_grad: 1.0e-9
+  tolerance_change: 1.0e-12
+variants:
+  - name: Déjà View (all pixels)
+    refiner: none
+  - name: Stage 1 - pose and scale
+    refiner: map_ba
+    stage: 1
+  - name: MAP BA
+    refiner: map_ba
+    stage: 2

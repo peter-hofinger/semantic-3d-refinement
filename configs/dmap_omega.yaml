@@ -1,0 +1,47 @@
+# E102m rerun: configs/dmap.yaml, settings unchanged, on RoMa-Omega's matches (dev):
+#   scene_eval --cfg configs/eval_vggtomega.yaml --splits dev --dense-ba configs/dmap_omega.yaml
+matcher: romaomega
+dmap:
+  edges: 16                # paper: 8-16 targets per view; mine: the upper end
+  seed: 0                  # mine: of the edge sampling
+  confidence_min: 0.0      # paper: no match filtering; dmap_w05.yaml sets 0.5
+  stride: 4                # paper: pose BA on stride-4 pixels
+  cauchy_px: 2.0           # paper
+  prior_weight: 1.0        # paper: lambda_p
+  prior_scale: 0.3         # mine: App. C's Cauchy scale, for the BA's prior too
+  iterations: 20           # paper
+  candidate_share: 0.01    # paper: App. C
+  candidate_gate: 0.05     # paper
+  edge_gate: 0.02          # paper
+  grazing_cos: 0.1         # mine
+  newton_steps: 4          # paper
+  converged: 0.002         # mine
+  gate_sigmas: 3.0         # paper: eq. 5
+  gate_floor: 0.002        # paper
+  gate_min: 0.05           # paper
+  gate_max: 0.25           # paper
+  votes: 4                 # paper
+  sigma_ratio: 2.0         # paper
+  sigma_fuse: 5.0e-4       # paper
+  rescue_steps: 96         # paper
+  rescue_factor: 1.35      # paper
+  rescue_gate: 0.02        # paper
+  rescue_max: 0.3          # paper
+  visibility_gate: 0.01    # paper
+  reliable_sigma: 0.01     # paper
+variants:
+  - name: start (all pixels)
+    refiner: none
+  - name: DMap pose BA
+    refiner: dmap
+    stage: pose
+  - name: DMap direct BA
+    refiner: dmap
+    stage: direct
+  - name: DMap fusion
+    refiner: dmap
+    stage: fused
+  - name: DMap fusion, finite sigma
+    refiner: dmap
+    stage: fused
+    certain: true

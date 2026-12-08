@@ -1,0 +1,34 @@
+# E102l: configs/eval_hypersim.yaml's protocol with LoopMap's geometry in place of Deja
+# View's (`python -m src.backbone.loopmap <scene>/views_n20_uniform_504.npz` first), and
+# E86a's training-free cut and tangent refiner at their Deja View settings. The DSINE
+# normals are the cached ones, predicted with Deja View's intrinsics.
+output_dir: runs
+root: data/processed/hypersim
+dataset: configs/hypersim.yaml       # the scenes of each split
+aggregated: [dev, val, test]         # splits that get a split aggregate
+per_scene: [dev, val, stress]        # splits that also keep per-scene scores
+views: views_n20_uniform_504
+backbone: loopmap
+segmentation: sam3image-nyu40-t0.3
+vocabulary: hypersim   # evaluated classes: the dataset's full label set, all 40 NYU40 classes
+refine: configs/refine.yaml          # the refined variant: every weight 1 but λ_n (E40, E21a)
+variants:
+  - name: LoopMap
+    refiner: none
+  - name: LoopMap, kept 0.5, none
+    refiner: none
+    keep: 0.5
+    keep_segments: none
+  - name: tangent 4e-2
+    refiner: joint
+    refine: {lambda_n: 0.0, lambda_t: 4.0e-2}
+  - name: tangent 4e-2, kept 0.5, none
+    refiner: joint
+    refine: {lambda_n: 0.0, lambda_t: 4.0e-2}
+    keep: 0.5
+    keep_segments: none
+  - name: tangent 4e-2, kept 0.5, SAM 3
+    refiner: joint
+    refine: {lambda_n: 0.0, lambda_t: 4.0e-2}
+    keep: 0.5
+    keep_segments: sam3
