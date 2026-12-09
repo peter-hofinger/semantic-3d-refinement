@@ -11570,3 +11570,55 @@ reproduces at 2.62. Chamfer in cm, one Sim(3) per output, table and figures by
   uncut, 0.92 / 0.94 at q 0.7.
 - **Not adopted** (Peter, 08.12.): the clouds are not good enough to justify stacking the
   two methods.
+
+## E120a: F-score, normal consistency and pose AUC in the evaluation (issue #120, 08.12.)
+
+Chamfer alone mixes floaters, lost coverage and a better global fit (#119). Added keys
+next to the existing ones, which are unchanged: precision, recall and F-score at 1, 2,
+5 and 10 cm (Knapitsch et al. 2017); normal consistency, mean |n . n'| over the
+nearest-neighbour pairs both ways, with each cloud's normals from its own per-view
+point map (one-pixel central differences, so the same stencil for every method); pose
+AUC@3 and @30 over all view pairs as VGGT and Deja View report it (max of relative
+rotation and translation-direction angle), which needs no alignment. F@5 cm, NC and
+AUC@3 join the headline. Tests: identity gives 1, a 3 cm shift gives precision 0 at
+2 cm and 1 at 5 cm, a 30 degree tilt gives NC = cos 30, a similarity of the poses keeps
+AUC 1, one view turned by 1.5 degrees gives AUC@3 = 2.6 / 3.
+
+**Hypothesis:** dev's Chamfer is unchanged to the printed digit (the eval only gains
+keys), and the new keys order Deja View and E102i as Chamfer does. Refuted if Chamfer
+moves or a new key says the opposite.
+
+Run `runs/map_ba-20261208-222533` (3080, `configs/map_ba.yaml`, dev, dirty tree on
+29bdff4 with this change): **holds for Chamfer and the headline keys.**
+
+| dev, 3 scenes | Chamfer cm | F@5 cm | P@5 / R@5 | NC | AUC@3 | AUC@30 |
+|---|---|---|---|---|---|---|
+| Deja View | 3.500 | 0.825 | 0.763 / 0.912 | 0.898 | 0.939 | 0.993 |
+| stage 1 | 3.441 | 0.832 | 0.780 / 0.897 | 0.900 | 0.970 | 0.997 |
+| E102i (stage 2) | 2.623 | 0.860 | 0.832 / 0.892 | 0.910 | 0.971 | 0.997 |
+
+- Chamfer reproduces E102i's entry exactly (3.500, 3.441, 2.623; bedroom 1.846 / 1.650 /
+  1.454).
+- Stage 1 brings the whole pose gain (AUC@3 0.939 -> 0.970); stage 2 adds the surface
+  gain (F@5 +0.028, NC +0.010) at the same AUC.
+- **Partly refuted on recall:** E102i's gain at 5 cm is precision (0.763 -> 0.832, fewer
+  points far off the surface); recall falls slightly (0.912 -> 0.892), so a little GT
+  surface loses its nearest point within 5 cm. Completeness, a mean, still improves
+  (2.32 -> 2.13 cm). AUC@30 is saturated (0.993) as #119 expected.
+- Per scene the new keys agree with Chamfer on all three: F@5 0.934 -> 0.965 (bedroom),
+  0.950 -> 0.974 (ai_010_007), 0.590 -> 0.640 (ai_044_001).
+- RoMa v2 runs on the 3080 (10 GB) with the strip-wise correlation: 107-157 s per scene
+  for matching, as on Peter's machine.
+
+Val (`runs/map_ba-20261209-001102`, 11 scenes, same setting): Chamfer reproduces E102i's
+val entry (5.102 / 5.089 / 4.178).
+
+| val, 11 scenes | Chamfer mean / median cm | F@5 cm (P / R) | NC | AUC@3 / @30 |
+|---|---|---|---|---|
+| Deja View | 5.102 / 2.610 | 0.760 (0.695 / 0.848) | 0.852 | 0.963 / 0.996 |
+| stage 1 | 5.089 / 2.614 | 0.761 (0.702 / 0.838) | 0.851 | 0.979 / 0.997 |
+| E102i | 4.178 / 2.199 | 0.806 (0.770 / 0.851) | 0.861 | 0.981 / 0.998 |
+
+- Per scene, E102i against Deja View: Chamfer lower on 10 of 11, F@5 higher on 10, NC on
+  9, AUC@3 on all 11. On val recall does not fall (0.848 -> 0.851); the gain at 5 cm is
+  precision (0.695 -> 0.770).

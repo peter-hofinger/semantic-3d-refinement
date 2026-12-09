@@ -16,10 +16,17 @@ overlap in the pixels, over all views, that carry both ids.
   CUT3R add ICP, whose radius would be one more number to choose).
 - Surface (7-Scenes / NRGBD protocol of CUT3R, π³, VGGT): accuracy is the mean and
   median distance of each output point to the nearest ground-truth point,
-  completeness the other way round, Chamfer the mean of the two. Per class, accuracy
-  takes the output points of the pixels whose ground truth has the class, completeness
-  the ground-truth points of the class. Nothing is capped: an outlier counts with its
-  full distance.
+  completeness the other way round, Chamfer the mean of the two. Precision and recall
+  at tau are the shares of output and ground-truth points within tau of the other
+  cloud, F-score their harmonic mean (Knapitsch et al. 2017), at 1, 2, 5 and 10 cm:
+  precision falls with floaters, recall with lost coverage, where a mean distance mixes
+  both. Normal consistency is the mean |n . n'| over the same nearest-neighbour pairs,
+  both directions averaged (Spann3R, CUT3R, π³); each cloud's normals come from its own
+  per-view point map, the cross product of the central differences across the pixel
+  grid, so the neighbourhood is the same one pixel for every method and density.
+  Per class, accuracy takes the output points of the pixels whose ground truth has
+  the class, completeness the ground-truth points of the class. Nothing is capped: an
+  outlier counts with its full distance.
 - Labels are scored per ground-truth point on the output's label of the same pixel,
   so they measure the segmentation, not where its points landed. Pixels whose
   ground truth is unlabeled or of a class outside the evaluation are void.
@@ -85,6 +92,8 @@ BACKGROUND = ("wall", "floor", "ceiling")  # no instances in Hypersim: one segme
 PQ_IOU = 0.5  # PQ's matching threshold, part of its definition
 AP_IOUS = np.arange(0.5, 0.951, 0.05)  # AP averages over these
 AP_IOU_25 = 0.25
+TAUS_CM = (1, 2, 5, 10)  # precision / recall / F-score thresholds
+AUC_DEG = (3, 30)  # pose AUC thresholds (VGGT, Deja View)
 OBJECT = "object"  # the one class of class-agnostic AP
 
 
@@ -191,15 +200,103 @@ def umeyama_torch(source: Tensor, target: Tensor) -> tuple[Tensor, Tensor, Tenso
     return scale, rotation, t
 
 
-def nearest_distances(points: np.ndarray, queries: np.ndarray) -> np.ndarray:
-    """Distance of each query to its nearest point.
+def nearest(points: np.ndarray, queries: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Distance of each query to its nearest point, and that point's index.
 
     Sliding-midpoint splits, not cKDTree's default median ones: the distances are the
     same, but on a scene's axis-aligned walls and floors far-off queries took a median
     tree over 100 times as long (154 s against 1.4 s on ai_047_009).
     """
     tree = cKDTree(points, balanced_tree=False, compact_nodes=False)
-    return tree.query(queries, workers=-1)[0]
+    return tree.query(queries, workers=-1)
+
+
+def nearest_distances(points: np.ndarray, queries: np.ndarray) -> np.ndarray:
+    """Distance of each query to its nearest point."""
+    return nearest(points, queries)[0]
+
+
+def threshold_scores(acc: np.ndarray, comp: np.ndarray) -> dict[str, float]:
+    """Precision, recall and F-score at each of TAUS_CM, from distances in m."""
+    out = {}
+    for tau in TAUS_CM:
+        p = float((acc < tau / 100).mean()) if len(acc) else 0.0
+        r = float((comp < tau / 100).mean())
+        out[f"precision_{tau}cm"], out[f"recall_{tau}cm"] = p, r
+        out[f"fscore_{tau}cm"] = 2 * p * r / (p + r) if p + r > 0 else 0.0
+    return out
+
+
+def grid_normals(points: np.ndarray) -> np.ndarray:
+    """Return unit normals (V, H, W, 3) of point maps (V, H, W, 3), NaN if undefined.
+
+    Cross product of the central differences along x and y; NaN on the border, next to
+    a missing point and where the two differences are parallel.
+    """
+    assert points.ndim == 4 and points.shape[-1] == 3, points.shape  # noqa: PLR2004
+    normals = np.full(points.shape, np.nan)
+    dx = points[:, 1:-1, 2:] - points[:, 1:-1, :-2]
+    dy = points[:, 2:, 1:-1] - points[:, :-2, 1:-1]
+    n = np.cross(dx, dy)
+    norm = np.linalg.norm(n, axis=-1, keepdims=True)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        normals[:, 1:-1, 1:-1] = np.where(norm > 0, n / norm, np.nan)
+    return normals
+
+
+def normal_consistency(
+    pred: tuple[np.ndarray, np.ndarray],
+    truth: tuple[np.ndarray, np.ndarray],
+    pairs: tuple[np.ndarray, np.ndarray],
+) -> float:
+    """Mean |n . n'| over nearest-neighbour pairs, each direction, then their mean.
+
+    pred and truth: points (N, 3) and normals (N, 3); pairs: the nearest truth index of
+    each pred point and the nearest pred index of each truth point. Pairs with a NaN
+    normal on either side are left out.
+    """
+    (_, n_pred), (_, n_true) = pred, truth
+    to_truth, to_pred = pairs
+    sides = []
+    for a, b in ((n_pred, n_true[to_truth]), (n_true, n_pred[to_pred])):
+        dots = np.abs((a * b).sum(-1))
+        dots = dots[np.isfinite(dots)]
+        sides.append(float(dots.mean()) if len(dots) else float("nan"))
+    return (sides[0] + sides[1]) / 2
+
+
+def relative_angles(cam_to_world: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Relative rotation (P, 3, 3) and translation (P, 3) of every view pair i < j."""
+    world_to_cam = np.linalg.inv(cam_to_world)
+    i, j = np.triu_indices(len(cam_to_world), 1)
+    rel = world_to_cam[j] @ cam_to_world[i]
+    return rel[:, :3, :3], rel[:, :3, 3]
+
+
+def pose_auc(pred: np.ndarray, truth: np.ndarray) -> dict[str, float]:
+    """Pose AUC at each of AUC_DEG between camera-to-world poses (V, 4, 4), in [0, 1].
+
+    VGGT's protocol, which Deja View reports: per view pair, the error is the larger
+    of the relative rotation's angle and the angle between the relative translations'
+    directions (sign-agnostic); AUC@T is the mean over t = 1..T degrees of the share of
+    pairs with error below t. Invariant to a similarity of either set of poses.
+    """
+    assert pred.shape == truth.shape and pred.shape[1:] == (4, 4), pred.shape
+    r_pred, t_pred = relative_angles(pred.astype(np.float64))
+    r_true, t_true = relative_angles(truth.astype(np.float64))
+    turn = np.einsum("pba,pbc->pac", r_pred, r_true)
+    cos_r = (np.trace(turn, axis1=1, axis2=2) - 1) / 2
+    rot = np.degrees(np.arccos(np.clip(cos_r, -1, 1)))
+    unit = np.linalg.norm(t_pred, axis=-1) * np.linalg.norm(t_true, axis=-1)
+    cos_t = np.abs((t_pred * t_true).sum(-1)) / np.maximum(unit, 1e-12)
+    trans = np.degrees(np.arccos(np.clip(cos_t, 0, 1)))
+    err = np.maximum(rot, trans)
+    out = {}
+    for limit in AUC_DEG:
+        out[f"pose_auc_{limit}"] = float(
+            np.mean([(err < t).mean() for t in range(1, limit + 1)])
+        )
+    return out
 
 
 def surface_scores(acc: np.ndarray, comp: np.ndarray) -> dict[str, float]:
@@ -306,15 +403,31 @@ def surface_metrics(
     assert pred.shape == truth.points.shape, (pred.shape, truth.points.shape)
     found = np.isfinite(pred).all(1)
     acc = np.full(len(pred), np.nan)
-    acc[found] = nearest_distances(truth.points, pred[found])
-    comp = nearest_distances(pred[found], truth.points)
+    acc[found], to_truth = nearest(truth.points, pred[found])
+    comp, to_pred = nearest(pred[found], truth.points)
     index = class_index(truth.instance, truth.classes, evaluated)
     per_class = {
         c: surface_scores(acc[found & (index == i)], comp[index == i])
         for i, c in enumerate(evaluated)
         if (index == i).any()
     }
-    return surface_scores(acc[found], comp) | {"surface_per_class": per_class}
+    out = surface_scores(acc[found], comp) | threshold_scores(acc[found], comp)
+    if truth.pixels is not None:
+        n_pred, n_true = (
+            grid_normals(on_grid(p, truth.pixels))[truth.pixels]
+            for p in (pred, truth.points)
+        )
+        out["normal_consistency"] = normal_consistency(
+            (pred[found], n_pred[found]), (truth.points, n_true), (to_truth, to_pred)
+        )
+    return out | {"surface_per_class": per_class}
+
+
+def on_grid(points: np.ndarray, pixels: np.ndarray) -> np.ndarray:
+    """Return points (N, 3) of the True pixels of (V, H, W) as a map, NaN elsewhere."""
+    grid = np.full((*pixels.shape, 3), np.nan)
+    grid[pixels] = points
+    return grid
 
 
 def segments(
