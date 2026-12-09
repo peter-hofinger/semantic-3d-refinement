@@ -11622,3 +11622,35 @@ val entry (5.102 / 5.089 / 4.178).
 - Per scene, E102i against Deja View: Chamfer lower on 10 of 11, F@5 higher on 10, NC on
   9, AUC@3 on all 11. On val recall does not fall (0.848 -> 0.851); the gain at 5 cm is
   precision (0.695 -> 0.770).
+
+## E123a: the MAP BA's gain on the bedroom, as pictures (issue #123, 08.12.)
+
+For the midterm: show the gain, not only the number. Deja View against E102i
+(`configs/map_ba.yaml`, stage 2) on the bedroom, both aligned as the eval aligns them
+(`experiments/scripts/e123a_bedroom_figures.py`, Mac CPU, cached RoMa v2 matches).
+
+**Hypothesis:** the views' copies of a wall, offset from each other in Deja View's
+output, move together: the wall gets thinner. Measured on the door wall: its plane
+fitted (RANSAC, 1 cm) to view 6's GT wall points, every pixel of every view whose GT
+is wall within 1 cm of it (538282 points), the offset of each output point from the
+plane. Refuted if the interquartile range of the offsets does not fall.
+
+**Holds.**
+
+| bedroom, door wall | median offset cm | IQR cm | std of the 20 views' mean offsets cm |
+|---|---|---|---|
+| Deja View | -2.27 | 3.28 | 1.48 |
+| E102i | -2.27 | 1.43 | 0.99 |
+
+- The wall is 2.3 times thinner. Seen from above (`figures/e123a_bedroom_wall.jpg`, a
+  10 cm high band), Deja View's views are separate layers fanned over about 10 cm, some
+  tilted against the wall; E102i's lie in one band about 2 cm thick.
+- The median offset is the same for both (-2.27 cm): a shift of the whole wall that the
+  all-pixel alignment leaves, not a layer. A bump near the wall's left end (0.7-1.1 m
+  along it) stays in both.
+- The std of the offsets (17 cm for both) is dominated by the few wall pixels whose
+  points land far off; the IQR is the measure.
+- Error maps (`figures/e123a_bedroom_errors.jpg`, views 18, 0, 12, 6, one 0-10 cm scale):
+  the walls darken most in view 6 (back wall from about 8 cm to 2 cm) and view 12 (back
+  wall); view 0's mirror wall keeps its error, as do the bed's iron frame and the
+  object edges.
