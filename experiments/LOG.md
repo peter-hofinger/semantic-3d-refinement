@@ -11654,3 +11654,65 @@ plane. Refuted if the interquartile range of the offsets does not fall.
   the walls darken most in view 6 (back wall from about 8 cm to 2 cm) and view 12 (back
   wall); view 0's mirror wall keeps its error, as do the bed's iron frame and the
   object edges.
+
+## E122a: Deja View against the MAP BA on HiRoom, held out (issue #122, 08.12.)
+
+Hypersim is in Deja View's and RoMa v2's training (#119); HiRoom (DA3-BENCH, 30 synthetic
+rooms) is in no published training list of either. `hiroom-prepare` (new): up to 20
+views per room uniformly over the numeric view order (rooms have 10 to 23, so most keep
+all), 1024 px squares resized to 504 px, GT depth nearest under each pixel centre,
+DA3's aliasing mask left without GT. Format checked by reprojection (0.05 % median depth
+error, OpenCV world-to-camera). `experiments/scripts/e122a_heldout_eval.py` runs
+`configs/map_ba.yaml` unchanged (chosen on Hypersim dev, nothing tuned here) and scores
+as the eval does, label scores left out.
+
+**Hypothesis:** the MAP BA's mean Chamfer is below Deja View's, and lower on most rooms.
+Refuted if the mean is not lower or it is lower on fewer than 20 of 30.
+
+Run `runs/e122a_hiroom-20261208-233556` (3080, dirty tree on 3bac80e): **holds.**
+
+| HiRoom, 30 rooms | Chamfer mean / median cm | acc / comp cm | F@5 cm (P / R) | NC | AUC@3 / @30 |
+|---|---|---|---|---|---|
+| Deja View | 1.995 / 1.273 | 2.41 / 1.58 | 0.919 (0.900 / 0.940) | 0.898 | 0.827 / 0.979 |
+| stage 1 | 1.958 / 1.242 | 2.33 / 1.59 | 0.922 (0.906 / 0.939) | 0.899 | 0.849 / 0.982 |
+| E102i | 1.876 / 1.161 | 2.18 / 1.57 | 0.924 (0.911 / 0.939) | 0.905 | 0.852 / 0.982 |
+
+- Per room, E102i minus Deja View: Chamfer lower on 25 of 30 (sign test, two-sided
+  p = 0.0003), mean -0.12 cm, median -0.16, std 0.26, best -0.48 (828750, 1.46 -> 0.99).
+  F@5 higher on 22, NC on 24, AUC@3 on 19.
+- Smaller than on Hypersim (-6 % against -18 % on val): Deja View is already better here
+  (median 1.27 cm), and the gain is again mostly accuracy (2.41 -> 2.18), recall flat.
+- One room gets clearly worse: 828815 (1.78 -> 2.82), the room whose GT reaches 24 m
+  (through an opening). Not investigated yet. Without it the mean change is -0.16.
+- 828745 sits at 7.95 cm for both; Deja View fails there and the BA cannot repair it.
+
+## E122b: Deja View against the MAP BA on NRGBD, held out (issue #122, 09.12.)
+
+As E122a, on NRGBD (Azinovic et al. 2022): 9 rendered BlendSwap rooms, in no published
+training list. `nrgbd-prepare` (new): 20 frames uniformly over each trajectory (395 to
+1676 frames), 640 x 480 resized to 504 x 378, noise-free GT depth (`depth/`, mm),
+OpenGL camera-to-world poses flipped to OpenCV (checked by reprojection: 0.04 % median
+depth error, 6.9 % without the flip). `configs/map_ba.yaml` unchanged.
+
+**Hypothesis:** as E122a. Refuted if the mean Chamfer is not lower or it is lower on
+fewer than 6 of 9.
+
+Run `runs/e122b_nrgbd-20261208-235941` (3080, dirty tree on b1b3ed4): **holds at the
+edge; the clear gain is in the poses.**
+
+| NRGBD, 9 rooms | Chamfer mean / median cm | acc / comp cm | F@5 cm (P / R) | NC | AUC@3 / @30 |
+|---|---|---|---|---|---|
+| Deja View | 2.030 / 1.186 | 2.25 / 1.81 | 0.919 (0.896 / 0.945) | 0.879 | 0.917 / 0.991 |
+| stage 1 | 2.008 / 1.161 | 2.20 / 1.81 | 0.921 (0.898 / 0.948) | 0.881 | 0.950 / 0.994 |
+| E102i | 1.938 / 1.052 | 2.06 / 1.82 | 0.921 (0.904 / 0.940) | 0.887 | 0.957 / 0.995 |
+
+- Chamfer lower on 6 of 9 (sign test p = 0.51, not significant), mean -0.09 cm, median
+  -0.11, worst +0.13 (breakfast_room 4.35 -> 4.48), best -0.27 (staircase 1.48 ->
+  1.21), then grey_white_room -0.24, complete_kitchen -0.22, whiteroom -0.17.
+- AUC@3 higher on all 9 (p = 0.004): 0.917 -> 0.957, most in green_room (0.81 -> 0.91)
+  and morning_apartment (0.84 -> 0.94), whose Chamfer does not follow (4.94 -> 5.00,
+  1.15 -> 1.18). Better poses do not always give a better cloud.
+- As on HiRoom the gain is accuracy (2.25 -> 2.06) with recall flat or slightly lower
+  (0.945 -> 0.940).
+- The two rooms Deja View does worst on (breakfast_room 4.35, green_room 4.94) are the
+  two it does not improve.
