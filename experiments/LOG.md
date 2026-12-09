@@ -11716,3 +11716,30 @@ edge; the clear gain is in the poses.**
   (0.945 -> 0.940).
 - The two rooms Deja View does worst on (breakfast_room 4.35, green_room 4.94) are the
   two it does not improve.
+
+## E121a: Deja View against the MAP BA on SAGE-10k's val rooms (issue #121, 09.12.)
+
+SAGE-10k (E108a, 10 val rooms rendered by us) is in no published training list; its
+objects are TRELLIS assets, which Deja View trains on, so it is unseen rooms with
+related assets (#119). `scene_eval --cfg configs/eval_sage.yaml --splits val --dense-ba
+configs/map_ba.yaml`, the setting chosen on Hypersim dev, nothing tuned on SAGE.
+
+**Hypothesis:** the MAP BA's mean Chamfer is below Deja View's and lower on at least 7
+of 10 rooms. Refuted if not.
+
+Run `runs/map_ba-20261208-235946` (3080, dirty tree on 3bac80e): **holds.**
+
+| SAGE val, 10 rooms | Chamfer mean / median cm | acc / comp cm | F@5 cm (P / R) | NC | AUC@3 / @30 |
+|---|---|---|---|---|---|
+| Deja View | 1.393 / 0.859 | 1.66 / 1.13 | 0.961 (0.953 / 0.969) | 0.904 | 0.431 / 0.921 |
+| stage 1 | 1.356 / 0.823 | 1.57 / 1.14 | 0.961 (0.954 / 0.968) | 0.908 | 0.537 / 0.937 |
+| E102i | 1.274 / 0.746 | 1.41 / 1.13 | 0.964 (0.958 / 0.970) | 0.910 | 0.558 / 0.941 |
+
+- Per room, E102i minus Deja View: Chamfer lower on 9 of 10 (p = 0.02), mean -0.12 cm,
+  median -0.14; two of the nine are lower by under 0.01 (981d1abe, bdcc1158), one is
+  higher (8c56be39, 2.00 -> 2.05). F@5 and NC higher on 8, AUC@3 on all 10 (p = 0.002).
+- Deja View's 1.39 cm reproduces E108a's SAGE number.
+- AUC@3 is low for both (0.43 / 0.56) against Hypersim's 0.94, cause not checked (a
+  short baseline between SAGE's rendered cameras would make the translation's direction
+  ill-defined); AUC@30 (0.92 / 0.94) moves the same way.
+- Again the gain is accuracy (1.66 -> 1.41), completeness flat.
