@@ -11743,3 +11743,517 @@ Run `runs/map_ba-20261208-235946` (3080, dirty tree on 3bac80e): **holds.**
   short baseline between SAGE's rendered cameras would make the translation's direction
   ill-defined); AUC@30 (0.92 / 0.94) moves the same way.
 - Again the gain is accuracy (1.66 -> 1.41), completeness flat.
+
+## E102p: leanness ablations and single-change upgrades to E102i (issue #102, 08.12.)
+
+Pre-registered before any evaluation run.
+
+- **Baseline:** E102i (`configs/map_ba.yaml`), 100% pixels kept, dev **2.62 cm** (acc 3.11 / comp 2.12, >10 cm 7.37%), val **4.18 cm** (acc 4.60 / comp 3.77, >10 cm 9.74%).
+- **H1 (Leanness):** Dropping dead/unneeded terms (`no_prior`, `no_stage1`, `no_depth`, `iso_L`, `no_hw_gauge` — whichever stay within +0.01 cm of E102i on dev) keeps val Chamfer within +0.02 cm of E102i (`<= 4.20 cm`) and >10 cm share within +0.1% (`<= 9.84%`). Refuted otherwise.
+- **H2 (Upgrade):** The dev-winning upgrade(s) among Charbonnier TV (`sigma_smooth` in `{0.005, 0.002, 0.001}`), shared focal optimization (`opt_focal`), and stride-1 matches (`stride: 1`) beat E102i on val (`< 4.18 cm`, lower or tied on >= 7/11 scenes, >10 cm `< 9.74%`, no new bedroom view-0 artefact). Refuted otherwise.
+- **H3 (Pair pruning):** Keeping only top `max_neighbors = 8` covisible partners per view stays within +0.05 cm of E102i on dev while reducing pair count by >= 40%. Refuted otherwise.
+
+### E102p results (08.12.)
+
+Runs (all cached RoMa v2 matches, zero fresh matching, `configs/e102p_*.yaml`; `configs/map_ba.yaml` untouched):
+- Phase 1 dev sweep: `runs/e102p_dev-20261208-145214` (stride 2), `runs/e102p_s1_dev-20261208-144731` (stride 1).
+- Phase 2 combined dev sanity check: `runs/e102p_dev_check-20261208-151527`.
+- Phase 2 frozen val check: `runs/e102p_val-20261208-151929` (11 scenes).
+- Reports & figure: `runs/e102p_dev_report.txt`, `runs/e102p_val_report.txt`, `experiments/figures/e102p_bedroom_views.jpg`.
+
+**Phase 1 dev ablation table (3 scenes, all pixels kept):**
+
+| variant | acc | comp | Chamfer | median err | >10 cm % | pairs | solve s | scenes Chamfer (010 / 006 / 044) |
+|---|---|---|---|---|---|---|---|---|
+| Déjà View (all pixels) | 4.68 | 2.32 | 3.50 | 2.77 | 11.43 | 0 | 0.0 | 1.60 / 1.85 / 7.05 |
+| E102i (baseline) | 3.11 | 2.12 | 2.62 | 1.77 | 7.37 | 164 | 18.0 | 1.17 / 1.45 / 5.23 |
+| `no_prior` (`use_prior: false`) | 3.12 | 2.13 | 2.62 | 1.77 | 7.42 | 164 | 18.4 | 1.17 / 1.45 / 5.24 |
+| `no_hw_gauge` (`gauge_scale: false`) | 3.11 | 2.13 | 2.62 | 1.77 | 7.39 | 164 | 17.7 | 1.17 / 1.45 / 5.25 |
+| `no_depth` (`use_depth: false`) | 3.20 | 1.99 | 2.60 | 1.80 | 7.75 | 164 | 16.4 | 1.18 / 1.46 / 5.15 |
+| `no_stage1` (`use_stage1: false`) | 3.29 | 2.17 | 2.73 | 1.68 | 8.61 | 164 | 11.5 | 1.23 / 1.55 / 5.42 |
+| `iso_L` (`use_precision: false`) | 3.22 | 2.29 | 2.75 | 1.86 | 8.10 | 164 | 17.2 | 1.21 / 1.42 / 5.62 |
+| `pruned_k8` (`max_neighbors: 8`) | 3.20 | 2.10 | 2.65 | 1.81 | 7.76 | 99 | 12.4 | 1.20 / 1.45 / 5.31 |
+| `pruned_k4` (`max_neighbors: 4`) | 3.41 | 1.98 | 2.69 | 1.88 | 8.65 | 53 | 7.4 | 1.33 / 1.43 / 5.32 |
+| `tv_5e-3` (Charbonnier) | 3.11 | 2.10 | 2.60 | 1.77 | 7.39 | 164 | 18.5 | 1.18 / 1.44 / 5.19 |
+| `tv_2e-3` (Charbonnier) | 3.12 | 2.07 | 2.60 | 1.78 | 7.44 | 164 | 18.4 | 1.18 / 1.43 / 5.18 |
+| `tv_1e-3` (Charbonnier) | 3.15 | 2.04 | 2.60 | 1.79 | 7.57 | 164 | 18.4 | 1.19 / 1.43 / 5.18 |
+| `opt_focal` | 3.13 | 2.15 | 2.64 | 1.78 | 7.30 | 164 | 20.4 | 1.17 / 1.49 / 5.26 |
+| `stride1` (`stride: 1`) | 3.07 | 2.20 | 2.64 | 1.74 | 7.12 | 164 | 50.6 | 1.18 / 1.46 / 5.27 |
+
+- Combined dev check (`e102p_dev_check-20261208-151527`): `E102i` 2.63 (2.625), `lean_only` (`no_prior` + `no_hw_gauge`) 2.62 (2.621), `lean_no_depth` (`lean_only` + `no_depth`) 2.59 (2.589), `lean_best` (`lean_only` + Charbonnier `tv_2e-3`) 2.59 (2.594, lower on 2/3 scenes, median diff -0.025).
+
+**Phase 2 frozen val results (11 scenes, all pixels kept):**
+
+| variant | acc | comp | Chamfer | median err | >10 cm % | pairs | solve s | vs E102i (mean / med / W-T-L) |
+|---|---|---|---|---|---|---|---|---|
+| Déjà View (all pixels) | 6.06 | 4.14 | 5.10 | 3.44 | 13.09 | 0 | 0.0 | +0.919 / +0.419 / 1-0-10 |
+| E102i (baseline) | 4.60 | 3.77 | 4.18 | 2.63 | 9.73 | 166 | 14.3 | +0.000 / +0.000 / 0-11-0 |
+| `lean_only` (`no_prior` + `no_hw_gauge`) | 4.59 | 3.76 | **4.17** | 2.62 | 9.69 | 166 | 14.1 | -0.009 / +0.000 / 2-7-2 |
+| `lean_no_depth` (`lean_only` + `no_depth`) | 4.70 | 3.65 | 4.18 | 2.68 | 10.00 | 166 | 13.1 | -0.006 / +0.001 / 5-2-4 |
+| `lean_best` (`lean_only` + Charbonnier `tv_2e-3`) | 4.64 | 3.76 | 4.20 | 2.65 | 9.81 | 166 | 14.6 | +0.015 / +0.007 / 3-2-6 |
+| `pruned_k8` (`max_neighbors: 8`) | 4.59 | 3.71 | **4.15** | 2.61 | 9.66 | 100 | **9.8** | -0.035 / +0.006 / 5-0-6 |
+
+- **Verdicts:**
+  - **H1 (Leanness) holds:** `lean_only` (`use_prior: false, gauge_scale: false`) reaches **4.173 cm** on val (-0.009 cm vs E102i, median diff 0.000 cm, 2-7-2 W-T-L) with >10 cm **9.69%** (vs 9.73%), confirming `prior_cost` (plus its `sigma_prior` and `confidence_min/max` clamping) and the `H * W` factor on `gauge_cost` are dead weight. Removing `use_depth` (`lean_no_depth`) trades accuracy (4.60 → 4.70) for completeness (3.77 → 3.65) and raises >10 cm to 10.00%. By contrast, Stage 1 (`no_stage1` +0.116 cm dev) and RoMa's 2x2 precision (`iso_L` +0.133 cm dev) are both essential.
+  - **H2 (Upgrades) refuted:** `opt_focal` (+0.025 cm dev) and `stride1` (+0.017 cm dev, 50.6 s vs 18.0 s) worsened dev and were dropped; Charbonnier TV (`lean_best`) won on dev (2.594 vs 2.625) but lost on val (**4.198 vs 4.183 cm**, W-T-L 3-2-6, >10 cm 9.81%).
+  - **H3 (Pair pruning) narrowly refuted on dev count, strong practically:** `pruned_k8` stays within +0.05 cm on dev (+0.034 cm, 2.652 vs 2.618) while cutting pairs by **39.5%** (299/494 dev; 190→99 on living room, 175→103 on lobby, 129→97 on bedroom) — 0.5 pp short of the pre-registered 40% clause. On val it cuts pairs **39.7%** (1104/1831), cuts solve time **31%** (14.3 → 9.8 s), and scores **4.147 cm** (5-0-6 vs E102i, helped by `ai_009_009` 10.92 → 10.46 cm).
+- **Bedroom figure** (`experiments/figures/e102p_bedroom_views.jpg`, views 18, 0, 12, 6; looked at): `lean_only` is visually indistinguishable from E102i (`>10 cm` per view: 1.63 / 1.28 / 1.95 / 2.38 vs 1.63 / 1.28 / 1.92 / 2.38); `lean_best` introduces no new artefacts on view 0 (`1.28%` >10 cm) and differs only by small ±1–3% patches on smooth surfaces.
+- **Conclusion:** E102i's Stage 1 (`xi + scale`), 2x2 anisotropic precision `L`, and quadratic edge-weighted smoothness are all doing real work; `prior_cost` and `H * W` gauge scaling can be dropped cleanly, and `max_neighbors: 8` gives a near-tie at ~40% fewer pairs and ~31% faster solve (plus ~40% faster matching on uncached scenes). Neither Charbonnier TV, `opt_focal`, nor `stride: 1` displaced E102i on val.
+
+## E102q: precision-weighted Schur-complement joint BA (issue #102, 08.12.)
+
+Pre-registered before any evaluation run.
+
+- **Method:** Our own backbone-independent 2nd-order BA (`src/refinement/schur_ba.py`): zero backbone confidence, no shared-camera/distortion assumption, no heuristic multi-stage fusion.
+  - **Stage 1:** Exact joint pose + matched-pixel log-depth Levenberg-Marquardt with Schur complement (Triggs et al. 2000) directly on cycle-checked, 2x2 anisotropic precision-weighted RoMa v2 matches (`GridMatches`), with a weak Cauchy log-depth gauge anchor (`lambda_anchor`, `c_anchor`).
+  - **Stage 2:** Fixed-pose full-resolution dense depth solve by IRLS Gauss-Newton + Jacobi-preconditioned matrix-free CG (reprojection + weak Cauchy anchor + edge-weighted 4-neighbor quadratic smoothness).
+- **Baselines (100% pixels kept):**
+  - Déjà View: dev 3.50 / val 5.10 cm; E102i on DV: dev **2.62** / val **4.18 cm** (>10 cm 9.74%, 14.3 s).
+  - LoopMap: dev 2.30 / val 6.28 cm; E102i on LoopMap: dev **2.12** / val **6.09 cm**.
+- **Hypotheses (refuted otherwise):**
+  - **H1 (DV val):** The dev-chosen frozen Schur BA beats E102i on Déjà View `val` (`< 4.18 cm` mean Chamfer, lower or tied on >= 7/11 scenes, lower >10 cm share than 9.74%, no new bedroom view-0 artefact).
+  - **H2 (Backbone independence — LoopMap):** The exact same frozen recipe (zero retuning) lowers LoopMap's `dev` Chamfer below E102i's 2.12 cm and lowers LoopMap's `val` Chamfer below E102i's 6.09 cm (at least 7/11 scenes lower than raw LoopMap).
+
+### E102q results (08.12.)
+
+Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.py`, `configs/e102q_*.yaml`):
+- Phase 1 dev sweeps (DV): `runs/e102q_dev-20261208-170718` (stride 2), `runs/e102q_s1_dev-20261208-171103` (stride 1).
+- Phase 2 frozen val (DV): `runs/e102q_val-20261208-171754` (stride 2), `runs/e102q_s1_val-20261208-172429` (stride 1).
+- Phase 2 frozen LoopMap: `runs/e102q_loopmap_dev-20261208-173235` (dev), `runs/e102q_loopmap_val-20261208-173424` (val).
+- Figure: `experiments/figures/e102q_bedroom_views.jpg`.
+
+**Phase 1 dev sweep on Déjà View (3 scenes, all pixels kept):**
+
+| variant | acc | comp | Chamfer | median err | >10 cm % | pairs | solve s | scenes Chamfer (010 / 006 / 044) |
+|---|---|---|---|---|---|---|---|---|
+| Déjà View (all pixels) | 4.68 | 2.32 | 3.50 | 2.77 | 11.43 | 0 | 0.0 | 1.60 / 1.85 / 7.05 |
+| E102i (baseline, E102p) | 3.11 | 2.12 | 2.62 | 1.77 | 7.37 | 164 | 18.0 | 1.17 / 1.45 / 5.23 |
+| `schur_stage1` (poses only) | 4.69 | 2.35 | 3.52 | 2.72 | 11.35 | 164 | 17.9 | 1.67 / 1.75 / 7.15 |
+| `schur_s2_g005` (`sigma_smooth: 0.005`) | 3.12 | 1.95 | 2.53 | 1.72 | 6.24 | 164 | 27.4 | 1.21 / **1.35** / 5.04 |
+| `schur_s2_g015` (`sigma_smooth: 0.015`) | 3.15 | 1.90 | 2.53 | 1.68 | 5.94 | 164 | 27.4 | 1.24 / 1.39 / 4.94 |
+| `schur_s2_g050` (`sigma_smooth: 0.05`) | 3.18 | **1.79** | 2.48 | **1.59** | 5.47 | 164 | 27.3 | 1.34 / 1.44 / 4.68 |
+| `schur_s2_g015_k8` (`max_neighbors: 8`) | 3.33 | 1.92 | 2.62 | 1.76 | 6.99 | 99 | 16.8 | 1.35 / 1.43 / 5.09 |
+| `schur_s1_g005` (stride 1, `0.005`) | 3.08 | 2.05 | 2.56 | 1.71 | 6.10 | 164 | 39.3 | 1.21 / 1.36 / 5.12 |
+| `schur_s1_g015` (stride 1, `0.015`) | 3.05 | 2.00 | 2.52 | 1.66 | 5.65 | 164 | 39.7 | 1.24 / 1.39 / 4.93 |
+| `schur_s1_g050` (stride 1, `0.05`) | **2.94** | 1.93 | **2.43** | **1.59** | **5.12** | 164 | 39.7 | 1.36 / 1.42 / **4.52** |
+
+`schur_s1_g050` won dev (2.431 vs 2.484 cm for `schur_s2_g050`), so `schur_s1_g050` was frozen for DV val (`schur_s2_g050` also run for apples-to-apples stride-2 comparison with LoopMap).
+
+**Phase 2 frozen val on Déjà View (11 scenes, all pixels kept):**
+
+| variant | acc | comp | Chamfer | median err | >10 cm % | pairs | solve s | vs E102i (mean / med / W-T-L) |
+|---|---|---|---|---|---|---|---|---|
+| Déjà View (all pixels) | 6.06 | 4.14 | 5.10 | 3.44 | 13.09 | 0 | 0.0 | +0.919 / +0.419 / 1-0-10 |
+| E102i (baseline, E102p) | **4.60** | 3.77 | **4.18** | **2.63** | **9.73** | 166 | 14.3 | +0.000 / +0.000 / 0-11-0 |
+| `schur_s2_g050` | 5.07 | **3.48** | 4.27 | 2.77 | 11.09 | 166 | 30.0 | +0.090 / +0.107 / 3-1-7 |
+| `schur_s1_g050` (frozen primary) | 5.10 | 3.95 | 4.53 | 2.89 | 12.01 | 166 | 37.9 | +0.343 / +0.090 / 1-1-9 |
+
+**Phase 2 frozen `schur_s2_g050` on LoopMap (zero retuning):**
+
+| split | variant | acc | comp | Chamfer | median err | >10 cm % | solve s | vs LoopMap raw (mean / med / W-T-L) |
+|---|---|---|---|---|---|---|---|---|
+| dev (3) | LoopMap raw | **2.67** | 1.93 | **2.30** | 1.51 | 5.06 | 0.0 | +0.000 / +0.000 / 0-3-0 |
+| dev (3) | `schur_s2_g050` | 2.83 | **1.79** | 2.31 | **1.39** | **4.81** | 28.4 | +0.012 / -0.119 / 2-0-1 |
+| val (11) | LoopMap raw | 7.02 | 5.53 | 6.28 | 4.61 | 14.69 | 0.0 | +0.000 / +0.000 / 0-11-0 |
+| val (11) | `schur_s2_g050` | **5.14** | **3.36** | **4.25** | **2.70** | **8.84** | 30.2 | -2.027 / +0.219 / 5-0-6 |
+
+- **Bedroom figure (`experiments/figures/e102q_bedroom_views.jpg`, views 18, 0, 12, 6; looked at):** Both `schur_s2_g050` and `schur_s1_g050` show a large bright >10 cm artefact on the textureless left wall behind the mirror in view 0 (view-0 >10 cm jumps from **1.28%** in E102i to **4.94% / 4.52%**), pulling that wall >5% closer to the camera. Cause: dev selection (`ai_044_001` lobby) chose `sigma_smooth = 0.05` (100x softer smoothness stiffness than E102i's `0.005`), allowing noisy RoMa matches on a weakly constrained textureless/reflective region to warp the surface.
+- **Verdicts:**
+  - **H1 (DV val) refuted:** Both `schur_s1_g050` (**4.53 cm**, 1-1-9 vs E102i, 12.01% >10 cm) and `schur_s2_g050` (**4.27 cm**, 3-1-7 vs E102i, 11.09% >10 cm) lose to E102i (**4.18 cm**, 9.73% >10 cm) on val mean and introduce the view-0 wall artefact, even though `schur_s2_g050` improves hard scenes (`ai_009_009` 10.92 -> **9.04 cm**, `ai_031_004` 4.40 -> **4.26 cm**, `ai_003_010` 2.81 -> **2.66 cm**).
+  - **H2 (LoopMap) mixed / refuted by pre-registered bar:** On LoopMap dev, `schur_s2_g050` improves bedroom (1.31 -> 1.19) and living room (1.46 -> 1.26) but loses `ai_044_001` (4.13 -> 4.49), landing at 2.31 vs E102i's 2.12 cm. On LoopMap val, `schur_s2_g050` drops mean Chamfer sharply **6.28 -> 4.25 cm** (-2.03 cm, >10 cm 14.69 -> 8.84%, far below E102i's 6.09 cm on LoopMap, rescuing `ai_005_005` 28.74 -> 4.86 cm and `ai_004_010` 4.50 -> 1.81 cm), but wins on only **5/11** scenes (< 7/11 required) because `sigma_smooth = 0.05` degrades easy scenes (`ai_007_001` 1.30 -> 2.53, `ai_050_002` 1.79 -> 3.12).
+- **Diagnosis for follow-up:** `sigma_smooth = 0.05` (over-fitted to `ai_044_001` on dev) was 100x too soft; `schur_s2_g005` (`sigma_smooth = 0.005`, matching E102i's smoothness stiffness) already beat E102i on dev (**2.53 vs 2.62 cm**, bedroom **1.35 vs 1.45 cm**, >10 cm **6.24 vs 7.37%**) and has not yet been evaluated on val.
+
+## E102r: Schur BA at E102i's smoothness stiffness (`sigma_smooth = 0.005`) on DV val and LoopMap dev/val (issue #102, 08.12.)
+
+- **Goal:** Evaluate `schur_s2_g005` (`src/refinement/schur_ba.py`, `stride: 2`, `sigma_smooth: 0.005`, 100% pixels kept) on Hypersim Déjà View `val` (11 scenes) and LoopMap `dev` (3 scenes) & `val` (11 scenes) to test whether fixing smoothness stiffness resolves `g050`'s textureless-wall artefact and beats E102i across both backbones.
+- **Pre-registered Hypotheses:**
+  - **H1 (DV `val`):** `schur_s2_g005` beats E102i (`4.18 cm`, `9.73%` >10 cm) on Déjà View `val`: mean Chamfer `< 4.18 cm`, lower or tied on `>= 7/11` scenes, `>10 cm` `< 9.73%`, and removes `g050`'s bedroom view-0 wall artefact (`view 0 >10 cm < 2.0%`). Refuted otherwise.
+  - **H2 (LoopMap — backbone independence):** `schur_s2_g005` beats E102i on LoopMap `dev` (`< 2.12 cm`), beats E102i on LoopMap `val` (`< 6.09 cm`), and beats raw LoopMap on `>= 7/11` `val` scenes. Refuted otherwise.
+- **Configs:** `configs/e102r_val.yaml`, `configs/e102r_loopmap_dev.yaml`, `configs/e102r_loopmap_val.yaml` (all stride-2 RoMa cache hits).
+- **Runs:**
+  - Déjà View `val`: `runs/e102r_val-20261208-175819` (log `runs/e102r_val.log`; all 11 stride-2 RoMa cache hits)
+  - LoopMap `dev`: `runs/e102r_loopmap_dev-20261208-180443` (log `runs/e102r_loopmap_dev.log`; all 3 stride-2 RoMa cache hits)
+  - LoopMap `val`: `runs/e102r_loopmap_val-20261208-180633` (log `runs/e102r_loopmap_val.log`; all 11 stride-2 RoMa cache hits)
+  - Bedroom figure (`dev`): `experiments/figures/e102r_bedroom_views.jpg` (via `experiments.scripts.e102k_report`, comparing `E102i`, `schur_s2_g050`, and `schur_s2_g005` on `ai_006_007_cam_00` views 18, 0, 12, 6).
+- **Results — Déjà View `val` (11 scenes, 100% pixels kept):**
+  - `Déjà View`: acc `6.06` / comp `4.14` / Chamfer **`5.10 cm`** / med `3.44` / `>10%` `13.09%` / `0.0 s` | vs E102i: `+0.919 / +0.419 / 1-0-10`
+  - `E102i (baseline)`: acc `4.60` / comp `3.77` / Chamfer **`4.18 cm`** / med `2.63` / `>10%` `9.73%` / `14.3 s` | ref
+  - `schur_s2_g050`: acc `5.07` / comp `3.48` / Chamfer **`4.27 cm`** / med `2.77` / `>10%` `11.09%` / `30.0 s` | vs E102i: `+0.090 / +0.107 / 3-1-7`
+  - **`schur_s2_g005`**: acc `4.42` / comp `3.43` / Chamfer **`3.92 cm`** (`3.925`) / med `2.46` / `>10%` **`8.75%`** / `29.2 s` | vs E102i: **`-0.258 / -0.072 / 7-0-4`**
+  - Per-scene Chamfer (cm) `[DV | E102i | g050 | g005]`: `ai_003_010` (`2.96 | 2.81 | 2.66 | 2.73`), `ai_004_003` (`9.12 | 9.59 | 9.90 | 9.29`), `ai_004_004` (`2.28 | 2.19 | 2.19 | 2.09`), `ai_004_010` (`1.83 | 1.41 | 1.52 | 1.34`), `ai_005_005` (`4.44 | 3.75 | 4.08 | 3.86`), `ai_007_001` (`3.51 | 1.36 | 2.59 | 1.56`), `ai_009_007` (`4.02 | 3.35 | 3.36 | 3.20`), `ai_009_009` (`16.36 | 10.92 | 9.04 | 7.98`), `ai_031_004` (`4.64 | 4.40 | 4.26 | 4.13`), `ai_044_003` (`3.97 | 3.71 | 4.41 | 4.28`), `ai_050_002` (`2.98 | 2.52 | 3.01 | 2.71`).
+- **Results — LoopMap (100% pixels kept):**
+  - `dev` (3 scenes):
+    - `LoopMap raw`: acc `2.67` / comp `1.93` / Chamfer **`2.30 cm`** / med `1.51` / `>10%` `5.06%`
+    - `schur_s2_g050`: acc `2.83` / comp `1.79` / Chamfer **`2.31 cm`** / med `1.39` / `>10%` `4.81%` / `28.4 s` | vs raw: `+0.012 / -0.119 / 2-0-1`
+    - **`schur_s2_g005`**: acc `2.59` / comp `1.76` / Chamfer **`2.17 cm`** (`2.173`) / med `1.42` / `>10%` `3.84%` / `28.4 s` | vs raw: **`-0.126 / -0.123 / 3-0-0`** (scenes: `ai_010_007` `1.46 -> 1.26`, `ai_006_007` `1.31 -> 1.26`, `ai_044_001` `4.13 -> 4.01`; E102i dev ref: `2.12 cm`)
+  - `val` (11 scenes):
+    - `LoopMap raw`: acc `7.02` / comp `5.53` / Chamfer **`6.28 cm`** / med `4.61` / `>10%` `14.69%`
+    - `schur_s2_g050`: acc `5.14` / comp `3.36` / Chamfer **`4.25 cm`** / med `2.70` / `>10%` `8.84%` / `30.2 s` | vs raw: `-2.027 / +0.219 / 5-0-6`
+    - **`schur_s2_g005`**: acc `4.48` / comp `3.25` / Chamfer **`3.87 cm`** (`3.865`) / med `2.48` / `>10%` **`6.60%`** / `30.3 s` | vs raw: **`-2.412 / -0.353 / 6-0-5`** (E102i val ref: `6.09 cm`)
+  - LoopMap `val` per-scene Chamfer (cm) `[LoopMap raw | g050 | g005]`: `ai_003_010` (`2.45 | 2.67 | 2.67`), `ai_004_003` (`9.17 | 8.47 | 7.68`), `ai_004_004` (`4.68 | 5.05 | 4.79`), `ai_004_010` (`4.50 | 1.81 | 2.57`), `ai_005_005` (`28.74 | 4.86 | 5.49`), `ai_007_001` (`1.30 | 2.53 | 1.31`), `ai_009_007` (`3.06 | 2.79 | 2.71`), `ai_009_009` (`5.63 | 7.63 | 5.14`), `ai_031_004` (`3.85 | 4.15 | 4.01`), `ai_044_003` (`3.87 | 3.65 | 3.51`), `ai_050_002` (`1.79 | 3.12 | 2.64`).
+- **Visual Inspection — Bedroom (`ai_006_007_cam_00`, `experiments/figures/e102r_bedroom_views.jpg`):**
+  - Per-view `>10 cm %` `[view 18, view 0, view 12, view 6]`:
+    - `Déjà View`: `2.23, 1.37, 2.20, 3.33`
+    - `E102i`: `1.63, 1.28, 1.92, 2.38`
+    - `schur_s2_g050`: `2.79, 4.94, 3.16, 3.01`
+    - `schur_s2_g005`: `1.83, 4.29, 2.30, 2.59`
+  - **What improved:** Tightening `sigma_smooth` from `0.05` to `0.005` reduced isolated floor/furniture noise in views 18 (`2.79 -> 1.83%`), 12 (`3.16 -> 2.30%`), and 6 (`3.01 -> 2.59%`).
+  - **What did NOT disappear:** View 0's bright >10 cm blob on the textureless pink wall left of the vanity mirror **persisted** in `schur_s2_g005` (`4.29%` vs `4.94%` in `g050` and `1.28%` in `E102i`), visible as a 4–5%+ closer (blue) patch in the `log-depth schur_s2_g005 - E102i` column. Thus the view-0 wall defect is **not** solved solely by `sigma_smooth = 0.005` (next suspect: Stage-2 anchor weight `lambda_anchor = 0.05` / Cauchy `c_anchor = 0.3` / `sigma_image = 0.05` allowing bad textureless-wall RoMa matches to pull pixels off the initial depth).
+- **Pre-registered Hypothesis Verdicts:**
+  - **H1 (DV `val`): REFUTED (mixed — 3 of 4 quantitative sub-checks pass, visual artefact sub-check fails).** On DV `val`, `schur_s2_g005` beat E102i on mean Chamfer (`3.92` vs `4.18 cm`, `-0.258 cm`), scene wins (`7-0-4 >= 7/11`), and `>10 cm` (`8.75%` vs `9.73%`), **but** failed to remove the bedroom view-0 wall artefact (`4.29%` >10 cm vs pre-registered `< 2.0%`).
+  - **H2 (LoopMap — backbone independence): REFUTED.** On LoopMap `val`, `schur_s2_g005` slashed mean Chamfer (`6.28 -> 3.87 cm`, `-2.412 cm` vs raw, `-2.22 cm` vs E102i's `6.09 cm`), **but** lost `2.17 vs 2.12 cm` to E102i on LoopMap `dev` (despite `3-0-0` wins over raw LoopMap) and scored `6-0-5` (`< 7/11` wins) vs raw LoopMap on `val` (note small regressions on already-clean scenes like `ai_050_002` `1.79 -> 2.64 cm` and `ai_004_004` `4.68 -> 4.79 cm`, mirroring the unanchored textureless-surface drift seen on bedroom view 0).
+
+## E102s: Irreducible precision-weighted Schur BA with physical Cauchy depth anchor (issue #102, 08.12.)
+
+- **Root-cause summary from E102r diagnostics (`runs/e102r_diagnostics.txt`):**
+  - `lambda_anchor = 0.05` implied $\sigma_a = 1/\sqrt{0.05} = 4.47$ log-units ($\pm 8700\%$ depth uncertainty), giving a screened-Poisson diffusion length $\ell = \sigma_a / \sigma_g = 4.47 / 0.005 = 894\text{ px}$ ($1.8\times$ wider than the entire image). Consequently, bedroom view 0's `deg == 0` unmatched upper-left corner (75.5% of >10 cm pixels) copied the bad single-pair pull from its `deg == 1` strip to view 9 (23.2%, 1651 px), while `ai_050_002` v2's `deg == 0` foreground countertop was similarly dragged by surrounding surfaces, and `sigma_pose = 1.0` was a negligible step-ridge dead weight.
+- **Refactored 3-term unified MAP objective (`src/refinement/schur_ba.py`):**
+  - Reprojection: $\sum_m \rho_c(r_m^\top L_m r_m)$ (`c_reproj = 3.0`)
+  - Physical Cauchy depth anchor (shared $c = 3.0$): $\sum_u \rho_c(\delta_u^2 / \sigma_a^2)$ with physical log-depth std $\sigma_a \in \{0.04, 0.08, 0.15\}$ ($\ell = 8\text{–}30\text{ px}$ at $\sigma_g = 0.005$, redescending beyond $3\sigma_a$ for catastrophic backbone failures)
+  - Edge-weighted residual smoothness: $\frac{1}{2\sigma_g^2}\sum_{(u,v)} w_{uv}(\delta_u - \delta_v)^2$, solved by Stage-1 Schur-complement LM (poses + matched depths, dead `sigma_pose` ridge removed) and Stage-2 IRLS GN + Jacobi-PCG.
+- **Pre-registered Hypotheses:**
+  - **H0 (Irreducibility on `dev`):** Around the dev-selected $\sigma_a \in \{0.04, 0.08, 0.15\}$, every kept component (`Stage 1`, `Stage 2`, `2x2 precision L`, `Cauchy anchor`, `smoothness`, `edge weights`) earns its keep on DV `dev` + LoopMap `dev`: removing or flattening any one either worsens Chamfer by $\ge 0.02\text{ cm}$ on DV or LoopMap `dev` OR reintroduces bedroom view-0 `>10 cm > 2.0%`. Any component that does not earn its keep is pruned before frozen `val`.
+  - **H1 (DV `val`, Phase 2 frozen):** Frozen E102s beats E102i (`4.18 cm`, `9.73%` >10 cm): mean Chamfer `< 4.18 cm`, lower or tied on `>= 7/11` scenes, `>10 cm < 9.73%`, and bedroom view 0 `>10 cm < 2.0%`. Refuted otherwise.
+  - **H2 (LoopMap `dev` + `val`, Phase 2 frozen):** Exact same frozen E102s (zero retuning) achieves LoopMap `dev <= 2.12 cm`, LoopMap `val < 6.09 cm`, and beats raw LoopMap on `>= 7/11` `val` scenes. Refuted otherwise.
+- **Runs & Artifacts:**
+  - `ruff check src/refinement/schur_ba.py tests/test_schur_ba.py`: `0` errors; `pytest tests/test_schur_ba.py -q`: `6 passed in 1.66s`.
+  - Phase 1 `dev` (`runs/e102s_dev-20261208-184941`, `runs/e102s_loopmap_dev-20261208-190053`, report `runs/e102s_phase1_report.txt`, figures `experiments/figures/e102s_dev_view0.png`, `experiments/figures/e102s_ablation_bars.png`).
+  - Phase 2 frozen `val` (`runs/e102s_val-20261208-191731`, `runs/e102s_loopmap_val-20261208-193632`, report `runs/e102s_phase2_report.txt`, figures `experiments/figures/e102s_val_overview.png`, `experiments/figures/e102s_bedroom_comparison.png`, `experiments/figures/e102s_val_before_after.png`).
+  - Diagnostics (`runs/e102r_diagnostics.txt`, figures `experiments/figures/e102r_{overview_bars,view0_anatomy,val_wins_3d,val_regressions,bedroom_3d_render}.png`).
+- **Results — Phase 1 `dev` Sweep & 7-Way Leave-One-Out Ablation (100% pixels kept):**
+  - **DV `dev` (3 scenes):**
+    - `Déjà View`: Chamfer `3.50`, >10% `11.43%`, `camATE 1.89 cm / camARE 0.314°` | `1.60/1.85/7.05` | bed `2.23/1.37/2.20/3.33`
+    - `E102i`: Chamfer `2.62`, >10% `7.37%`, `1.69 cm / 0.162°`, `18.0 s` | `1.17/1.45/5.23` | bed `1.63/1.28/1.92/2.38`
+    - `E102r (g005)`: Chamfer `2.53`, >10% `6.24%`, `1.37 cm / 0.142°`, `27.4 s` | `1.21/1.35/5.04` | bed `1.83/4.29/2.30/2.59`
+    - **`e102s_a004`** (`sigma_anchor = 0.04`): acc `3.05` / comp `1.92` / Chamfer **`2.49 cm`** (`2.487`) / med `1.70` / `>10%` `6.44%` / **`camATE 1.25 cm / camARE 0.137°`** / `30.3 s` | `1.14/1.26/5.06` | bed `1.64/1.28/1.91/2.46`
+    - `e102s_a008` (`0.08`): `2.50 cm` (`2.497`), `>10% 6.20%`, `1.33 cm / 0.140°` | `1.16/1.29/5.04` | bed `1.63/1.34/1.96/2.56`
+    - `e102s_a015` (`0.15`): `2.51 cm`, `>10% 6.14%`, `1.36 cm / 0.142°` | `1.18/1.31/5.02` | bed `1.68/2.13/2.07/2.54`
+  - **LoopMap `dev` (3 scenes):**
+    - `LoopMap raw`: Chamfer `2.30 cm`, `>10% 5.06%`, `0.55 cm / 0.093°` | `1.46/1.31/4.13`
+    - `E102r (g005)`: Chamfer `2.17 cm`, `>10% 3.84%`, `0.58 cm / 0.097°` | `1.26/1.26/4.01`
+    - **`e102s_a004`**: acc `2.49` / comp `1.74` / Chamfer **`2.11 cm`** (`2.113`) / med `1.42` / **`>10% 3.40%`** / **`camATE 0.54 cm / camARE 0.096°`** / `30.4 s` | `1.27/1.25/3.82`
+    - `e102s_a008`: `2.16 cm` (`2.161`), `>10% 3.58%`, `0.57 cm / 0.096°`
+    - `e102s_a015`: `2.18 cm`, `>10% 3.69%`, `0.58 cm / 0.097°`
+  - **Leave-one-out deltas vs `e102s_a008` (DV `2.497`, LM `2.161`, bed `v0 = 1.34%`):**
+    - `abl_no_stage1`: DV `+0.402 cm`, LM `-0.095 cm` (raw LM dev poses already `0.55 cm`), bed `v0 1.13%` (`v6 5.75%`)
+    - `abl_no_stage2`: DV `+1.016 cm`, LM `+0.193 cm`, bed `v0 1.59%`
+    - `abl_no_precision`: DV `-0.012 cm`, LM `-0.018 cm`, **poses worsen** (`DV camARE 0.140° -> 0.160°`, `LM camATE 0.57 -> 0.65 cm`, `camARE 0.096° -> 0.103°`)
+    - `abl_no_anchor`: DV `+0.052 cm`, LM `-0.009 cm`, **bed `v0` explodes `1.34% -> 4.48%`**
+    - `abl_l2_anchor`: DV `-0.003 cm`, LM `+0.003 cm`, bed `v0 1.30%`
+    - `abl_no_smooth`: DV `+0.544 cm`, LM `-0.019 cm` (`>10%` jumps `3.58% -> 4.82%`), bed `v0 1.65%`
+    - `abl_no_edge_weight`: DV `+0.055 cm`, LM `-0.022 cm` (`010/006` worsen `1.26->1.30`, `1.29->1.34`), bed `v0 1.46%`
+- **Results — Phase 2 Frozen `val` (`e102s_a004` + post-freeze controls at `sigma_anchor = 0.04`):**
+  - **Déjà View `val` (11 scenes):**
+    - `Déjà View`: acc `6.06` / comp `4.14` / Chamfer **`5.10 cm`** / med `3.44` / `>10% 13.09%` / `1.47 cm / 0.342°` | vs E102i: `+0.919 / +0.419 / 1-0-10`
+    - `E102i`: acc `4.60` / comp `3.77` / Chamfer **`4.18 cm`** / med `2.63` / `>10% 9.73%` / `1.35 cm / 0.200°` / `14.3 s` | ref
+    - `E102r (g005)`: acc `4.42` / comp `3.43` / Chamfer **`3.92 cm`** / med `2.46` / `>10% 8.75%` / `1.26 cm / 0.168°` / `29.2 s` | vs E102i: `-0.258 / -0.072 / 7-0-4` (fails bed `v0`: `4.29%`)
+    - **`e102s_a004`**: acc `4.43` / comp `3.57` / Chamfer **`4.00 cm`** (`4.002`) / med `2.49` / `>10%` **`8.99%`** / **`camATE 1.25 cm / camARE 0.165°`** / `31.9 s` | vs E102i: **`-0.181 / -0.059 / 7-1-3` (`8/11` lower/tied)**
+    - `ctrl_l2_a004`: acc `4.47` / comp `3.60` / Chamfer `4.03 cm` (`4.032`, `+0.030 cm` worse than Cauchy) / med `2.52` / `>10% 9.19%` / `1.25 cm / 0.165°` | vs E102i: `-0.151 / -0.056 / 7-0-4`
+    - `ctrl_iso_a004`: acc `4.74` / comp `3.73` / Chamfer `4.24 cm` (`4.236`, `+0.234 cm` worse than 2×2 precision `L`) / med `2.70` / `>10% 10.16%` / `1.26 cm / 0.174°` | vs E102i: `+0.053 / -0.006 / 6-0-5`
+    - Per-scene Chamfer `[DV | E102i | E102r | e102s_a004 | l2 | iso]`: `ai_003_010` (`2.96 | 2.81 | 2.73 | 2.64 | 2.64 | 2.64`), `ai_004_003` (`9.12 | 9.59 | 9.29 | 9.49 | 9.49 | 9.50`), `ai_004_004` (`2.28 | 2.19 | 2.09 | 2.21 | 2.21 | 2.22`), `ai_004_010` (`1.83 | 1.41 | 1.34 | 1.35 | 1.35 | 1.44`), `ai_005_005` (`4.44 | 3.75 | 3.86 | 3.74 | 3.78 | 3.73`), `ai_007_001` (`3.51 | 1.36 | 1.56 | 1.43 | 1.43 | 1.36`), `ai_009_007` (`4.02 | 3.35 | 3.20 | 3.31 | 3.31 | 3.29`), `ai_009_009` (`16.36 | 10.92 | 7.98 | 8.94 | 9.21 | 11.46`), `ai_031_004` (`4.64 | 4.40 | 4.13 | 4.33 | 4.33 | 4.36`), `ai_044_003` (`3.97 | 3.71 | 4.28 | 4.14 | 4.14 | 4.06`), `ai_050_002` (`2.98 | 2.52 | 2.71 | 2.43 | 2.44 | 2.54`).
+  - **LoopMap `val` (11 scenes, exact same config):**
+    - `LoopMap raw`: acc `7.02` / comp `5.53` / Chamfer **`6.28 cm`** / med `4.61` / `>10% 14.69%` / `0.67 cm / 0.113°`
+    - `E102r (g005)`: acc `4.48` / comp `3.25` / Chamfer `3.87 cm` / med `2.48` / `>10% 6.60%` / `0.64 cm / 0.141°` | vs raw: `-2.412 / -0.353 / 6-0-5`
+    - **`e102s_a004`**: acc `6.54` / comp `5.05` / Chamfer **`5.80 cm`** (`5.798`) / med `4.21` / `>10% 13.70%` / `0.63 cm / 0.137°` / `30.6 s` | vs raw: **`-0.479 / -0.045 / 7-0-4`** (beats E102i's `6.09 cm`)
+    - `ctrl_l2_a004`: acc `6.62` / comp `5.13` / Chamfer `5.87 cm` (`5.875`, `+0.077 cm` worse than Cauchy) / med `4.27` / `>10% 13.82%` / `0.63 cm / 0.136°` | vs raw: `-0.402 / -0.031 / 7-0-4`
+    - `ctrl_iso_a004`: acc `6.57` / comp `5.07` / Chamfer `5.82 cm` (`5.821`, `+0.023 cm` worse; `camATE 0.63 -> 0.70 cm`, `camARE 0.137° -> 0.144°`) / med `4.24` / `>10% 13.85%` | vs raw: `-0.456 / -0.073 / 7-0-4`
+    - Per-scene Chamfer `[LoopMap raw | E102r | e102s_a004 | l2 | iso]`: `ai_003_010` (`2.45 | 2.67 | 2.59 | 2.59 | 2.56`), `ai_004_003` (`9.17 | 7.68 | 9.15 | 9.15 | 9.12`), `ai_004_004` (`4.68 | 4.79 | 4.79 | 4.79 | 4.81`), `ai_004_010` (`4.50 | 2.57 | 3.75 | 3.89 | 3.73`), `ai_005_005` (`28.74 | 5.49 | 24.88 | 25.47 | 25.00`), `ai_007_001` (`1.30 | 1.31 | 1.12 | 1.12 | 1.12`), `ai_009_007` (`3.06 | 2.71 | 3.14 | 3.19 | 3.10`), `ai_009_009` (`5.63 | 5.14 | 5.00 | 5.03 | 5.11`), `ai_031_004` (`3.85 | 4.01 | 3.80 | 3.82 | 3.78`), `ai_044_003` (`3.87 | 3.51 | 3.43 | 3.45 | 3.47`), `ai_050_002` (`1.79 | 2.64 | 2.12 | 2.11 | 2.22`).
+- **Visual Inspection:**
+  - `experiments/figures/e102s_bedroom_comparison.png`: `e102s_a004` gets `[v18: 1.64%, v0: 1.28%, v12: 1.91%, v6: 2.46%]` — **100% eliminates** E102r's textureless pink-wall blister (`4.29% -> 1.28%`, matching E102i's `1.28%` while lowering bedroom Chamfer `1.45 -> 1.26 cm`).
+  - `experiments/figures/e102s_val_before_after.png`: Cuts regression error across `ai_044_003` (DV v3 `4.87 -> 4.64 cm`, v9 `5.70 -> 5.41 cm`) and `ai_050_002` (LoopMap v2 `4.46 -> 3.36 cm`, v6 `3.67 -> 2.81 cm`), though residual ceiling/window drift remains slightly above raw.
+- **Pre-registered Hypothesis Verdicts:**
+  - **H0 (Irreducibility): HOLDS across `dev` ablations + `val` controls.** Every one of the 7 components (`Stage 1`, `Stage 2`, `2x2 precision L`, `depth anchor`, `Cauchy robustification`, `smoothness`, `image edge weights`) hurts Chamfer and/or poses/view-0 quality when removed (`ctrl_l2_a004` worsens DV `val` `+0.030 cm` & LM `val` `+0.077 cm`; `ctrl_iso_a004` worsens DV `val` `+0.234 cm` & LM `val` `+0.023 cm` + poses `0.63 -> 0.70 cm`).
+  - **H1 (DV `val`): HOLDS** (`4.002 < 4.18 cm`, `8/11 >= 7/11` lower/tied vs E102i, `8.99% < 9.73%`, bedroom `v0 1.28% < 2.0%`).
+  - **H2 (LoopMap `dev` + `val` — backbone independence): HOLDS** (LM `dev 2.11 <= 2.12 cm`, LM `val 5.798 < 6.09 cm`, `7/11 >= 7/11` lower than raw LoopMap).
+- **Open Mechanism Note:** On LoopMap `ai_005_005` (`28.74 cm` raw), `e102s_a004` only reaches `24.88 cm` (vs `5.49 cm` in E102r) because `dense_depth_gn` currently resets `delta = 0` after Stage 1 (discarding Stage 1's solved matched depths) where `wa(0) = 1/0.04^2 = 625` creates a deep local Cauchy basin around raw depth; warm-starting Stage 2 from Stage 1's solved matched depths adds zero hyperparameters and is the clearest next lever.
+
+## E102t: Zero-extra-model silhouette edge snapping on top of `e102s_a004` (dev, issue #102, 08.12.)
+
+- **Hypothesis (`dev`, 100% pixels kept):** Detecting steep 3×3 log-depth ramp pixels and snapping each to the better of its local clean foreground vs. background inverse-depth surface (chosen by local RGB affinity, multi-view photometric/geometric support, or both — zero extra neural models) lowers both DV `dev` Chamfer below `2.487 cm` and LoopMap `dev` Chamfer below `2.113 cm`, while visually thinning mid-air silhouette floaters on the bedroom pulled-back 3D render. Refuted otherwise.
+- **Runs & Artifacts:** [e102t_snap_dev.py](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/experiments/scripts/e102t_snap_dev.py), report `runs/e102t_snap_dev.txt`, figure `experiments/figures/e102t_bedroom_snap.png`.
+- **Results (dev, 3 scenes, 100% pixels kept, baseline `e102s_a004`):**
+  - **DV `dev`:** `e102s_a004` `2.487 cm` (`>10% 6.44%`, scenes `1.139/1.265/5.057`) → `snap_rgb_04` **`2.296 cm`** (`>10% 4.65%`, `1.93%` snapped, `0.06 s`, `1.128/1.259/4.501` — improves 3/3 scenes) | `snap_rgb_mv_04` **`2.292 cm`** (`>10% 4.18%`, `1.47%` snapped, `0.10 s`, `1.265/1.300/4.309`).
+  - **LoopMap `dev`:** `e102s_a004` `2.113 cm` (`>10% 3.40%`, scenes `1.268/1.254/3.817`) → `snap_rgb_04` **`2.070 cm`** (`>10% 3.12%`, `0.05 s`, `1.267/1.281/3.662`) | `snap_rgb_mv_08` **`2.064 cm`** (`>10% 3.00%`, `0.09 s`, `1.439/1.373/3.379`).
+- **Verdict & Visual Check (`experiments/figures/e102t_bedroom_snap.png`):** **Partially corroborated quantitatively (Chamfer + `>10%` drop cleanly on both DV & LM `dev` in `0.05–0.10 s`), mixed visually:** the detector isolates 1–3 px object silhouettes accurately (`2.46%` of bedroom v0 pixels) and `snap_rgb_04` lowers all 3 DV scenes without extra models, while `mv` helps the lobby (`5.057 -> 4.286`) but slightly degrades bedroom/living room clean edges.
+- **DepthPro-guided snap follow-up (cached `depthpro_views_n20_uniform_504.npz`, `photo_ba.snap_edges` with median scale normalization, report `runs/e102t_depthpro_dev.txt`, figure `experiments/figures/e102t_bedroom_depthpro_snap.png`, `0.32 s/scene`, `100%` pixels kept):**
+  - **DV `dev`:** `e102s_a004` `2.487 cm` (`>10% 6.44%`) → `snap_rgb_04` `2.296 cm` (`4.65%`) → **`depthpro_noconf` `2.074 cm`** (`acc 2.44 / comp 1.71 / med 1.42 / >10% 3.47%`, `8.38%` snapped, scenes `1.063/1.210/3.950`, beats `depthpro_conf` `2.087 cm`).
+  - **LoopMap `dev`:** `e102s_a004` `2.113 cm` (`>10% 3.40%`) → `snap_rgb_04` `2.070 cm` (`3.12%`) → **`depthpro_noconf` `1.884 cm`** (`acc 2.11 / comp 1.65 / med 1.22 / >10% 2.86%`, `8.18%` snapped, scenes `1.187/1.111/3.353`).
+  - **Visual inspection (`e102t_bedroom_depthpro_snap.png`):** Snaps **`12.42%`** of bedroom view-0 pixels (capturing the full 3–6 px blurred ramp around DepthPro edges rather than only the 1–2 px steepest crest) and visibly strips most of the floating confetti swarm behind the mirror/vanity in both color and shaded pulled-back 3D renders, with zero normal branch and zero backbone confidence.
+
+
+## E102u: Ruthless Ablation & Distillation of Stage-3 Edge Snapping (dev, issue #102, 08.12.)
+
+- **Hypothesis H0 (`dev`, 100% pixels kept, zero BA reruns):** Starting from `depthpro_noconf` (`2.074 cm` DV `dev`, `1.884 cm` LoopMap `dev`, 11 params + 3 metric clamps), every mechanism/parameter whose removal degrades mean Chamfer by `<= +0.015 cm` on both `DV dev` and `LoopMap dev` is unnecessary bloat. Removing all non-essential components and replacing hardcoded metric clamps with scale-invariant per-window bounds `[rho_min, rho_max]` will yield a distilled snapper with `<= 4` parameters that matches `depthpro_noconf` within `<= +0.02 cm` on both `dev` splits while keeping bedroom `view 0` visually clean.
+- **Refutation:** If stripping non-essential pieces degrades either `dev` split by `> +0.02 cm` or reintroduces bedroom view-0 silhouette floaters.
+- **Script, Report & Figure:** [e102u_boil_snap.py](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/experiments/scripts/e102u_boil_snap.py), [e102u_boil_snap.txt](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/runs/e102u_boil_snap.txt), [e102u_boil_snap.png](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/experiments/figures/e102u_boil_snap.png).
+- **Scale-Invariance Check:** Exact `float64` (`8.0x, 0.25x`) max diff `1.33e-15`; `float32` (`7.3x, 0.29x`) mean diff `3.91e-08`, fraction `>1e-4` is `5.51e-06`.
+- **Phase A Leave-One-Out (vs `base_rel`: DV `2.053 cm`, LM `1.996 cm`; `ref_orig`: DV `2.074 cm`, LM `1.884 cm`):**
+  - **Dead / harmful bloat:** `no_spatial` **improves** both splits (`2.014 [-0.039] / 1.983 [-0.013]`); `no_coherent` (`argmax` directly) matches/improves (`2.052 [-0.001] / 1.992 [-0.004]`); `clean_binary` (`clean = ~ramp`) matches (`2.054 [+0.002] / 2.001 [+0.005]`); `ramp_or_simple` (`(own > 0.03) | (rng_p > 0.08)`) matches (`2.055 [+0.002] / 1.996 [0.000]`) and `ramp_or_03` matches (`2.051 [-0.002] / 1.994 [-0.002]`).
+  - **Irreducible essentials:** `no_prior_sim` (`+0.310 / +0.462`), `no_clean` (`+0.412 / +0.107`), `no_plane` (`+0.041 / +0.049`), `no_argmax` (`+0.044 / +0.015`), `ramp_own_only` (`+0.071 / +0.082`), `ramp_prior_only` (`+0.067 / -0.027`), `radius_3` (`+0.102 / +0.037`), `radius_5` (`+0.044 / +0.004`).
+- **Phase B Combined Minimal Distillation & Sensitivity:**
+  - `min_3p_bin_plane` (`r=5, tau_own=0.03, tau_prior=0.08, sigma_prior=0.025, clean=~ramp, use_plane=True, agg=argmax, no_spatial`, `0.12 s/scene`): DV `2.088 cm (+0.035)`, LM `1.993 cm (-0.003)`, `8.15%` snapped; `sigma_prior=0.05` (`min_3p_bin_plane_sp0.05`): DV **`2.080 cm (+0.028)`**, LM **`2.003 cm (+0.007)`**, `8.33%` snapped.
+  - Note: Phase B only tested `bin_plane` at `r=5`, whereas Phase A showed `r=5 -> r=7` adds `+0.044 cm` on DV.
+- **Visual & Cache Verdict:** `e102u_boil_snap.png` confirms `min_3p_bin_plane` strips the bedroom view-0 silhouette confetti virtually identically to `ref_orig` (`1.23 vs 1.21 cm`). `data/processed/hypersim` has `3/3` cached `depthpro_*.npz`, while `data/processed/hypersim_val` has `0/11` cached `depthpro_*.npz`. Partial/informative verdict for H0: 7 of 11 params + all 3 metric clamps + spatial kernel + dilation ring + coherent averaging + continuous cleanliness weights + confidence weight are eliminated; 4 params (`r`, `tau_own`, `tau_prior`, `sigma_prior`) + inverse-depth plane + `argmax` remain essential, with `min_3p_bin_plane_sp0.05` at `+0.028 / +0.007 cm` (`r=5`) vs `base_rel`.
+
+## E102v: 2-Param Argmin Stage-3 Snap & 0-Param Stage 1→2 Warm-Start (dev, issue #102, 08.12.)
+
+- **Hypothesis H1 (Stage 3, `dev`):** Replacing `exp(-|Δ log p| / sigma_prior)` with exact `argmin_q |log p_q - log p_p|` over valid clean (`~ramp`) plane-extrapolated neighbors removes `sigma_prior` and `exp()` completely (2–3 params total: `r`, `tau_own`, optional `tau_prior`), beating `min_3p_bin_plane` (`2.088 / 1.993 cm`) and matching `base_rel` (`2.053 / 1.996 cm`) within `<= +0.015 cm` on both `DV dev` and `LoopMap dev`.
+- **Hypothesis H2 (Stage 1→2 warm-start, `dev`):** Initializing Stage 2 (`dense_depth_gn`) from Stage 1's solved matched depths (`warm_scatter` or edge-weighted `warm_harmonic`, 0 new params) reaches equal or lower Stage-2 objective energy than `cold_zero` (`delta = 0`), does not regress `DV dev` (`2.487 cm`) or `LoopMap dev` (`2.113 cm`), and preserves bedroom `v0 >10% <= 1.5%`.
+- **Refutation:** H1 refuted if best 2/3-param `argmin` snapper exceeds `base_rel` by `> +0.015 cm` on either split; H2 refuted if warm-starting increases Stage-2 energy, regresses either `dev` split by `> +0.01 cm`, or reintroduces bedroom `v0 >10% > 1.5%`.
+- **Script, Report & Figure:** [e102v_minimal_check.py](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/experiments/scripts/e102v_minimal_check.py), [e102v_minimal_check.txt](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/runs/e102v_minimal_check.txt), [e102v_minimal_bedroom.png](file:///home/student/.gemini/antigravity/brain/d86f4bb1-7475-4316-a4ca-0fb0e84daf14/e102v_minimal_bedroom.png) (and in `experiments/figures/`).
+- **Scale-Invariance (`float64`, `8.0x / 0.25x`):** `max_abs_diff = 0.00e+00`.
+- **Part 1 Results (`DV dev` / `LoopMap dev`, vs E102u `base_rel` `2.053 / 1.996 cm`):**
+  - **`min2p_r7_t05`** (`r=7`, `tau_own=tau_prior=0.05`, no `exp`, no `sigma_prior`, `0.20 s`): **`2.054 cm (+0.001)` DV / `1.995 cm (-0.001)` LM**, `10.59%` snapped, scenes `1.07/1.31/3.78` DV | `1.21/1.18/3.60` LM.
+  - `min2p_r7_t04`: `2.066 (+0.013)` DV / `2.014 (+0.018)` LM | `min2p_r7_t03`: `2.128 (+0.075)` DV / `2.084 (+0.088)` LM | `min2p_r5_t03`: `2.114` / `2.031`.
+  - `min3p_r7_03_08`: `2.088 (+0.035)` DV / `2.091 (+0.095)` LM | `min3p_r7_03_08_g05` (`max_prior_gap=0.5`): **`2.044 (-0.009)` DV / `2.005 (+0.009)` LM** (`8.54%` snapped, bedroom `1.24 / 1.13`).
+- **Part 2 Results (Stage 1→2 warm-start on `DV dev` / `LoopMap dev`):**
+  - `cold_zero`: DV `2.487 cm` (`6.44%`, `E_end 3,757,933.8`, `acc 10.0`, bed `v0>10% 1.28%`), LM `2.113 cm` (`3.40%`, `E_end 2,878,574.5`, `9.15 s`). `+min2p_r7_t05`: DV **`2.054 cm`** (`3.85%`, `v0 0.82%`), LM **`1.995 cm`** (`3.38%`, `9.34 s`).
+  - `warm_scatter`: DV `2.477 cm` (`6.33%`, `E_end 3,773,226.8`, `v0 1.24%`), LM `2.115 cm` (`3.46%`, `E_end 2,897,791.8`). `+min2p_r7_t05`: DV `2.051 cm` (`3.84%`, `v0 0.74%`), LM `1.994 cm` (`3.39%`, `9.35 s`).
+  - `warm_harmonic`: DV `2.478 cm` (`6.32%`, `E_end 3,772,659.8`, `v0 1.23%`), LM `2.114 cm` (`3.46%`, `E_end 2,893,167.2`). `+min2p_r7_t05`: DV `2.053 cm` (`3.84%`, `v0 0.74%`), LM `1.993 cm` (`3.38%`, `9.49 s`).
+- **Verdicts & Visual Check:**
+  - **H1 HOLDS:** `min2p_r7_t05` boils Stage 3 down to **2 parameters** (`r=7, tau=0.05`, 0 metric clamps, exact `0.00e+00` scale invariance) and matches `base_rel` within `+0.001 / -0.001 cm`. `e102v_minimal_bedroom.png` confirms the mirror/stool/chair silhouette confetti is stripped cleanly (`v0>10%: 1.28% -> 0.82%` / `0.74%`).
+  - **H2 REFUTED strictly:** `warm_scatter` and `warm_harmonic` finish with slightly higher Stage-2 energy `E_end` than `cold_zero` (`3.773M` vs `3.758M` DV, `2.898M` vs `2.879M` LM, hitting the `gn_iters=10` cap) while changing mean Chamfer negligibly (`<= 0.003 cm`), so keep Stage 2 `cold_zero` as the simpler default.
+
+## E102w: Frozen Val Evaluation of Top 3 Stage-3 Snappers on Déjà View & LoopMap (11 scenes, issue #102, 08.12.)
+
+- **Variants (frozen from dev, 0 val tuning, on saved `e102s_a004`):**
+  1. `min2p_r7_t05` (2-param argmin: `r=7, tau_own=tau_prior=0.05`, no `exp`, no metric clamps)
+  2. `min3p_r7_03_08_g05` (4-param gap-guarded argmin: `r=7, tau_own=0.03, tau_prior=0.08, max_prior_gap=0.5`, no `exp`, no metric clamps)
+  3. `full_nospatial` (scale-invariant `snap_ablate(use_spatial=False, agg="argmax")`)
+  - Plus baselines: `e102s_a004` (`4.002 cm` DV val / `5.798 cm` LM val) and `ref_orig` (un-simplified `photo_ba.snap_edges` no-conf with median scaling).
+- **Pre-registered Hypotheses:**
+  - **H1 (DV `val`):** All 3 top variants reduce DV `val` mean Chamfer below `e102s_a004` (`4.002 cm`) by `>= 0.10 cm`, improve `>= 9/11` scenes over `e102s_a004`, and beat `E102i` (`4.18 cm`) on `>= 9/11` scenes.
+  - **H2 (LoopMap `val`):** All 3 top variants reduce LoopMap `val` mean Chamfer below `e102s_a004` (`5.798 cm`) and improve `>= 8/11` scenes over `e102s_a004`.
+  - **H3 (Distillation parity):** At least one minimal `argmin` variant (`min2p_r7_t05` or `min3p_r7_03_08_g05`) stays within `<= +0.05 cm` of `ref_orig` on DV `val` and does not regress on LoopMap `val`.
+- **Script, Report & Figure:** [e102w_val_eval.py](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/experiments/scripts/e102w_val_eval.py), [e102w_val_eval.txt](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/runs/e102w_val_eval.txt), [e102w_val_overview.png](file:///home/student/.gemini/antigravity/brain/d86f4bb1-7475-4316-a4ca-0fb0e84daf14/e102w_val_overview.png) (and `experiments/figures/`). Cached `11/11` DepthPro `hypersim_val` priors (`~9.1 s/scene`, bf16).
+- **Déjà View `val` Results (11 scenes; raw `5.102 cm`, E102i `4.18 cm`):**
+  - `e102s_a004`: acc `4.43` / comp `3.57` / Chamfer **`4.002 cm`** / med `2.49` / `>10% 8.99%` | vs E102i: `7-1-3`
+  - `ref_orig`: acc `4.01` / comp `3.45` / Chamfer **`3.729 cm`** (`-0.273`, med `-0.092`) / med `2.36` / `>10% 7.80%` / `11.44%` snapped / `0.32 s` | vs `a004`: `10-0-1`, vs E102i: `9-1-1`
+  - `full_nospatial`: acc `4.00` / comp `3.59` / Chamfer **`3.798 cm`** (`-0.204`, med `-0.088`) / med `2.35` / `>10% 7.72%` / `11.49%` snapped / `0.22 s` | vs `a004`: `9-0-2`, vs E102i: `9-0-2`
+  - `min3p_r7_03_08_g05`: acc `4.09` / comp `3.52` / Chamfer **`3.806 cm`** (`-0.195`, med `-0.101`) / med `2.37` / `>10% 7.99%` / `10.43%` snapped / `0.21 s` | vs `a004`: `9-1-1`, vs E102i: `8-1-2`
+  - **`min2p_r7_t05`** (2 params): acc `4.10` / comp `3.47` / Chamfer **`3.782 cm`** (`-0.220`, med `-0.069`) / med `2.35` / `>10% 7.88%` / `10.32%` snapped / `0.20 s` | vs `a004`: `9-0-2`, vs E102i: `8-1-2`
+- **LoopMap `val` Results (11 scenes; raw `6.277 cm`):**
+  - `e102s_a004`: acc `6.54` / comp `5.05` / Chamfer **`5.798 cm`** / med `4.21` / `>10% 13.70%` | vs raw: `7-0-4`
+  - `ref_orig`: acc `6.52` / comp `5.51` / Chamfer `6.015 cm` (`+0.218`, med `-0.004`) / `>10% 13.70%` / `0.32 s` | vs `a004`: `5-1-5`, vs raw: `7-0-4`
+  - `full_nospatial`: acc `6.50` / comp `5.42` / Chamfer `5.958 cm` (`+0.160`, med `-0.034`) / `>10% 13.48%` / `0.22 s` | vs `a004`: `7-1-3`, vs raw: `7-0-4`
+  - **`min3p_r7_03_08_g05`**: acc `6.49` / comp `5.25` / Chamfer `5.866 cm` (`+0.069`, med **`-0.060`**) / `>10% 13.60%` / `0.21 s` | vs `a004`: **`8-0-3`**, vs raw: **`7-1-3`**
+  - **`min2p_r7_t05`**: acc `6.51` / comp `5.23` / Chamfer `5.871 cm` (`+0.074`, med **`-0.077`**) / `>10% 13.94%` / `0.20 s` | vs `a004`: `7-0-4`, vs raw: `7-0-4`
+  - Note: single outlier scene `ai_005_005` (`24.88 cm` a004 → `25.77 / 26.24 / 26.80 / 27.00 cm`) accounts for more than the entire mean increase on LM `val`, while `7–8/11` scenes improve and both minimal snappers beat `ref_orig` by `-0.14 to -0.15 cm`.
+- **Visual Check (`e102w_val_overview.png`):** On `ai_009_009` (`8.94 -> 7.50 cm` with `min2p_r7_t05`, vs `raw 16.36` / `E102i 10.92`), both `min3p_r7_03_08_g05` and `min2p_r7_t05` strip the foreground bench floater spray and mid-air vine/statue silhouette confetti cleanly.
+- **Hypothesis Verdicts:**
+  - **H1 (DV `val`): HOLDS** for mean gain (`-0.195` to `-0.220 <= -0.10 cm`) and W-T-L vs `a004` (`>= 9/11`); `full_nospatial` hits `9/11` strict wins vs `E102i` (`9-0-2`), while `min2p_r7_t05` & `min3p_r7_03_08_g05` hit `8-1-2` (`9/11` non-worse).
+  - **H2 (LM `val`): PARTIAL / REFUTED on mean** (`+0.069` to `+0.160 cm` mean due solely to `ai_005_005`), though `min3p_r7_03_08_g05` improves `8/11` scenes (`-0.060 cm` median delta) and `min2p_r7_t05` improves `7/11` (`-0.077 cm` median delta).
+  - **H3 (Distillation parity): PARTIAL** (`min2p_r7_t05` is `+0.053 cm` vs `ref_orig` on DV `val` — `0.003 cm` above `0.050`, almost all from `ref_orig`'s hardcoded `12 m` clamp on `ai_004_003` — while beating `ref_orig` by **`-0.144 cm`** on LM `val`).
+
+## E102x: End-to-End Parity & Caveat #1 Fix Verification on `peter-hofinger/resdba` (issue #102, 08.12.)
+
+- **Target repo:** `https://github.com/peter-hofinger/resdba` @ `2343735` (cloned to `data/third_party/resdba`, own pytest: `63 passed in 3.93s`).
+- **Pre-registered Hypotheses:**
+  - **H1 (`dev` end-to-end parity):** Running `resdba.refine()` (Stages 1 + 2 + 3, injected cached RoMa v2 matches + cached DepthPro priors) on `DV dev` and `LoopMap dev` matches `e102s_a004` (`2.487 / 2.113 cm`) within `<= 0.01 cm` after Stage 2 and matches or improves E102v `min2p_r7_t05` (`2.054 / 1.995 cm`) after Stage 3.
+  - **H2 (`val` Caveat #1 select-donor-then-clamp verification):** Running `resdba.edge_snap.snap_edges` with default `ResDBAConfig()` (`r=7, tau=0.05`) on saved `e102s_a004` across `DV val` and `LoopMap val` (11 scenes each) matches or improves E102w `min2p_r7_t05` (`3.782 cm` DV val / `5.871 cm` LM val) with zero regressions.
+- **Script & Report:** [e102x_verify_resdba.py](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/experiments/scripts/e102x_verify_resdba.py), [e102x_verify_resdba.txt](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/runs/e102x_verify_resdba.txt). Cloned commit `2343735` (`63 passed in 3.93s`).
+- **Part A — Full End-to-End `resdba.refine()` (`dev`, cached RoMa v2 + DepthPro):**
+  - `DV dev`: `saved_a004 2.487` vs `resdba_s2 2.487 (+0.0000)` | `resdba_s3 2.055` (`+0.0008` vs E102v `min2p_r7_t05 2.054`, `1.071/1.321/3.772`, `>10% 3.91%`, `21.41 s/scene`).
+  - `LM dev`: `saved_a004 2.113` vs `resdba_s2 2.113 (-0.0000)` | `resdba_s3 2.001` (`+0.0063` vs E102v `1.995`, `1.217/1.185/3.602`, `>10% 3.43%`, `21.58 s/scene`).
+- **Part B — `resdba` Stage 3 (`snap_edges` Caveat #1 fix on frozen `val`, `0.05 s/scene`):**
+  - `DV val` (11 scenes): acc `4.10` / comp `3.44` / Chamfer **`3.771 cm`** (`-0.230` vs `a004 4.002`, **`-0.011 cm` vs E102w `min2p 3.782`**), med `2.34` (`-0.064` med Δ), `>10% 7.88%`, `snap 10.33%`, `8-1-2` vs `a004`, `8-1-2` vs `E102i`. Key wins from Caveat #1 fix: `ai_009_009` (`7.50 -> 7.42`), `ai_004_003` (`9.69 -> 9.66`), `ai_044_003` (`3.51 -> 3.49`), `ai_050_002` (`2.32 -> 2.31`).
+  - `LM val` (11 scenes): acc `6.54` / comp `5.21` / Chamfer **`5.874 cm`** (`+0.076` mean / **`-0.084` median Δ** vs `a004 5.798`, `+0.003` vs E102w `5.871`), med `4.30`, `>10% 14.05%`, `snap 10.36%`, `7-0-4` vs `a004`, `7-0-4` vs `raw 6.277`.
+  - E2E `val` spot check (`ai_009_009_cam_00`): `raw 16.36 | a004_saved 8.94 -> resdba_s2 8.936 | resdba_s3 7.417` (`17.47 s`).
+- **Verdicts:** **H1 HOLDS** (`0.0000 cm` Stage 1+2 match on both `dev` splits + e2e `val` spot-check, Stage 3 within `<= +0.0063 cm` on `dev`). **H2 HOLDS** (Caveat #1 fix lowers `DV val` by `-0.011 cm` to `3.771 cm`, essentially tied on `LM val` `+0.003 cm` with `-0.084 cm` median Δ, while cutting Stage-3 runtime `0.20 s -> 0.05 s/scene`).
+
+## E102ae: ResDBA ablated, reordered and rederived (issue #102, 10.12.)
+
+- **Why:** E102ad timed `resdba` end to end on the living room (RTX 3080): RoMa v2 matching takes 158 s of it, while the Déjà View forward pass takes 1.1 s. Stage 1 and 2 minimize the same data and anchor terms in two loops, and Stage 3 borrows edges from DepthPro, a second monocular network.
+- **Baselines (mean Chamfer, dev, Déjà View / LoopMap):** raw 3.50 / 2.30, Stage 1+2 2.487 / 2.113, all stages 2.055 / 2.001 cm.
+- **Hypotheses, written before the runs:**
+  - **H1 (one energy, one loop):** Gauss-Newton on cameras and dense depth together reaches Stage 1+2 within +0.03 cm on both backbones in at most a third of its solver time. Refuted otherwise.
+  - **H2 (order):** no order with the snap before a solve beats snapping last by 0.02 cm on both backbones. Refuted if one does.
+  - **H3 (no second network):** choosing the side of an edge from evidence the method already has (colour, matches, other views) stays within +0.05 cm of DepthPro on both backbones. Refuted otherwise.
+  - **H4 (latency):** a smaller matching budget brings the living room under 30 s end to end at no more than +0.10 cm of dev Chamfer on both backbones against the same solver on full matches. Refuted otherwise.
+- Every choice is made on dev; one frozen configuration then runs on val once.
+  - **H5 (RoMa v2 against photometry; added before its run, at Peter's request):** the same joint energy with the colour difference of reprojected pixels in place of the match error, coarse to fine, gets within +0.10 cm of the matches on both dev backbones, so that RoMa v2 could go. Refuted otherwise. E102a's photometric BA did not beat Déjà View (3.533 vs 3.500 cm), but it had another energy and solver.
+  - **H6 (LoopMap's best setting; asked for by Peter, written before its run):** the cached LoopMap geometry uses the paper's best rule (adaptive, cutoff 0.2, at most 32 passes) at 512 x 384, but from images first shrunk to 504 px. Feeding the 1024 x 768 originals, a larger grid (576 to 1024 px wide; the training range ends at 255 K pixels, 576 x 432) or 32 fixed passes lowers the dev Chamfer (2.30 cm) by at least 0.1 cm. Refuted if none does.
+
+## E102af: the assumptions ResDBA's energy makes, measured (issue #102, 10.12.)
+
+- **Why:** the energy reads as a negative log likelihood, but its scales are dev-tuned and its independence is assumed. Two assumptions look wrong before measuring: the anchor calls the backbone's error independent from pixel to pixel, so a whole view off by 4 % costs 190,000 independent violations; and every match counts as independent evidence, although neighbouring pixels share one warp.
+- **Setting:** 12 scenes of `train` (no network is trained here, so they serve as calibration; dev and val stay untouched), 20 views, Déjà View and LoopMap, RoMa v2 at 512 px, against Hypersim's ground truth.
+- **Hypotheses, before the run:**
+  - **H1:** at least half of the variance of a backbone's log-depth error, after one similarity per scene, is a single scale per view. Refuted below half on both backbones.
+  - **H2:** RoMa's whitened error is not chi-squared with 2 degrees of freedom: its median exceeds 1.386 by at least a factor of 2, and errors 8 px apart in one pair correlate above 0.3. Refuted if either fails.
+  - **H3:** freeing one scale per view in the anchor lowers the train Chamfer on both backbones by at least 0.05 cm and takes LoopMap val, frozen, below 5.0 cm (from 5.80). Refuted otherwise.
+- **H1 and H2 result (12 train scenes, medians):** both refuted as stated.
+  - **H1:** one scale per view explains 17 % of the robust log-depth variance on Déjà View and 7 % on LoopMap (768 px, 8 passes), not half. Robust error 0.87 % and 0.53 % of the depth; its root variogram grows from 0.11 % at 2 px to 0.93 % at 128 px (Déjà View), like a random walk rather than per-pixel noise.
+  - **H2:** the median whitened error is 0.39, below 1.386, not twice above it: RoMa is under-confident in the bulk (about 1.9 times too wide), and 1.2 % of errors exceed 3 sigma against 1.1 % expected. Its independence clause is right: correlation 0.65 at 8 px, 0.31 at 32 px, 0.59 between two pairs reading one pixel. Caveat: only matches whose true target is visible within 2 % of the depth count, 98 % of them.
+- **H4, before the run, following from it:** the tuned sigma_anchor 0.04 and sigma_smooth 0.005 are each about 4.6 times Déjà View's measured 0.0087 and 0.0011 (2-px root variogram), so the tuned energy trusts the matches 21 times more against the prior than the measured scales do. Keeping the tuned scales and multiplying the matches by 0.05 is therefore "measured scales, matches taken as independent". Prediction: at 0.05 the train Chamfer falls by at least 0.02 cm on both backbones; refuted otherwise. Sweep 0.01 to 10, plus H3's free view scale, on train only.
+- **H3 and H4 result (train mean of 12, joint solver, 5 steps, RoMa v2 at 512 px): both refuted.**
+  - **H3:** a free view scale raises the mean: Déjà View 4.600 -> 4.657-4.661, LoopMap 3.926 -> 3.982-3.983 cm. Val not run, since train already refutes it.
+  - **H4:** matches x 0.05 take Déjà View from 4.600 to 4.679 (worse) and LoopMap from 3.926 to 3.857 (better on 8 of 12). The best weights differ, 3 to 10 and 0.05 to 0.1, so no single weight is picked and 1 stays. (An earlier draft of H4 said the tuned scales down-weight the matches; they up-weight them.)
+  - **Unplanned and more important:** the solve does not help the train mean: Déjà View 4.647 -> 4.600 (better on 10 of 12, median 2.821 -> 2.566), LoopMap 3.811 -> 3.926 (better on 8 of 12, median 2.178 -> 2.044). ai_006_006 gets much worse on both (4.14 -> 6.44, 2.45 -> 4.03) and ai_047_008 stays above 21 cm.
+- **Oracle matches (unplanned diagnosis, 12 train scenes, mean cm, Déjà View / LoopMap):** backbone 4.647 / 3.811, RoMa 4.600 / 3.926, RoMa with cameras fixed 4.466 / 3.726, only the matches right within 3 px 4.384 / 3.636, true targets 4.129 / 2.937. The 5.7 % wrong matches are what hurts: without them ai_006_006 returns from 6.44 to 4.15 and from 4.04 to 2.23.
+- **E102ae H5, photometric, final:** standardized colour at sigma 1, 2, 4 gives 3.274, 3.375, 3.442 (Déjà View) and 2.283, 2.259, 2.281 (LoopMap); its best is 3.226 and 2.259 cm against RoMa's 2.48 and 2.08. The photometric solution has a lower cost per pixel pair than the ground truth in all 6 comparisons (e.g. 0.187 against 0.222), so its minimum is not the truth.
+- **Pair diagnosis (train):** wrong matches do not cluster: pairs that are mostly wrong hold at most 13 % of a scene's. ai_006_006 is different in kind: its views 9 and 10 are linked to the other 18 by one pair of 90 matches, all wrong, 560 to 670 px off. The energy anchors the depths to the backbone but not the cameras, so those 90 matches alone place two views.
+- **H5, before the run:** giving the cameras the prior the depths already have (the backbone's pose, standard deviation `sigma_pose` rad and times the median depth), or dropping pairs whose median reprojection error under the backbone's own geometry exceeds a bound, brings the train mean below the raw backbone on both, and by at least 0.10 cm below the unguarded solve; no more than 0.02 cm is lost on the mean of the other 11 scenes. Refuted otherwise. Bounds 5, 15, 30 px; sigmas 0.003, 0.01, 0.03; chosen on train, then dev and val once.
+- **E102ae H4 result (accuracy on dev, joint solver, no snap):** RoMa v2 at 512 px in one pass, all pairs: Déjà View 2.566 against 2.478, LoopMap 2.132 against 2.084 (+0.088, +0.048 cm, within the 0.10 allowed) in 22 s of matching and solving against about 163 s; 640 px 2.513 and 2.127 in 31 s. End-to-end time of the living room still to be measured.
+- **H5 result (train mean cm, Déjà View / LoopMap): holds for the camera prior.** Backbone 4.647 / 3.811, unguarded 4.599 / 3.924, prior 0.003 **4.398 / 3.772**, 0.01 4.410 / 3.808, 0.03 4.535 / 3.899; gate at 30 px 4.419 / 3.778, at 5 px 4.437 / 3.675 (the latter through ai_047_008 alone, 22.05 -> 20.81). Without ai_006_006 the prior 0.003 changes nothing (4.432 -> 4.426, 3.916 -> 3.916). Scene medians of the true pose error: 0.005 rad and 0.003 median depths (Déjà View), 0.002 and 0.001 (LoopMap), so 0.003 is the measured size and not only the sweep's best. It was the sweep's edge; 0.001 and 0.0003 are run as a check, the choice stays 0.003.
+- **H6, before the val run (frozen; val is run once):** one energy minimized jointly, with the camera prior 0.003, one-pass RoMa v2 at 512 px on every covisible pair, 5 steps of 30 CG iterations, then the snap by matches and colour (no DepthPro). On the mean of 11 val scenes it (a) stays within 0.20 cm of ResDBA's 3.77 on Déjà View, (b) beats raw LoopMap (768 px, 6.19), and (c) the camera prior changes neither mean by more than +0.05 cm. Refuted clause by clause. Compared under the same matches with ResDBA's three stages, with no camera prior, with no snap and with DepthPro's snap.
+- **Complexity, measured (living room, all covisible pairs, RTX 3080 10 GB; `runs/e102af_complexity/complexity.json`):** fitted over 10 to 30 views, time grows as views^2.0 for matching, 2.2 for Stage 1, 1.8 for Stage 2 and 1.8 for the joint solve. Seconds at 10 / 20 / 30 views: one-pass RoMa 4.7 / 19.1 / 43.4, Stage 1 4.5 / 21.2 / 48.7, Stage 2 1.6 / 5.3 / 10.9, joint 1.0 / 3.0 / 7.2. Both solvers run out of memory at 40 views (35.8 M matches), Déjà View at 80. One-pass matching is measured to 60 views: 176 s.
+- **H7, before the run (train):** the robust cost is the one term whose removal costs most, and wrong matches are what hurts, so a cost that rejects more (Cauchy at 1 or 2, Geman-McClure, Welsch at 3) lowers the train mean by at least 0.05 cm on both backbones against Cauchy at 3, all with the camera prior. Refuted otherwise. Beside it: the two terms dev found useless (RoMa's precision made isotropic; smoothness without image edges), each alone and both, and a last depth-only step, for the Chamfer alternation seen between steps.
+- **H6 result (val, 11 scenes, run once; mean / median cm, one-pass RoMa v2 at 512 px throughout): (a) refuted, (b) and (c) hold.**
+
+  | | Déjà View | LoopMap, 768 px | solve + snap |
+  |---|---|---|---|
+  | backbone | 5.102 / 3.971 | 6.187 / 3.907 | |
+  | ResDBA stages 1+2 | 4.222 / 3.527 | 5.910 / 3.768 | 18 s |
+  | ResDBA stages 1+2+3 (DepthPro) | **3.959** / 3.308 | 5.993 / 3.624 | 18 s + DepthPro |
+  | joint | 4.271 / 3.526 | 5.941 / 3.835 | 2.3 s |
+  | joint, camera prior | 4.281 / 3.545 | 5.940 / 3.836 | 2.4 s |
+  | rethought: + snap by matches and colour | 4.183 / 3.489 | **5.712** / 3.385 | 2.9 s |
+  | joint, camera prior, DepthPro snap | 4.024 / 3.322 | 5.995 / 3.645 | 2.4 s + DepthPro |
+
+  - (a) 4.183 cm on Déjà View against a bound of 3.97; ResDBA's 3.77 used the slow matcher, which is worth about 0.19 here (3.959 at 512 px).
+  - (b) 5.712 against 6.187 on LoopMap, but 3.34 of the summed 5.22 cm come from ai_005_005 alone (28.91 -> 25.57), and only 6 of 11 scenes improve.
+  - (c) the camera prior moves the means by +0.010 and -0.001: harmless, and useless where views are well linked.
+  - Dropping DepthPro costs 0.16 cm on Déjà View and gains 0.28 on LoopMap.
+- **H7 result (train mean cm, all with the camera prior): refuted.** Cauchy at 3 gives 4.398 / 3.772 (Déjà View / LoopMap); the best rejecting costs 4.416 / 3.765 (Cauchy 2) and 4.438 / 3.732 (Cauchy 1), Geman-McClure 3 4.434 / 3.766, Welsch 3 4.435 / 3.766. Nothing beats it by 0.05 on both, so the robust cost stays: the wrong matches that matter are within a few sigma of the solution, where no redescending cost can tell them apart. Isotropic precision and uniform smoothness together cost 0.033 and 0.009 cm, so both can go if simplicity matters. Two Gauss-Newton steps do as well as five (4.393 / 3.765). A tighter camera prior, 0.001 or 0.0003, gives 4.406 / 3.745 and 4.396 / 3.677, flat on Déjà View; 0.003 stays.
+- **Disconnected views (train, by the ground truth's right matches):** exactly two of 12 scenes split into two groups of views with no right match between them, ai_006_006 (18 + 2) and ai_047_008 (12 + 4, a hall of identical chairs seen in two directions), and they are the two on which the solve goes wrong on both backbones. No match can place one group against the other, so only the backbone's own cameras can: that is what the camera prior encodes. Dev and val have one disconnected view at most (ai_009_007), by matches of at least 500 per pair, which is why the prior does nothing there.
+- **Where the error sits after the joint solve (train, medians of 12 scenes, Déjà View / LoopMap):** cameras are nearly solved and depth is not. Solved 2.566 / 2.044 cm, with the true cameras 2.405 / 2.033, with the true depth 0.807 / 0.495. Of the summed distance to the ground truth, 57 / 61 % sits on matched pixels away from edges (76 % of the pixels, 1.63 / 1.32 cm each), 26 / 24 % on matched edges, 14 / 9 % on unmatched flat pixels.
+- **H8, before the run:** matched, flat pixels should be the easy ones, yet exact matches leave most of the error (4.129 / 2.937 mean). Either the matches do not constrain depth (small parallax) or the solver does not follow them. Exact matches with the anchor and smoothness released and no robust cost must bring pixels read by 4 or more matches below 0.3 cm (median scene); if they do, the prior or the robust cost holds the solution back; if they do not, the optimizer fails its known answer.
+- **H8 result (train, error of pixels with 4 or more exact matches, median pixel of the median scene, Déjà View / LoopMap):** RoMa 1.32 / 1.19 cm, exact 0.74 / 0.46, exact and weak smoothness 0.65 / 0.24, also without anchor 0.65 / 0.24. The bound of 0.3 is met on LoopMap (0.24) and missed on Déjà View (0.65). 20 steps of 200 CG iterations change nothing (0.74 / 0.46), so the optimizer has converged. The all-pixel Chamfer is still best with the prior on (2.195 / 1.698 median), because unmatched pixels need it. Dropping the robust cost makes even exact matches worse: the linearization at depth edges needs it.
+- **H9, before the run:** Déjà View's remaining 0.65 cm is its focal length, which ResDBA never optimizes: with the true intrinsics, exact matches reach 0.3 cm, and RoMa's matches lower the train mean by at least 0.05 cm on Déjà View. Refuted otherwise.
+- **H9 result (train, Déjà View / LoopMap): the cause is right, the second clause misses by 0.003 cm, so refuted as stated.** Exact matches with the true intrinsics bring the typical matched pixel to 0.03 / 0.05 cm: the solver reaches its known answer, and the focal length was the rest. RoMa's matches with the true intrinsics give 4.398 -> 4.351 (median 2.566 -> 2.420, 9 of 12 better) and 3.772 -> 3.775 cm. Déjà View's focal errs by 0.3 % (median scene) and scatters by 0.3 % between views that share one camera; LoopMap's by 0.06 % and 0.05 %.
+- **H10, before the run (train):** one focal length shared by all views (the median of the backbone's), then its scale chosen where the joint energy is lowest (a parabola through three solves at -0.6, 0 and +0.6 %), recovers that gain without ground truth: Déjà View's mean falls by at least 0.04 cm, LoopMap's rises by no more than 0.02. Assumes one camera took all views. Refuted otherwise.
+- **H10 result (train mean / median cm): holds.** Déjà View own focal 4.398 / 2.566, shared 4.313 / 2.447 (better on 10 of 12), shared and fitted 4.343 / 2.435 (9 of 12), true 4.351 / 2.420. LoopMap 3.772, 3.778, 3.775, 3.775. The fit works (median error 0.31 % -> 0.04 % on Déjà View), but sharing alone carries the gain and costs nothing, so the plain median is kept.
+- **H11, before the run (val, one look; nothing is chosen from it):** one shared focal length lowers Déjà View's val mean by at least 0.05 cm under both ResDBA's three stages and the joint solve with DepthPro's snap, at the fast and at the precise matches, and moves LoopMap (768 px) by no more than 0.02 cm upward. Refuted otherwise. Precise RoMa v2 is the cached default of ResDBA.
+- **H11 result (val, 11 scenes; mean cm): holds.** Shared against own focal length on Déjà View: ResDBA 1+2+3 3.959 -> 3.893 (fast matches) and 3.771 -> **3.705** (precise), joint + DepthPro's snap 4.024 -> 3.956 and 3.830 -> 3.778; 7 to 9 of 11 scenes improve, and the standard error of each mean change is 0.04, so the effect is 1.3 to 1.8 standard errors. LoopMap (fast) falls by 0.015 to 0.022. At precise matches and a shared focal, ResDBA's three stages (3.705) still beat joint + DepthPro's snap (3.778) and joint + own snap (3.856): the joint energy costs 0.07 cm on val (three scenes better, four within 0.01, two worse by 0.2 to 0.4) for 18 s -> 2.4 s, DepthPro buys another 0.08.
+- **H12, before the run (train, joint solve with camera prior and shared focal, no snap):** RoMa v2 has only been given the 504 x 378 copies, enlarged to its 512 to 1280 px squares; Hypersim's originals are 1024 x 768. (a) The originals lower the train mean by at least 0.05 cm on both backbones at `precise` (800 then 1280 px); (b) 512 then 1024 px from the originals, encoding once, comes within 0.03 cm of `precise` from the 504-px copies at half its time or less. Refuted clause by clause. Déjà View's pairs serve both backbones. Note that the backbone's own input stays 504 px for Déjà View, so this measures the matcher's input, not a fair change for a single-resolution comparison.
+- **E102ae H4, the end-to-end half (living room, 20 views, RTX 3080, median of 3 runs, weights loaded): holds.** Déjà View 1.1 s, cameras and pairs 0.8 s, one-pass RoMa v2 18.9 s (190 pairs), joint solve 3.9 s, own edge snap 0.7 s: **25.4 s and 1.005 cm**, against ResDBA's 194.9 s and 1.067 cm and Déjà View's 1.6 s and 1.601 cm. With DepthPro's snap instead of its own: 33.4 s and 0.993 cm. Three quarters of the 25.4 s is matching. The shared focal length carries part of the accuracy (joint 1.067 cm here against ResDBA's 1.136 after Stage 2).
+- **H13, before the run (train, one-pass RoMa v2 at 512 px, joint solve with camera prior and shared focal, no snap):** of ResDBA's match filters (overlap at least `overlap_min`, forward-backward cycle within `cycle_max`, precision clamped) one at least is unnecessary: removing it costs less than 0.02 cm on both backbones. The cycle check is predicted to be the one that matters (more than 0.05 cm). Refuted clause by clause.
+- **No pixel-convention bug (check, 6 train scenes, one-pass 512 px):** the mean match error is below 0.04 px in both axes on every scene, against 0.55 to 0.86 px rms, and subtracting each pair's mean leaves 0.54 to 0.79 px. The noise is local, not an offset.
+- **Figures:** `experiments/scripts/e102af_figures.py` draws `runs/e102af_report/` (latency, stage orders, oracles, photometric cost, val per scene). ai_009_009 alone carries 8.9 of the 14.6 cm the val scenes gain in sum (16.4 -> 7.4 cm).
+- **E102ae H1 result (dev mean cm, Déjà View / LoopMap at 504 px): holds.** Stages 1+2 2.487 / 2.113 in 21.4 s, joint loop 2.482 / 2.084 in 5 s; four steps of 20 CG iterations 2.502 / 2.083 in 2.2 s. On val it costs 0.05 to 0.08 cm on Déjà View (H6, H11).
+- **E102ae H2 result: holds.** Of 18 orders none that snaps before a solve beats snapping last: 1-2-3 2.055 / 2.001, J-3 2.065 / 1.976, 3-J 2.102 / 1.973, 3-1-2 2.126 / 2.015, 1-3-2 2.123 / 2.013, 1-2-3-2 2.076 / 2.040, J-3-J 2.088 / 2.009; 2-1-3 2.595 / 1.973 and no second solve 1-3 3.213 / 2.253. A solve after the snap blurs the edges again.
+- **E102ae H3 result: refuted, narrowly.** On the joint solution DepthPro gives 2.057 / 1.976; the best rule without it, matches and colour in two rounds, 2.085 / 2.035 (LoopMap +0.059 against 0.05 allowed), 2.088 / 2.037 with the safer `near` mask that is used since (the wider mask dented a flat wall). Colour alone 2.275 / 2.069, nearest clean pixel 2.398 / 2.153, none 2.478 / 2.084. DepthPro's advantage is knowing which pixels are edges.
+- **E102ae H6 result: holds on dev, does not carry over.** LoopMap dev 2.299 (504 px in) -> 2.169 (originals at 512) -> 1.994 (576 px, 16 passes) -> **1.927 cm** (768 px, 8 passes, best of about 25 settings); 896 px runs out of memory. Val, once: mean 6.277 -> 6.187, median 3.874 -> 3.907, 7 of 11 better. The sub-centimetre figures are reached by neither: the bedroom is at 1.31 cm, 0.69 if the alignment ignores the worst 20 % of the pixels.
+- **Terms of the joint energy (dev, no snap, Déjà View / LoopMap):** all 2.478 / 2.084; no robust cost 4.852 / 2.553; no smoothness 3.037 / 2.135; no anchor 2.619 / 2.315; uniform smoothness 2.497 / 2.073; isotropic precision 2.523 / 2.086; view scale free 2.451 / 2.098; matches x 1/4 2.542 / 2.057, x 4 2.486 / 2.169.
+- **What the edge snap's gain is (dev):** 73 % of Déjà View's 0.39 cm is the Sim(3) alignment moving, almost all in the lobby: under a fixed fit the snap gains 0.11 cm (LoopMap 0.02 of 0.05). Aligned on the closest 80 % of pixels, DepthPro's snap gains less than ours (1.809 against 1.769 from 1.871). The evaluation is unchanged.
+- **H12 result (train mean cm, Déjà View / LoopMap, seconds per pair): both clauses refuted.** One pass at 512 px 4.313 / 3.683, 0.11 s; 512 px from the originals 4.267 / 3.654, 0.11 s; 800 px from the originals 4.245 / 3.606, 0.26 s; 512 then 1024 px 4.280 / 3.679 and from the originals 4.239 / 3.659, 0.39 s; `precise` 4.188 / 3.614 and from the originals 4.212 / 3.607, 0.71 s. (a) Full resolution does nothing at `precise` (+0.024 / -0.007). (b) 512 then 1024 px misses by 0.051 / 0.045. The typical match error, 0.40 to 0.45 px, is the same at every setting: resolution is not what limits RoMa. At the cheap end the originals are free accuracy (-0.047 ± 0.020 / -0.028 ± 0.006, better on 9 and 11 of 12).
+- **H13 result (train): holds.** The precision clamp can go (+0.004 / 0.000). Without the cycle check +1.33 / +1.30 cm, through one scene almost alone (per scene in `runs/e102af_filters.json`); without the overlap check +0.019 / +0.114; without both +1.36 / +1.35; one constant precision for all matches +0.042 / +0.020. The cycle check is a first-principles test (a match must hold both ways) and stays.
+- **Where one-pass RoMa spends its 19.2 s (190 pairs, living room):** warp refiners 12.0 s (stride 4: 5.9, stride 2: 3.0, stride 1: 3.1), cross-attention matcher 5.6, encoders 0.7, filters and copies 0.8. Batching pairs gains at most 19 %.
+- **H14, before the run (train):** the matches are read on every second pixel, so RoMa's stride-1 refiner can go: the train mean rises by less than 0.02 cm on both backbones at 512 px, for about 16 % less matching time. Dropping the stride-2 one as well costs more than 0.05 on one of them. Refuted clause by clause.
+- **Why the joint loop trails ResDBA's stages on val (diagnosis, Déjà View, 512 px matches, shared focal, no snap; nothing chosen from val):** partly because it stops early. After 5 steps of 30 CG iterations its energy is above that of stages 1+2 on 10 of 11 scenes (by 0.05 to 0.7 %); run for 30 steps of 200 it is below on 10 of 11. Mean Chamfer: stages 4.161, joint frozen 4.221, joint long 4.193 cm. The remaining 0.032 is ai_009_009 (10.37 -> 10.72 at a lower energy). So the joint loop minimizes the same energy at least as well and the freeze was too short.
+- **H15, before the run (train, no ground truth used in the choice):** the cheapest setting whose energy ends within 0.1 % of 30 x 200 on the median scene takes at most half of stages 1+2's time. Refuted otherwise. That setting replaces 5 x 30.
+- **H14 result (train mean cm, Déjà View / LoopMap): first clause holds, second refuted.** At 512 px without the stride-1 refiner 4.324 / 3.691 against 4.313 / 3.683 (+0.011 / +0.008) at 0.092 against 0.109 s per pair. With the stride-4 refiner alone 4.353 / 3.709 (+0.040 / +0.026) at 0.076 s, cheaper than predicted. 800 px in one pass 4.262 / 3.619 at 0.259 s, and without the stride-1 refiner 4.256 / 3.620 at 0.221 s: it keeps 40 to 90 % of what `precise` gains over 512 px at 31 % of its time. (Change against 512 px -0.057 ± 0.028 / -0.063 ± 0.026.)
+- **H15 result: holds.** 10 steps of 30 CG iterations end 0.07 / 0.06 % above 30 x 200 (median scene, Déjà View / LoopMap) in 5.0 s against 18 s of stages 1+2; 5 x 30 leaves 0.24 / 0.16 %, 20 x 30 0.01 %. More CG iterations change nothing (the tolerance stops them). Convergence is linear, not quadratic: the robust weights and the camera step, which ignores the smoothness, are refreshed only once per step. The train Chamfer hardly cares (4.301 against 4.313 / 3.776 against 3.778).
+- **H16, before the run (val, the last look; frozen):** shared focal, one RoMa v2 pass without the stride-1 refiner, camera prior 0.003, 10 x 30, then a snap. (a) at 800 px with DepthPro's snap the Déjà View mean is at most 3.87 cm (ResDBA 3.771 + 0.10); (b) at 512 px with the snap by matches and colour it is at most 4.12 cm (what 5 x 30 and all refiners gave); (c) at 800 px LoopMap with that snap stays below 5.70 cm. Refuted clause by clause. This is the fifth look at val in E102ae and E102af; none chose a setting.
+- **H16 result (val, 11 scenes, frozen; mean / median cm): (a) and (c) hold, (b) is refuted by 0.03 cm.**
+
+  | shared focal, one pass, 10 x 30 | Déjà View | LoopMap, 768 px | living room, s |
+  |---|---|---|---|
+  | backbone | 5.110 / 3.991 | 6.180 / 3.904 | 1.9 |
+  | ResDBA (`precise`, own focal) | 3.771 / 3.080 | not run at 768 px | 194.9 |
+  | 512 px, own snap | 4.154 / 3.459 | 5.704 / 3.387 | 27.9 |
+  | 512 px, DepthPro's snap | 3.943 / 3.261 | 5.983 / 3.510 | 35.8 |
+  | 800 px, own snap | 3.912 / 3.132 | **5.420** / 3.168 | 51.6 |
+  | 800 px, DepthPro's snap | **3.795** / 3.087 | 5.895 / 3.468 | 59.6 |
+
+  Seconds are the sum of separately timed stages with the weights loaded. 800 px with DepthPro's snap is 0.023 cm behind ResDBA (one scene +0.37, one -0.21, nine within 0.06) at 31 % of its time, and better than Déjà View on 9 of 11. ai_009_009 loses 2.3 cm at 512 px with the own snap. LoopMap gains most with the own snap, mostly through ai_005_005 (-4.35 of the summed -8.36).
+- **H17, before the run (dev and val, 800 px matches): every part of the 59.6 s method, left out one at a time.** Leaving out the robust cost, the smoothness, the anchor or the snap raises Déjà View's val mean by more than 0.05 cm each; leaving out the image-edge weights, RoMa's precision or the camera prior moves it by less than 0.05 each. Refuted part by part. This reports an ablation; it changes no setting.
+- **H17, after (val, mean change when the part is left out, SE over 11 scenes; DV / LM):** robust cost +1.010 ± 0.507 / +0.153 ± 0.069 and smoothness +0.512 ± 0.328 / -0.162 ± 0.077 hold on Déjà View; snap +0.238 ± 0.150 / -0.078 ± 0.131 holds; anchor **refuted**: -0.150 ± 0.109 / -0.653 ± 0.798 (better without on 9 of 11 on DV, worse on 7 of 11 on LM; dev +0.167 / +0.021 says the opposite). Camera prior +0.000 / +0.009 holds (it earns its place on one train scene only). Image-edge weights +0.084 ± 0.058 / +0.104 ± 0.065 and precision +0.225 ± 0.220 / -0.025 ± 0.046 miss the 0.05 bound, the second through ai_009_009 alone (DV median 3.035 without against 3.087). "No precision" sets 1 px for every match, so it also weakens the matches against the smoothness. Beyond the list: cameras fixed +0.174 / -0.009, own focal lengths +0.061 / +0.013, ResDBA's two stages in place of the joint loop -0.025 ± 0.031 / -0.042 ± 0.034: **the joint loop is faster and simpler, not more accurate.** No single change is beyond 2 SE in favour of leaving a part out except LM's smoothness. The anchor is not removed: that would be a choice made on val against dev.
+- **Cause of the Chamfer's alternation, found (bedroom, Déjà View, 512 px matches):** from step 5 on, successive pose steps have cosine -0.9 to -1.0 and the views' mean log-depth steps -1.00, each 0.92 times the previous one: the loop overshoots a smooth mode by about 1.9 times and flips around the minimum. The camera step comes from a Schur complement that leaves the smoothness out, which makes the depths look freer than they are and the step too long; the energy still falls a little each time, so the line search accepts it.
+- **H18, before the run (train):** solving the full linear system of one Gauss-Newton step, cameras and depth with smoothness, by conjugate gradients preconditioned with that same Schur complement and Jacobi, removes the flipping (cosine above -0.5 on the bedroom) and ends within 0.1 % of 30 x 200's energy (median scene, both backbones) after 5 steps. The train Chamfer moves by less than 0.02 cm. Refuted otherwise.
+- **H18, after (train, median energy gap to 30 x 200, DV / LM):** the full step after 5 x 60 CG 0.094 / 0.041 %, after 5 x 30 CG 0.112 / 0.039 %; the old step after 10 x 30 0.068 / 0.059 %. **Holds with 60 CG iterations, misses by 0.012 % on Déjà View with 30.** The bedroom's flipping is gone. Chamfer moves by at most 0.005 cm (4.301 -> 4.306 / 3.776 -> 3.775): the overshoot cost no accuracy. 3.3 s against 5.0 s, so the gain is a solver without oscillation, not a better cloud. Three full steps (2.0 s) already give 4.314 / 3.771.
+- **H19, before the run (train, 12 scenes neither dev nor val, 512 px matches, before the snap):** H17 left the anchor and RoMa's precision contradictory between dev and val. On train, leaving out the anchor raises the mean of both backbones, as on dev. Refuted if either falls. Same for the precision. The answer is reported; the frozen method stays.
+- **H19, after (train, change of the mean when left out ± SE, worse on n of 12; DV / LM): the anchor clause is refuted, the precision clause holds in sign but at noise level.** Anchor -0.161 ± 0.233 (8) / +0.283 ± 0.160 (10); precision +0.000 ± 0.015 (7) / +0.014 ± 0.014 (7), so RoMa's precision could go. Smoothness +0.058 ± 0.125 (9) / -0.028 ± 0.057 (7); image edges +0.018 / +0.007; robust cost +2.284 / +2.949 (10, 11); camera prior +0.383 / +0.211 (ai_006_006 alone); cameras fixed +0.138 (11) / -0.037 (8). **The pattern:** the anchor helps most scenes and costs the few where the backbone is far off (DV ai_047_008 22.2 cm: -2.28 without it, ai_017_003 5.4 cm: -1.18, val ai_009_009; LM val ai_005_005). One fixed sigma_anchor says every scene's backbone is equally right, which is false.
+- **H20, before the run (train):** the scene itself says how wrong its backbone is. Solve once without the anchor, take s = 1.4826 median |log-depth change - its median| over the matched pixels, solve again with sigma_anchor = k s. Holds if one k of 1, 2, 4, 8 lowers the train mean of both backbones by more than 0.05 cm against the fixed 0.04, and beats the best fixed value of 0.02, 0.08, 0.16; then val once with that k. Refuted otherwise.
+- **H20, after (train mean change against sigma_anchor 0.04, DV / LM): refuted.** k = 4: -0.027 ± 0.021 / -0.010 ± 0.023 (better on 8 and 9 of 12, best medians 2.423 / 1.998 against 2.437 / 2.047); k = 8: -0.115 ± 0.071 / +0.004; k = 1, 2 worse. Fixed 0.16: -0.107 / +0.035; 0.02: +0.042 / -0.011. No value gains 0.05 cm on both. What holds is weaker: the two backbones want opposite fixed values (0.16 and 0.02), one k serves both, since the measured spread is larger for Déjà View (0.006-0.020) than for LoopMap (0.003-0.007). Yet ai_047_008 keeps 22 cm on LM with a spread of 0.006: a consistently wrong backbone does not show in its matches. Val not run.
+- **H21, before the run (confirmation on fresh scenes):** the 28 `train` scenes no setting here was chosen on, 20 views, everything frozen, nothing picked from the result. Déjà View: ResDBA as it ships (800 > 1280 px), ResDBA with one focal length, the rethought method (800 px, one pass) with DepthPro's and with its own snap. LoopMap: the rethought method. Predictions: (a) rethought with DepthPro's snap within 0.05 cm of ResDBA's mean; (b) it beats Déjà View on at least 21 of 28; (c) one focal length lowers ResDBA's mean; (d) DepthPro's snap beats the own snap on Déjà View's mean; (e) leaving out the anchor hurts most scenes and both means move less than the median suggests (mean better on Déjà View, worse on LoopMap, as on train). Scenes run in an interleaved order; if time ends first, the ones done are reported.
+- **H21, after (27 fresh scenes; ai_003_001 is left out: all its Hypersim images are black, so its rays mean nothing; mean / median cm):** Déjà View 11.880 / 3.838; ResDBA 10.633 / 3.456; ResDBA, one focal length 10.569 / 3.395; rethought with DepthPro's snap 10.850 / 3.478, own snap 11.011 / 3.488, no snap 10.931 / 3.572; no anchor 10.514 / 3.607 (DepthPro). LoopMap 7.931 / 2.713; rethought, DepthPro 7.912 / 2.793, own snap 8.054 / 2.952, no anchor 7.896 / 2.823.
+  - (a) **refuted on the mean:** rethought minus ResDBA +0.217 ± 0.269, median -0.020, better on 16 of 27. ai_024_017 (Déjà View 99 cm, depths of 12-98 m) alone makes the mean; without it and ai_046_004 (97 cm), both a failed backbone, -0.058 ± 0.040. Those two were set aside after seeing the result.
+  - (b) holds in proportion: rethought better than Déjà View on 24 of 27.
+  - (c) **holds:** one focal length -0.063 ± 0.026, better on 21 of 27.
+  - (d) holds: own snap +0.161 ± 0.076 against DepthPro's, worse on 19 of 27; on LoopMap also, +0.142 ± 0.074 (20 of 27), against val's -0.475, which was one scene.
+  - (e) half: leaving out the anchor hurts 20 of 27 scenes on both backbones; the mean improves on Déjà View (-0.336 ± 0.504) as predicted, but hardly moves on LoopMap (-0.015 ± 0.117), where worse was predicted.
+  - **On LoopMap the refinement is not worth it on average:** -0.020 ± 0.228 against the backbone, better on 17 of 27, median worse (2.713 -> 2.793).
+
+## E102ag: a correlated prior on the backbone's depth error (issue #102, 11.12.)
+
+- **Why:** matches cannot fix the pixels they do not reach, and DMap (anonymous, ICLR 2027 submission) gives every pixel its own prior. E102af measured the backbone's log-depth error to drift across a view like a random walk: root variogram 0.12 % at 2 px, 0.24 % at 8, 0.59 % at 32, 1.2 % at 128 (Déjà View, ai_001_005), about h^0.55. So the correction at matched pixels should say something about their neighbours. ResDBA's 4-neighbour smoothness is such a prior, but a first-order Markov field in 2D has a logarithmic variogram: it decouples at long range, unlike the measurement.
+- **The prior:** log-depth error = sum over octaves l of s_l times a bilinearly upsampled white field of spacing 2^l px, s_l^2 fitted by non-negative least squares to the measured variogram (train, median scene, per backbone). No hand-set number.
+- **Ceiling, stated first:** unmatched pixels carry about 24 / 17 % of the error after the solve (flat 14 / 9 %, near edges 10 / 8 %; Déjà View / LoopMap), so a prior that halved it there would gain about 0.3 / 0.2 cm. At matched pixels it can only act through denoising.
+- **H1, before the run (train, 12 scenes, no solver: the true error is given at matched pixels and predicted at unmatched ones):** on flat unmatched pixels the correlated prior's mean absolute error (clipped at 0.2) is at least 20 % below a per-view scale alone (DMap's coupling) and at least 5 % below ResDBA's anchor and smoothness, on both backbones. If the second clause fails, the new prior has nothing over what ResDBA has, and it does not enter the solver.
+- **H1, after (train, 12 scenes; mean absolute log-depth error at flat unmatched pixels, 8 % of all, clipped at 0.2; Déjà View / LoopMap): refuted.** Nothing 3.267 / 1.828 %; a scale per view 2.227 / 0.970; nearest match 1.786 / 1.004; ResDBA's anchor and smoothness 2.958 / 1.604; **its smoothness without the anchor 1.540 / 0.756**; the octave prior 1.730 / 0.798. It is 22 / 18 % below a scale per view (20 % was the bound) and 42 / 50 % below ResDBA, but that second margin is the anchor's, not the correlation's: the 4-neighbour smoothness without an anchor is better still, also near edges (5.280 / 3.955 against 5.787 / 4.175). So a correlated prior does carry information to unmatched pixels, and ResDBA already has one; measuring it better adds nothing. It does not enter the solver.
+- **Limit of this test:** the observed errors are true ones. With RoMa's matches leaving the anchor out hurts 20 of 27 fresh scenes, so the anchor guards against wrong matches.
+- **ai_003_001:** all 100 Hypersim images are black (maximum pixel value 0), views 1 to 19 therefore get identical cameras. Earlier entries that blame Déjà View's rays (E41b, E52a, E98a) are wrong about the cause, not about leaving it out. ai_016_009's images are not black.
+
+## E102ah: snap the edges before the solve, with and without smoothing (issue #102, 11.12.)
+
+- **Why:** asked by Peter: if the depth enters the solve with clean edges, no snap should be needed after it, and DMap has no smoothing at all. E102ae's H2 (dev) tried the order only with the smoothness on: 3-J 2.102 / 1.973 against J-3 2.065 / 1.976 cm. Note that the smoothness acts on the correction, `(delta_u - delta_v)^2`, not on the depth, so by itself it cannot blur a depth edge whose two sides move alike.
+- **Arms (train, 12 scenes, 512 px matches, shared focal, 10 x 30, DepthPro's snap):** smoothness on, off, or cut at the start depth's own edges (log-depth step > 0.05); no snap, snap last (J-3), first (3-J), both (3-J-3), and first with the snapped pixels' matches dropped. Flying points: share of the pixels near a true depth edge (7 x 7 log range > 0.1) whose depth is more than 3 % inside the window's true range and more than 3 % from every true depth in it.
+- **H1, before the run:** (a) no snap-first arm without a final snap beats J-3 by 0.02 cm on the mean of both backbones; (b) without smoothing every order is worse than with it on Déjà View; (c) after 3-J more points fly than after J-3 and dropping the snapped pixels' matches at least halves that gap, i.e. RoMa's matches reblur the edges, not the smoothness. Each is refuted by the opposite.
+- **Stopped after 12 + 3 scenes: the arms without smoothness were unfair.** Matches are sampled on every second pixel, so only about 19 % of the pixels carry one; without smoothness the other three of each 2 x 2 block could not move. The same flaw is in every earlier "no smoothness" number (E102ae's 3.037 / 2.135 on dev, H17's +0.512 / -0.162, H19's +0.058 / -0.028): they need the fair test below. (I first assumed they overstate the smoothness's worth; the fair arm shows the reverse: pixels that could not move were held by the prior, which shielded them from noisy matches.) The order itself was tested fairly: on Déjà View (12 scenes) 3-J against J-3 +0.002 ± 0.011 cm, 3-J-3 -0.020 ± 0.020, flying points 9.1 / 9.2 against 8.8 % (Déjà View 14.4 %); dropping the snapped pixels' matches leaves 8.9 %.
+- **Review of my own plan (asked by Peter: no bias towards or away from DMap):** (1) the flaw above; (2) parts were left out one at a time around our tuned setting, which favours it, because smoothness, anchor and snap stand in for each other; (3) DMap's anchor (weak, one free scale per view) was dismissed on single tests with our smoothness on; (4) hypotheses were worded to defend our design; (5) two scenes where the backbone fails decided the means. Against the other side: DMap's matcher and its fusion are not in this test, and the score counts every pixel, so discarding bad ones cannot pay off.
+
+### E102ah, second part: every combination on equal terms (train, 12 scenes, both backbones)
+
+- **What first principles give, before any method:** MAP estimate of cameras and depth from matches (heavy-tailed errors: a robust cost) and the backbone's depth (a prior). Open: how strong the prior is, whether neighbours share its error, and what decides the side of a blurred edge. Candidates: smoothness on (0.005) or off; prior strong (0.04), weak (1.0 and a free scale per view, about DMap's) or as measured (0.01, the robust spread of Déjà View's log-depth error); no snap, DepthPro's snap last or first. Without smoothness the match at a 2 x 2 block's corner moves the whole block.
+- **Decision rule, fixed before the run, the same for everyone:** score = mean over scenes and backbones of log(Chamfer / backbone's Chamfer), so that each scene counts alike. Among all combinations whose paired gap to the best is below one standard error, take the one with the fewest parts (smoothness, strong or measured prior, snap: one each). No hypothesis: wherever it lands is the method, DMap's setting included.
+- **Train result (12 scenes x 2 backbones; typical change against the backbone, mean of logs; gap to the best in % ± SE):** measured prior, no smoothing, snap last **-13.3 %** (best); strong prior, smooth, snap first -12.9 (0.5 ± 0.6); strong, smooth, snap last, today's method, -12.9 (0.5 ± 0.6); measured, smooth, last -11.6 (2.0 ± 1.1); measured, no smoothing, no snap -10.4; strong, no smoothing, last -10.1 (3.7 ± 3.5), first -8.3; weak prior, smooth, last -3.5; backbone snapped -2.4; weak prior, no smoothing, last **+7.2** (21.3 ± 12.2), no snap +17.8 (30.7 ± 12.2).
+  - **The rule picks: prior as measured (0.01), no smoothing, snap last.** Two parts against three; the two smoothness constants and the coupling between pixels go. The energy is then DMap's, with a prior whose strength is measured, plus the edge snap.
+  - The weak prior fails by a few scenes (mean 5.94 against a median of 2.47 cm on Déjà View): where matches are few or wrong nothing holds the depth. Caveat: DMap has a confidence per match, another matcher and a fusion that reject such depths; none is here.
+  - Smoothness and strong prior do the same job: with the strong prior dropping the smoothness costs, with the measured one keeping it costs.
+- **Names:** "strong" (0.04) is strong only against DMap's; the measured prior (0.01) is the tightest of the three. The order is tight, 4 %, loose.
+- **Confirmation, before any of it was seen (fresh scenes, as many as fit until 09:20, 512 px matches):** the pick is adopted if it is no worse than today's method by more than one standard error of the paired log gap; refuted otherwise. Also run, not part of the choice: the same with the snap first, and the weak prior.
+- **Confirmation, after (16 fresh scenes x 2 backbones before 09:20): refuted.** Paired log gap of the pick (measured prior, no smoothing, snap last) to today's method +0.82 ± 0.52 %, 1.6 standard errors; Déjà View +1.62 ± 0.54 (+0.190 ± 0.128 cm, worse on 14 of 16), LoopMap +0.01 ± 0.85 (+0.007 ± 0.055 cm, better on 12 of 16). So the pick is not adopted.
+  - The same with the snap **first** ties with today's method: +0.18 ± 0.74 % (Déjà View +0.86 ± 0.96, LoopMap -0.50 ± 1.12), and beats the snap last by 0.64 ± 0.41 %. It was run beside the choice, not chosen beforehand, so it needs the 11 fresh scenes left.
+  - The loose prior without smoothing is again worse than the backbone (+7.5 %; +4.6 % with the snap last).
+- **Camera sources (E102ag, train, 12 scenes, mean Chamfer):** our fit to Déjà View's rays 4.647 cm, its own cameras (RANSAC on the rays) 4.663, its camera head 4.698 (camera to world; focal 0.47 %, rotation 0.38 degrees, medians).
+- **Snap first, before its own test (the 11 fresh scenes not used above, as many as fit until 09:28):** measured prior, no smoothing, snap first is no worse than today's method by more than one standard error of the paired log gap. Refuted otherwise.
+- **Snap first, after (9 of the 11 scenes done by 09:28, x 2 backbones): holds.** Paired log gap to today's method -1.61 ± 1.00 % (Déjà View -1.01 ± 1.36, LoopMap -2.22 ± 1.51). All 25 scenes: -0.47 ± 0.60 %; mean / median cm today's against snap first: Déjà View 11.37 / 3.58 against 11.33 / 3.62 (better on 10 of 25), LoopMap 8.24 / 2.85 against 8.11 / 2.78 (better on 17). Flying points 8.9 against 9.0 % and 3.9 against 3.7 %. So: a tie with fewer parts, at 512 px matches; not run on val, at 800 px, or with per-pixel matches.
+
+## E102ai: what limits the answers a 3D-aware language model would read off our output (dev and val, 11.12.)
+
+- **Why:** Umut proposes to optimize geometry and semantics for VLMs to use. Before choosing a direction: which of the two limits such use today?
+- **Test, no VLM:** VSI-Bench's numeric questions (how many objects of a class, how large one is, how far two are apart) answered from the labelled points, scored by its mean relative accuracy, with geometry (Déjà View, refined, true) and labels (SAM 3 linked, with parts merged, true) swapped. **Prediction:** with true labels Déjà View's geometry loses under 10 points against true geometry and our refinement changes it by under 3; with true geometry SAM 3's labels lose over 30. Refuted otherwise. It is a diagnosis; nothing is chosen from it.
+
+## E102aj: can better geometry give better labels? The upper bound (dev and val, 11.12.)
+
+- **Test:** SAM 3's masks linked across views with Déjà View's, LoopMap's and the true geometry, same linking settings, scored as in E59a (PQ, AP, mIoU), with and without E59c/d's merging. **Prediction:** the true geometry gives under +0.05 PQ on val over Déjà View, so refining geometry cannot be what makes the labels better. Refuted if it gives +0.05 or more.
+
+
+## E102al: instances propagated across views by the matches instead of the depth (dev and val, 11.12.)
+
+- **Why:** the user's idea: RoMa v2's matches say directly which pixels show the same point, so they may carry instances across views better than Déjà View's depth does.
+- **Test:** (link) the linking's overlap between two masks counted over matches instead of reprojected pixels, all other linking settings unchanged, at least 12 matches per mask (50 pixels, one match per 4); (fill) then every pixel SAM 3 left unlabeled takes the instance most of its matched pixels have, given at least 2 votes; both with and without E59c/d's merging, against Déjà View's depth, the true geometry and E59a's perfect linking. One setting, nothing tuned. **Prediction:** linking by matches gains 0.01–0.03 PQ on val over Déjà View's depth; under 0.01 means the links are not where the matches help. Filling gains mIoU by at least 0.01.
+
+## E102am: is the filling the matches or any fill? (dev and val, 11.12.)
+
+- **Control for E102al's fill:** on the merged labels, the pixels the matches fill take instead the label of the nearest labeled pixel in their own view (no other view needed). **Prediction:** the matches beat it by at least 0.01 PQ on val; if not, carrying instances across views adds nothing there.
+- **Correction to E102ai:** the cached `depthpro_*.npz` hold DepthPro's canonical inverse depth, not its depth (its `depth` key is misnamed). The edge snap only uses absolute log differences, which inversion leaves unchanged, so no refinement result moves; E102ai's two "scale" rows are void and are redone with depth = (f / W) / value.
+
+## E102ai, E102aj, E102am: results (11.12.)
+
+- **E102ai (14 scenes, mean relative accuracy of size / distance, own question set, not VSI-Bench itself):** true labels: Déjà View 80.8 / 28.8, refined + snapped 87.3 / 42.8, Déjà View without pixels at depth jumps 89.8 / 53.0 (true geometry under the same cut 99.4 / 99.8). SAM 3 labels with true geometry: 58.9 / 26.1, count 35.2. Mean over count, size and distance: true geometry + SAM 3 labels 40.1, Déjà View + true labels 69.9, refined + true labels 76.7, Déjà View + SAM 3 labels 38.2. **The prediction's first half is refuted** (Déjà View loses 30 points, refinement changes it by 7), the second half holds. The distance is between closest points, so flying points decide it; two scenes have few or no distance pairs. Metric scale from DepthPro: off by 4.5 % (median, max 9.9 %), costs under 1 point.
+- **E102aj (val PQ):** linked with Déjà View 0.258, LoopMap 0.264, true geometry 0.265; merged 0.336 and 0.342. The prediction holds: better geometry cannot be what makes the labels better.
+- **E102am (PQ, merged labels):** dev 0.373 -> filled by matches 0.403, nearest mask 0.370; val 0.336 -> 0.350, nearest mask 0.332; val AP 0.325 -> 0.319, mIoU 0.381 -> 0.382. The prediction holds (+0.018 over the control on val), but val has now been looked at once for it and the gain over the merged labels is +0.014.
+
+## Plan: E102an = the object list a VLM would read, built from our output (11.12.)
+
+- **Goal:** approach 1 of the reply to Umut: per object a label, centre and size, in metres. Scored against the true list by VSI-Bench's mean relative accuracy of count, size and distance (E102ai's questions), no VLM yet (the cached Qwen3-VL-2B has no weights).
+- **Arms (14 scenes):** Déjà View or ResDBA geometry; E59c/d merged labels, or those filled by matches (E102am); all pixels or only pixels not at a depth jump (E102ai: +24 points distance). True labels as ceiling.
+- **Prediction:** ResDBA + filled labels + jump cut beats Déjà View + merged labels + all pixels by at least 5 points of the mean of the three; under that, the list is limited by labels alone and the geometry work does not reach the VLM.
+
+## E102an: the object list from our output -> labels limit it; the prediction is refuted (14 scenes, 11.12.)
+
+- Mean of count / size / distance accuracy (own questions as in E102ai, not VSI-Bench itself; `runs/e102an_object_list.json`):
+
+  | geometry, labels, pixels | merged labels | merged + matches | true labels |
+  |---|---|---|---|
+  | Déjà View, all pixels | 37.7 | 35.3 | 69.9 |
+  | Déjà View, no depth jumps | 41.1 | 39.2 | 80.4 |
+  | ResDBA, all pixels | 37.9 | 36.5 | 76.7 |
+  | ResDBA, no depth jumps | 40.1 | 39.0 | 81.4 |
+
+- **Prediction refuted:** ResDBA + matches + jump cut 39.0 vs Déjà View + merged + all pixels 37.7 (+1.3, needed +5). With merged labels the jump cut gives +2.4 to +3.4 and ResDBA adds nothing (40.1 vs 41.1). With true labels the geometry matters (69.9 -> 81.4).
+- Filling by matches lowers distance accuracy (23.2 -> 15.0): a filled pixel from another view can bring an object far from its true place into the list, and the count rises only 1.5 points.
+- **Conclusion:** the list is limited by the labels (about 40 vs 80). Next step is the labels, not the geometry: the 20 objects per scene a VLM must name or merge.

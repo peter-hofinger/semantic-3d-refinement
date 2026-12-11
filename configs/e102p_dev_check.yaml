@@ -1,0 +1,58 @@
+# E102p Phase 2 dev sanity check of combined lean variants before val.
+map_ba:
+  covis_min: 0.10
+  covis_depth: 0.10
+  stride: 2
+  overlap_min: 0.5
+  cycle_px: 1.5
+  precision_min: 0.1
+  precision_max: 10.0
+  c_reproj: 3.0
+  c_depth: 3.0
+  sigma_depth: 0.02
+  sigma_prior: 0.08
+  sigma_smooth: 0.005
+  sigma_image: 0.05
+  sigma_pose: 0.2
+  sigma_scale: 0.1
+  confidence_min: 0.1
+  confidence_max: 10.0
+  delta_max: 2.0
+  behind_max: 0.01
+  stage1_iters: 50
+  stage1_history: 20
+  depth_iters: 40
+  depth_history: 10
+  pose_iters: 20
+  pose_history: 20
+  cycles: 2
+  tolerance_grad: 1.0e-9
+  tolerance_change: 1.0e-12
+variants:
+  - name: Déjà View (all pixels)
+    refiner: none
+  - name: E102i (baseline)
+    refiner: map_ba
+    stage: 2
+  - name: lean_only
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      use_prior: false
+      gauge_scale: false
+  - name: lean_no_depth
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      use_prior: false
+      gauge_scale: false
+      use_depth: false
+  - name: lean_best
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      use_prior: false
+      gauge_scale: false
+      smooth_kind: charbonnier
+      sigma_smooth: 0.002
+      smooth_eps: 0.001

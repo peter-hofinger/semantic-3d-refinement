@@ -99,6 +99,7 @@ from src.refinement.multiview import (
     scene_normals,
 )
 from src.refinement.roma_matches import MATCHERS, cached_dense_matches
+from src.refinement.schur_ba import SchurBAConfig, SchurScene
 from src.segmentation.base import NO_INSTANCE, Segmentation
 from src.segmentation.linked import working_associator
 
@@ -373,13 +374,15 @@ def map_scene(raw: dict, name: str, inputs: SceneInputs) -> MapScene | None:
     if "map_ba" not in raw:
         return None
     scene = inputs.scene
+    cfg = MapBAConfig(**raw["map_ba"])
+    stem = "romagrid_s1" if cfg.stride == 1 else "romagrid"
     shared = MapScene(
-        MapBAConfig(**raw["map_ba"]),
+        cfg,
         scene.depth,
         scene.conf,
         inputs.views.images,
         Cameras.from_centres(scene.k, scene.rotation, scene.center),
-        Path(raw["root"]) / name / f"romagrid_{raw['backbone']}_{raw['views']}.npz",
+        Path(raw["root"]) / name / f"{stem}_{raw['backbone']}_{raw['views']}.npz",
     )
     print(f"{name} | {shared.record}", flush=True)  # noqa: T201
     return shared
@@ -401,6 +404,24 @@ def dmap_scene(raw: dict, name: str, inputs: SceneInputs) -> DMapScene | None:
         Cameras.from_centres(scene.k, scene.rotation, scene.center),
         matches,
     )
+
+
+def schur_scene(raw: dict, name: str, inputs: SceneInputs) -> SchurScene | None:
+    """Match the scene for Schur BA if the config has `schur_ba`, else None."""
+    if "schur_ba" not in raw:
+        return None
+    scene = inputs.scene
+    cfg = SchurBAConfig(**raw["schur_ba"])
+    stem = "romagrid_s1" if cfg.stride == 1 else "romagrid"
+    shared = SchurScene(
+        cfg,
+        scene.depth,
+        inputs.views.images,
+        Cameras.from_centres(scene.k, scene.rotation, scene.center),
+        Path(raw["root"]) / name / f"{stem}_{raw['backbone']}_{raw['views']}.npz",
+    )
+    print(f"{name} | {shared.record}", flush=True)  # noqa: T201
+    return shared
 
 
 def calibrated(scene: Scene, rig: Rig) -> tuple[Scene, dict]:
@@ -427,15 +448,29 @@ def calibrated(scene: Scene, rig: Rig) -> tuple[Scene, dict]:
 
 
 def moved(scene: Scene, cameras: Cameras) -> tuple[Scene, dict]:
-    """Return the scene's pinholes at the new poses, and how far they moved."""
+    """Return the scene's pinholes at the new poses/intrinsics, and how far they moved."""
     rotation, centre = cameras.rotation_centre()
     turn = rotation @ scene.rotation.mT
     angle = ((turn.diagonal(dim1=1, dim2=2).sum(1) - 1) / 2).clamp(-1, 1).acos()
-    directions = torch.einsum("vab,vhwb->vhwa", turn, scene.rays[..., 3:])
+    if torch.allclose(cameras.k, scene.k):
+        directions = torch.einsum("vab,vhwb->vhwa", turn, scene.rays[..., 3:])
+        k_out, extra = scene.k, {}
+    else:
+        _, height, width = scene.depth.shape
+        v, u = torch.meshgrid(
+            torch.arange(height, dtype=scene.rays.dtype, device=scene.rays.device),
+            torch.arange(width, dtype=scene.rays.dtype, device=scene.rays.device),
+            indexing="ij",
+        )
+        grid = torch.stack([u, v, torch.ones_like(u)], -1)
+        cam_dirs = torch.einsum("vab,hwb->vhwa", torch.linalg.inv(cameras.k), grid)
+        directions = torch.einsum("vab,vhwb->vhwa", rotation, cam_dirs)
+        k_out, extra = cameras.k, {"k": cameras.k.cpu().tolist()}
     origins = centre[:, None, None].expand_as(directions)
     new = dataclasses.replace(
         scene,
         rays=torch.cat([origins, directions], -1),
+        k=k_out,
         rotation=rotation,
         center=centre,
     )
@@ -444,6 +479,7 @@ def moved(scene: Scene, cameras: Cameras) -> tuple[Scene, dict]:
         "pose_rotation_mean_deg": float(angle.rad2deg().mean()),
         "rotation": rotation.cpu().tolist(),
         "center": centre.cpu().tolist(),
+        **extra,
     }
 
 
@@ -503,7 +539,7 @@ def bundled(
 
 
 def solved(
-    inputs: SceneInputs, variant: dict, shared: MapScene | DMapScene | None
+    inputs: SceneInputs, variant: dict, shared: MapScene | DMapScene | SchurScene | None
 ) -> tuple[torch.Tensor, Scene, torch.Tensor | None, dict, float]:
     """Run or load a solver that moves cameras: depth, scene, mask, log, seconds."""
     if variant["refiner"] == "file":
@@ -512,6 +548,13 @@ def solved(
         assert isinstance(shared, MapScene), "map_ba variants need a map_ba block"
         depth, scene, record, seconds = bundled(inputs, variant, shared)
         return depth, scene, None, record, seconds
+    if variant["refiner"] == "schur_ba":
+        assert isinstance(shared, SchurScene), "schur_ba variants need a schur_ba block"
+        cfg = dataclasses.replace(shared.cfg, **variant.get("schur_ba", {}))
+        depth, cameras, record = shared.run(variant.get("stage", 2), cfg)
+        scene, poses = moved(inputs.scene, cameras)
+        seconds = record["stage1_s"] + record.get("stage2_s", 0.0)
+        return depth, scene, None, record | poses, seconds
     assert variant["refiner"] == "dmap", variant
     assert isinstance(shared, DMapScene), "dmap variants need a dmap block"
     depth, rig, certain, record = shared.run(variant["stage"])
@@ -533,7 +576,7 @@ def refine_variant(
     variant: dict,
     base: RefineConfig,
     keep_score: np.ndarray | None = None,
-    shared: MapScene | DMapScene | None = None,
+    shared: MapScene | DMapScene | SchurScene | None = None,
 ) -> tuple[float, dict, np.ndarray, np.ndarray, np.ndarray]:
     """Refine (or not) as the variant says: runtime, log, depth, points, poses.
 
@@ -672,7 +715,11 @@ def evaluate_scenes(
                     fusion(raw, inputs),
                     inputs.views.cam_to_world.astype(np.float64),
                 )
-                shared = map_scene(raw, name, inputs) or dmap_scene(raw, name, inputs)
+                shared = (
+                    map_scene(raw, name, inputs)
+                    or dmap_scene(raw, name, inputs)
+                    or schur_scene(raw, name, inputs)
+                )
                 keep = split in raw["per_scene"]
                 if keep:
                     arrays[f"{name}/labels"] = inputs.labels.instance_ids
@@ -694,7 +741,7 @@ def evaluate_scenes(
                     scores[name, variants[i]] = {"refinement_s": seconds}
                     logs[name, variants[i]] = log
                     report_bundle(name, variants[i], log, seconds)
-                    if variant["refiner"] == "dmap":
+                    if variant["refiner"] in {"dmap", "schur_ba"}:
                         skip = ("rotation", "center")
                         shown = {k: v for k, v in log.items() if k not in skip}
                         print(f"{name} | {variants[i]} | {shown}", flush=True)  # noqa: T201

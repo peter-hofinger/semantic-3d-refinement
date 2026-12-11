@@ -24,12 +24,17 @@ from src.refinement.map_ba import (
     backward_energy,
     cauchy,
     data_costs,
+    gauge_cost,
     initial,
     log_depth,
+    posed,
+    prior_cost,
     problem,
+    prune_matches,
     smooth_cost,
     stage1,
     stage2,
+    term_gradients,
     to_blocks,
 )
 from src.refinement.roma_matches import (
@@ -169,7 +174,7 @@ def test_a_wild_step_is_rejected_and_flat_residuals_are_smooth() -> None:
     depth, cameras = plane_scene()
     data = scene_problem(depth, cameras, grid_matches(depth, cameras))
     zero = initial(data)
-    wild = State(zero.delta + 3.0, zero.scale, zero.xi)
+    wild = State(zero.delta + 3.0, zero.scale, zero.xi, zero.log_f)
     assert backward_energy(wild, data, CFG) is None
     assert float(smooth_cost(zero.delta + 0.7, data, CFG)) == pytest.approx(0.0)
 
@@ -232,3 +237,117 @@ def test_match_filter_passes_a_cycle_and_rejects_a_broken_one() -> None:
     shifted = grid + torch.tensor([0.1, 0.0])  # 4 px of an 80 px image
     assert not passes(grid, grid, shifted, overlap, overlap, (80, 80), **args).any()
     assert not passes(grid, grid, grid, overlap, 0 * overlap, (80, 80), **args).any()
+
+
+def test_charbonnier_smooth_cost() -> None:
+    depth, cameras = plane_scene()
+    data = scene_problem(depth, cameras, grid_matches(depth, cameras))
+    eps, sigma = 0.002, 0.005
+    cfg = dataclasses.replace(
+        CFG, smooth_kind="charbonnier", smooth_eps=eps, sigma_smooth=sigma
+    )
+    zero = initial(data)
+    assert float(smooth_cost(zero.delta + 0.7, data, cfg)) == pytest.approx(0.0)
+
+    # Small step |d| << eps matches d^2 / (2 * eps * sigma) per active edge
+    delta_small = torch.zeros_like(zero.delta)
+    delta_small[0, 0, 1] = 1e-5
+    # edge (0,0)-(0,1) and (0,1)-(0,2) and (0,1)-(1,1): 3 edges with weight 1
+    expected_small = 3 * (1e-5) ** 2 / (2 * eps * sigma)
+    assert float(smooth_cost(delta_small, data, cfg)) == pytest.approx(
+        expected_small, rel=1e-3
+    )
+
+    # Large step |d| >> eps has gradient magnitude ~ 1 / sigma per edge
+    mask = torch.zeros_like(zero.delta)
+    mask[:, :, 1:] = 1.0
+    delta_step = (mask * 0.5).requires_grad_()
+    smooth_cost(delta_step, data, cfg).backward()
+    # Column 1 has vertical-neighbor diff=0 and horizontal diff=+0.5 on left, 0 on right
+    assert float(delta_step.grad[0, 0, 1]) == pytest.approx(1.0 / sigma, rel=1e-2)
+
+
+def test_opt_focal_recovers_corrupted_focal() -> None:
+    depth, cameras = plane_scene()
+    matches = grid_matches(depth, cameras)
+    wrong_k = cameras.k.clone()
+    wrong_k[:, 0, 0] *= 1.05
+    wrong_k[:, 1, 1] *= 1.05
+    wrong_cams = cameras._replace(k=wrong_k)
+    data = scene_problem(depth, wrong_cams, matches)
+    cfg = dataclasses.replace(
+        CFG,
+        opt_focal=True,
+        sigma_focal=10.0,
+        sigma_pose=1e3,
+        sigma_scale=1e3,
+        stage1_iters=80,
+    )
+    before = agreement(initial(data), data)
+    state, _ = stage1(data, cfg)
+    after = agreement(state, data)
+    recovered_k = posed(state, data).k
+    torch.testing.assert_close(
+        recovered_k[:, 0, 0], cameras.k[:, 0, 0], rtol=1e-2, atol=0
+    )
+    torch.testing.assert_close(
+        recovered_k[:, 0, 2], cameras.k[:, 0, 2], rtol=0, atol=1e-6
+    )
+    assert after["reproj_median_px"] < 0.2 * before["reproj_median_px"]
+
+
+def test_prune_matches_max_neighbors() -> None:
+    overlap = torch.tensor(
+        [
+            [0.0, 0.9, 0.8, 0.2, 0.1],
+            [0.9, 0.0, 0.7, 0.1, 0.1],
+            [0.8, 0.7, 0.0, 0.6, 0.1],
+            [0.2, 0.1, 0.6, 0.0, 0.9],
+            [0.1, 0.1, 0.1, 0.9, 0.0],
+        ]
+    )
+    pairs = torch.tensor(
+        [(i, j) for i in range(5) for j in range(5) if i != j], dtype=torch.int64
+    )
+    counts = torch.full((len(pairs),), 3, dtype=torch.int64)
+    m = int(counts.sum())
+    synth = GridMatches(
+        pairs,
+        counts,
+        torch.arange(m, dtype=torch.int32),
+        torch.zeros(m, 2),
+        torch.ones(m, 3),
+    )
+    pruned = prune_matches(synth, overlap, max_neighbors=1)
+    # Top-1 per view keeps undirected {0,1}, {0,2}, {3,4} = 6 directed pairs
+    kept = {(int(a), int(b)) for a, b in pruned.pairs.tolist()}
+    assert kept == {(0, 1), (1, 0), (0, 2), (2, 0), (3, 4), (4, 3)}
+    assert len(pruned.source) == 6 * 3
+    assert prune_matches(synth, overlap, max_neighbors=0) is synth
+
+
+def test_leanness_switches() -> None:
+    depth, cameras = plane_scene()
+    matches = grid_matches(depth, cameras)
+    data = scene_problem(depth, cameras, matches)
+    zero = initial(data)
+    d = zero.delta + 0.1
+    assert float(prior_cost(d, data, dataclasses.replace(CFG, use_prior=False))) == 0.0
+    off = depth.log() + 0.05
+    _, depth_off, _ = data_costs(
+        off, cameras, blocks_of(matches), dataclasses.replace(CFG, use_depth=False)
+    )
+    assert float(depth_off) == 0.0
+    iso_reproj, _, _ = data_costs(
+        off, cameras, blocks_of(matches), dataclasses.replace(CFG, use_precision=False)
+    )
+    default_reproj, _, _ = data_costs(off, cameras, blocks_of(matches), CFG)
+    torch.testing.assert_close(iso_reproj, default_reproj)
+    st = State(zero.delta, zero.scale + 0.1, zero.xi + 0.1, zero.log_f)
+    hw = gauge_cost(st, CFG)
+    no_hw = gauge_cost(st, dataclasses.replace(CFG, gauge_scale=False))
+    torch.testing.assert_close(hw, no_hw * (H * W))
+    grads = term_gradients(
+        st, data, dataclasses.replace(CFG, use_prior=False, use_depth=False)
+    )
+    assert grads["prior"] == 0.0 and grads["depth"] == 0.0

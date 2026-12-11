@@ -1,0 +1,77 @@
+# E102s Phase 1: Physical Cauchy depth anchor sweep + complete leave-one-out ablation on DV dev.
+schur_ba:
+  covis_min: 0.10
+  covis_depth: 0.10
+  stride: 2
+  overlap_min: 0.5
+  cycle_px: 1.5
+  precision_min: 0.1
+  precision_max: 10.0
+  max_neighbors: 0
+  c_reproj: 3.0
+  sigma_anchor: 0.08
+  anchor_kind: cauchy
+  sigma_smooth: 0.005
+  sigma_image: 0.05
+  lm_iters: 20
+  gn_iters: 10
+  cg_iters: 50
+  cg_tol: 1.0e-4
+  step_max: 0.5
+  delta_max: 2.0
+  use_stage1: true
+  use_precision: true
+  use_anchor: true
+  use_smooth: true
+  use_edge_weight: true
+variants:
+  - name: Déjà View (all pixels)
+    refiner: none
+  - name: e102s_a004
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      sigma_anchor: 0.04
+  - name: e102s_a008
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      sigma_anchor: 0.08
+  - name: e102s_a015
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      sigma_anchor: 0.15
+  - name: abl_no_stage1
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      use_stage1: false
+  - name: abl_no_stage2
+    refiner: schur_ba
+    stage: 1
+  - name: abl_no_precision
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      use_precision: false
+  - name: abl_no_anchor
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      use_anchor: false
+  - name: abl_l2_anchor
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      anchor_kind: l2
+  - name: abl_no_smooth
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      use_smooth: false
+  - name: abl_no_edge_weight
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      use_edge_weight: false

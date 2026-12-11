@@ -84,6 +84,16 @@ class MapBAConfig:
     cycles: int
     tolerance_grad: float
     tolerance_change: float
+    smooth_kind: str = "l2"
+    smooth_eps: float = 0.001
+    use_prior: bool = True
+    use_depth: bool = True
+    use_precision: bool = True
+    use_stage1: bool = True
+    gauge_scale: bool = True
+    opt_focal: bool = False
+    sigma_focal: float = 0.1
+    max_neighbors: int = 0
 
 
 class Blocks(NamedTuple):
@@ -99,6 +109,39 @@ class Blocks(NamedTuple):
     def part(self, start: int, stop: int) -> "Blocks":
         """Return the blocks start..stop."""
         return Blocks(*(field[start:stop] for field in self))
+
+
+def prune_matches(
+    matches: GridMatches, overlap: Tensor, max_neighbors: int
+) -> GridMatches:
+    """Keep only directed matches belonging to each view's top-k covisible partners."""
+    if max_neighbors <= 0:
+        return matches
+    views = len(overlap)
+    assert overlap.shape == (views, views), overlap.shape
+    sym = torch.maximum(overlap, overlap.T).clone()
+    sym.fill_diagonal_(-1.0)
+    k = min(max_neighbors, views - 1)
+    top = torch.topk(sym, k, dim=1).indices
+    keep_edges: set[tuple[int, int]] = set()
+    for i in range(views):
+        for j in top[i].tolist():
+            if sym[i, j] > 0:
+                keep_edges.add((min(i, j), max(i, j)))
+    pair_list = matches.pairs.tolist()
+    keep_pair = torch.tensor(
+        [(min(u, v), max(u, v)) in keep_edges for u, v in pair_list],
+        dtype=torch.bool,
+    )
+    assert keep_pair.any(), "pruning removed all pairs"
+    keep_match = torch.repeat_interleave(keep_pair, matches.counts)
+    return GridMatches(
+        matches.pairs[keep_pair],
+        matches.counts[keep_pair],
+        matches.source[keep_match],
+        matches.u_j[keep_match],
+        matches.precision[keep_match],
+    )
 
 
 def to_blocks(matches: GridMatches, block: int, device: torch.device) -> Blocks:
@@ -165,11 +208,12 @@ def problem(  # noqa: PLR0913, PLR0917 - six distinct inputs, one contract
 
 
 class State(NamedTuple):
-    """The unknowns: residual (V, H, W), per-view log-scale (V,) and twists (V, 6)."""
+    """The unknowns: residual (V, H, W), view log-scales, twists, log-focal."""
 
     delta: Tensor
     scale: Tensor
     xi: Tensor
+    log_f: Tensor
 
 
 def initial(data: Problem) -> State:
@@ -179,6 +223,7 @@ def initial(data: Problem) -> State:
         torch.zeros_like(data.start),
         data.start.new_zeros(views),
         data.start.new_zeros(views, 6),
+        data.start.new_zeros(()),
     )
 
 
@@ -195,9 +240,17 @@ def free_twists(xi: Tensor) -> Tensor:
 
 
 def posed(state: State, data: Problem) -> Cameras:
-    """Return the cameras with T_i = exp(xi_i^) T_i^0."""
+    """Return the cameras with T_i = exp(xi_i^) T_i^0 and shared focal scale."""
     poses = se3_exp(free_twists(state.xi)) @ data.cameras.world_to_cam
-    return data.cameras._replace(world_to_cam=poses)
+    k = data.cameras.k
+    if state.log_f.requires_grad or float(state.log_f.detach().abs()) > 0:
+        scale = state.log_f.exp()
+        one = torch.ones_like(scale)
+        row0 = torch.stack([scale, one, one])
+        row1 = torch.stack([one, scale, one])
+        row2 = torch.stack([one, one, one])
+        k = k * torch.stack([row0, row1, row2])
+    return Cameras(k, poses)
 
 
 def match_residuals(
@@ -235,33 +288,54 @@ def data_costs(
     """Return the summed reprojection and depth costs and the matches behind (count)."""
     r, gap, z = match_residuals(depth_log, cameras, blocks)
     x, y = r[..., 0], r[..., 1]
-    p00, p01, p11 = blocks.precision.unbind(-1)
-    mahalanobis = (p00 * x * x + 2 * p01 * x * y + p11 * y * y).clamp_min(0)
+    if cfg.use_precision:
+        p00, p01, p11 = blocks.precision.unbind(-1)
+        mahalanobis = (p00 * x * x + 2 * p01 * x * y + p11 * y * y).clamp_min(0)
+    else:
+        mahalanobis = x * x + y * y
     reproj = cauchy(mahalanobis, cfg.c_reproj) * blocks.valid
-    depth = cauchy((gap / cfg.sigma_depth) ** 2, cfg.c_depth) * blocks.valid
+    if cfg.use_depth:
+        depth = cauchy((gap / cfg.sigma_depth) ** 2, cfg.c_depth) * blocks.valid
+        depth_sum = depth.sum(dtype=torch.float64)
+    else:
+        depth_sum = reproj.new_zeros((), dtype=torch.float64)
     behind = ((z <= NEAR) & blocks.valid).sum()
-    return reproj.sum(dtype=torch.float64), depth.sum(dtype=torch.float64), behind
+    return reproj.sum(dtype=torch.float64), depth_sum, behind
 
 
 def prior_cost(delta: Tensor, data: Problem, cfg: MapBAConfig) -> Tensor:
-    """Return sum c delta^2 / (2 sigma_0^2)."""
+    """Return sum c delta^2 / (2 sigma_0^2), or zero when disabled."""
+    if not cfg.use_prior:
+        return delta.new_zeros((), dtype=torch.float64)
     total = (data.confidence * delta**2).sum(dtype=torch.float64)
     return total / (2 * cfg.sigma_prior**2)
 
 
 def smooth_cost(delta: Tensor, data: Problem, cfg: MapBAConfig) -> Tensor:
-    """Return sum over neighbour pairs of w (delta_u - delta_v)^2 / (2 sigma_g^2)."""
-    across = data.weight_x * (delta[:, :, 1:] - delta[:, :, :-1]) ** 2
-    down = data.weight_y * (delta[:, 1:] - delta[:, :-1]) ** 2
+    """Return the spatial smoothness cost over 4-neighbour pairs."""
+    assert cfg.smooth_kind in {"l2", "charbonnier"}, cfg.smooth_kind
+    dx = delta[:, :, 1:] - delta[:, :, :-1]
+    dy = delta[:, 1:] - delta[:, :-1]
+    if cfg.smooth_kind == "l2":
+        across = data.weight_x * dx**2
+        down = data.weight_y * dy**2
+        total = across.sum(dtype=torch.float64) + down.sum(dtype=torch.float64)
+        return total / (2 * cfg.sigma_smooth**2)
+    assert cfg.smooth_eps > 0, cfg.smooth_eps
+    eps = cfg.smooth_eps
+    across = data.weight_x * (torch.sqrt(dx * dx + eps * eps) - eps)
+    down = data.weight_y * (torch.sqrt(dy * dy + eps * eps) - eps)
     total = across.sum(dtype=torch.float64) + down.sum(dtype=torch.float64)
-    return total / (2 * cfg.sigma_smooth**2)
+    return total / cfg.sigma_smooth
 
 
 def gauge_cost(state: State, cfg: MapBAConfig) -> Tensor:
-    """Return the pose and scale priors, scaled by H W = N H W / N."""
+    """Return the pose, scale and optional focal priors."""
     twists = (free_twists(state.xi) ** 2).sum() / (2 * cfg.sigma_pose**2)
     scales = (state.scale**2).sum() / (2 * cfg.sigma_scale**2)
-    return state.delta[0].numel() * (twists + scales).double()
+    focal = (state.log_f**2) / (2 * cfg.sigma_focal**2) if cfg.opt_focal else 0.0
+    factor = state.delta[0].numel() if cfg.gauge_scale else 1
+    return factor * (twists + scales + focal).double()
 
 
 def backward_energy(state: State, data: Problem, cfg: MapBAConfig) -> float | None:
@@ -344,14 +418,15 @@ def solve(  # noqa: PLR0913 - one L-BFGS block: which unknowns and its settings
 
 
 def stage1(data: Problem, cfg: MapBAConfig) -> tuple[State, list[dict]]:
-    """Solve poses and per-view scales with the residual held at zero."""
+    """Solve poses and per-view scales (and shared focal if enabled), residual zero."""
     tolerances = {
         "tolerance_grad": cfg.tolerance_grad,
         "tolerance_change": cfg.tolerance_change,
     }
+    names = ("xi", "scale", "log_f") if cfg.opt_focal else ("xi", "scale")
     state, record = solve(
         initial(data),
-        ("xi", "scale"),
+        names,
         data,
         cfg,
         iters=cfg.stage1_iters,
@@ -367,6 +442,7 @@ def stage2(state: State, data: Problem, cfg: MapBAConfig) -> tuple[State, list[d
         "tolerance_grad": cfg.tolerance_grad,
         "tolerance_change": cfg.tolerance_change,
     }
+    pose_names = ("xi", "log_f") if cfg.opt_focal else ("xi",)
     records = []
     for _ in range(cfg.cycles):
         state, record = solve(
@@ -381,7 +457,7 @@ def stage2(state: State, data: Problem, cfg: MapBAConfig) -> tuple[State, list[d
         records.append(record)
         state, record = solve(
             state,
-            ("xi",),
+            pose_names,
             data,
             cfg,
             iters=cfg.pose_iters,
@@ -420,9 +496,17 @@ def term_gradients(state: State, data: Problem, cfg: MapBAConfig) -> dict[str, f
         part = data.blocks.part(start, start + CHUNK)
         reproj, depth, _ = data_costs(log_depth(now, data), posed(now, data), part, cfg)
         for name, cost in zip(DATA, (reproj, depth), strict=True):
-            sums[name] += torch.autograd.grad(cost / norm, delta, retain_graph=True)[0]
+            if cost.requires_grad:
+                sums[name] += torch.autograd.grad(
+                    cost / norm, delta, retain_graph=True
+                )[0]
     for name, cost in (("prior", prior_cost), ("smooth", smooth_cost)):
-        sums[name] = torch.autograd.grad(cost(delta, data, cfg) / norm, delta)[0]
+        term = cost(delta, data, cfg)
+        sums[name] = (
+            torch.autograd.grad(term / norm, delta)[0]
+            if term.requires_grad
+            else torch.zeros_like(delta)
+        )
     return {name: float(sums[name].square().mean().sqrt()) for name in TERMS}
 
 
@@ -451,34 +535,61 @@ class MapScene:
         matches, seconds = cached_grid_matches(cache, images, pairs, settings)
         self.cfg = cfg
         self.matches = matches
+        self.overlap = overlap
+        self.device = depth.device
         self.record = {
             "pairs": len(pairs),
             "matches": len(matches.source),
             "match_s": seconds,
         }
         self.blocks = to_blocks(matches, BLOCK, depth.device)
+        self.blocks_by_k: dict[int, Blocks] = {0: self.blocks}
+        self.pair_counts: dict[int, int] = {0: len(pairs)}
         pictures = torch.from_numpy(images).to(depth.device) / 255
         self.arrays = (depth, confidence, pictures, cameras)
         self.first: dict[MapBAConfig, tuple[State, list[dict], float]] = {}
 
     def problem(self, cfg: MapBAConfig) -> Problem:
         """Return the scene's problem under these settings."""
-        return problem(*self.arrays, self.blocks, cfg)
+        if cfg.max_neighbors not in self.blocks_by_k:
+            pruned = prune_matches(self.matches, self.overlap, cfg.max_neighbors)
+            self.blocks_by_k[cfg.max_neighbors] = to_blocks(pruned, BLOCK, self.device)
+            self.pair_counts[cfg.max_neighbors] = len(
+                {(min(u, v), max(u, v)) for u, v in pruned.pairs.tolist()}
+            )
+        return problem(*self.arrays, self.blocks_by_k[cfg.max_neighbors], cfg)
 
     def run(self, stage: int, cfg: MapBAConfig) -> tuple[Tensor, Cameras, dict]:
         """Solve up to `stage` (1 or 2): depth, cameras and diagnostics."""
         assert stage in {1, 2}, stage
         data = self.problem(cfg)
-        # what stage 1 does not read must not make it run again
-        key = dataclasses.replace(
-            cfg, sigma_prior=1.0, sigma_smooth=1.0, depth_iters=1, pose_iters=1
-        )
-        if key not in self.first:
-            start = time.perf_counter()
-            state, records = stage1(data, cfg)
-            self.first[key] = (state, records, time.perf_counter() - start)
-        state, records, first_s = self.first[key]
-        record = dict(self.record) | {"stage1_s": first_s}
+        if not cfg.use_stage1:
+            state, records, first_s = initial(data), [], 0.0
+        else:
+            # what stage 1 does not read must not make it run again
+            key = dataclasses.replace(
+                cfg,
+                sigma_prior=1.0,
+                sigma_smooth=1.0,
+                smooth_kind="l2",
+                smooth_eps=0.001,
+                use_prior=True,
+                depth_iters=1,
+                pose_iters=1,
+                cycles=1,
+            )
+            if key not in self.first:
+                start = time.perf_counter()
+                state, records = stage1(data, cfg)
+                self.first[key] = (state, records, time.perf_counter() - start)
+            state, records, first_s = self.first[key]
+        record = dict(self.record) | {
+            "stage1_s": first_s,
+            "kept_pairs": self.pair_counts[cfg.max_neighbors],
+            "kept_matches": int(self.blocks_by_k[cfg.max_neighbors].valid.sum()),
+        }
+        if cfg.opt_focal:
+            record["focal_scale"] = float(state.log_f.exp())
         if stage == 2:  # noqa: PLR2004 - the second stage
             record["gradients_start"] = term_gradients(state, data, cfg)
             start = time.perf_counter()

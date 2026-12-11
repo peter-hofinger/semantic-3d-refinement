@@ -155,9 +155,15 @@ ignore = [
     "PLR0913",  # too-many-arguments
     "PLR0915",  # too-many-statements
     "PLR0917",  # too-many-positional-arguments
+    # a closure built in a loop is called in the same iteration, before its loop
+    # variables change; a lambda ignores the arguments of the callback signature it fills
+    "B023",     # function-uses-loop-variable
+    "ARG005",   # unused-lambda-argument
+    "PT018",    # composite assertions state one check in one place
+    "D401",     # docstrings name a returned value, not an action
 ]
 # design by contract: asserts state shapes, ranges and finiteness on entry and exit
-"src/{analysis/*,refinement/{multiview,normals,learned,volume,reproject,keep_chamfer,bundle,generator,coarse_fine,voxel_children,voxel_parents,photo_ba,cameras,map_ba,roma_matches,dmap,silhouette},evaluation/labeled,backbone/{segvggt,adapters,solv3r,dinov2,loopmap,vggt_omega}}.py" = [
+"src/{analysis/*,refinement/{multiview,normals,learned,volume,reproject,keep_chamfer,bundle,generator,coarse_fine,voxel_children,voxel_parents,photo_ba,cameras,map_ba,roma_matches,dmap,silhouette,schur_ba},evaluation/labeled,backbone/{segvggt,adapters,solv3r,dinov2,loopmap,vggt_omega}}.py" = [
     "S101",     # contract asserts
     "PT018",    # composite contract asserts
 ]
@@ -172,7 +178,7 @@ ignore = [
 "src/loaders/kitti360/*.py" = [
     "PT018",    # composite contract asserts
 ]
-"tests/test_{labeled,multiview,normals,segvggt,learned,volume,reproject,generator,cloud_eval,dinov2,e69c,coarse_fine,voxel_children,voxel_parents,photo_ba,map_ba,dmap,silhouette}.py" = [
+"tests/test_{labeled,multiview,normals,segvggt,learned,volume,reproject,generator,cloud_eval,dinov2,e69c,coarse_fine,voxel_children,voxel_parents,photo_ba,map_ba,dmap,silhouette,schur_ba}.py" = [
     "PT018",    # composite contract asserts
 ]
 
