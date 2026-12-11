@@ -1,0 +1,43 @@
+# E102s Phase 2: Frozen primary e102s_a004 + post-freeze controls on Déjà View val.
+root: data/processed/hypersim_val
+schur_ba:
+  covis_min: 0.10
+  covis_depth: 0.10
+  stride: 2
+  overlap_min: 0.5
+  cycle_px: 1.5
+  precision_min: 0.1
+  precision_max: 10.0
+  max_neighbors: 0
+  c_reproj: 3.0
+  sigma_anchor: 0.04
+  anchor_kind: cauchy
+  sigma_smooth: 0.005
+  sigma_image: 0.05
+  lm_iters: 20
+  gn_iters: 10
+  cg_iters: 50
+  cg_tol: 1.0e-4
+  step_max: 0.5
+  delta_max: 2.0
+  use_stage1: true
+  use_precision: true
+  use_anchor: true
+  use_smooth: true
+  use_edge_weight: true
+variants:
+  - name: Déjà View (all pixels)
+    refiner: none
+  - name: e102s_a004
+    refiner: schur_ba
+    stage: 2
+  - name: ctrl_l2_a004
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      anchor_kind: l2
+  - name: ctrl_iso_a004
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      use_precision: false

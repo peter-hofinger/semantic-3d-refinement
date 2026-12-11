@@ -1,0 +1,99 @@
+# E102p Phase 1: leanness ablations and single-change upgrades on dev (stride 2).
+#   uv run python -m src.analysis.scene_eval --cfg configs/eval_hypersim.yaml \
+#       --splits dev --dense-ba configs/e102p_dev.yaml
+map_ba:
+  covis_min: 0.10
+  covis_depth: 0.10
+  stride: 2
+  overlap_min: 0.5
+  cycle_px: 1.5
+  precision_min: 0.1
+  precision_max: 10.0
+  c_reproj: 3.0
+  c_depth: 3.0
+  sigma_depth: 0.02
+  sigma_prior: 0.08
+  sigma_smooth: 0.005
+  sigma_image: 0.05
+  sigma_pose: 0.2
+  sigma_scale: 0.1
+  confidence_min: 0.1
+  confidence_max: 10.0
+  delta_max: 2.0
+  behind_max: 0.01
+  stage1_iters: 50
+  stage1_history: 20
+  depth_iters: 40
+  depth_history: 10
+  pose_iters: 20
+  pose_history: 20
+  cycles: 2
+  tolerance_grad: 1.0e-9
+  tolerance_change: 1.0e-12
+variants:
+  - name: Déjà View (all pixels)
+    refiner: none
+  - name: E102i (baseline)
+    refiner: map_ba
+    stage: 2
+  - name: no_prior
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      use_prior: false
+  - name: no_stage1
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      use_stage1: false
+  - name: no_depth
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      use_depth: false
+  - name: iso_L
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      use_precision: false
+  - name: no_hw_gauge
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      gauge_scale: false
+  - name: pruned_k8
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      max_neighbors: 8
+  - name: pruned_k4
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      max_neighbors: 4
+  - name: tv_5e-3
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      smooth_kind: charbonnier
+      sigma_smooth: 0.005
+      smooth_eps: 0.001
+  - name: tv_2e-3
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      smooth_kind: charbonnier
+      sigma_smooth: 0.002
+      smooth_eps: 0.001
+  - name: tv_1e-3
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      smooth_kind: charbonnier
+      sigma_smooth: 0.001
+      smooth_eps: 0.001
+  - name: opt_focal
+    refiner: map_ba
+    stage: 2
+    map_ba:
+      opt_focal: true

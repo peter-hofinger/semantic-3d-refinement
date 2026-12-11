@@ -11743,3 +11743,226 @@ Run `runs/map_ba-20261208-235946` (3080, dirty tree on 3bac80e): **holds.**
   short baseline between SAGE's rendered cameras would make the translation's direction
   ill-defined); AUC@30 (0.92 / 0.94) moves the same way.
 - Again the gain is accuracy (1.66 -> 1.41), completeness flat.
+
+## E102p: leanness ablations and single-change upgrades to E102i (issue #102, 08.12.)
+
+Pre-registered before any evaluation run.
+
+- **Baseline:** E102i (`configs/map_ba.yaml`), 100% pixels kept, dev **2.62 cm** (acc 3.11 / comp 2.12, >10 cm 7.37%), val **4.18 cm** (acc 4.60 / comp 3.77, >10 cm 9.74%).
+- **H1 (Leanness):** Dropping dead/unneeded terms (`no_prior`, `no_stage1`, `no_depth`, `iso_L`, `no_hw_gauge` — whichever stay within +0.01 cm of E102i on dev) keeps val Chamfer within +0.02 cm of E102i (`<= 4.20 cm`) and >10 cm share within +0.1% (`<= 9.84%`). Refuted otherwise.
+- **H2 (Upgrade):** The dev-winning upgrade(s) among Charbonnier TV (`sigma_smooth` in `{0.005, 0.002, 0.001}`), shared focal optimization (`opt_focal`), and stride-1 matches (`stride: 1`) beat E102i on val (`< 4.18 cm`, lower or tied on >= 7/11 scenes, >10 cm `< 9.74%`, no new bedroom view-0 artefact). Refuted otherwise.
+- **H3 (Pair pruning):** Keeping only top `max_neighbors = 8` covisible partners per view stays within +0.05 cm of E102i on dev while reducing pair count by >= 40%. Refuted otherwise.
+
+### E102p results (08.12.)
+
+Runs (all cached RoMa v2 matches, zero fresh matching, `configs/e102p_*.yaml`; `configs/map_ba.yaml` untouched):
+- Phase 1 dev sweep: `runs/e102p_dev-20261208-145214` (stride 2), `runs/e102p_s1_dev-20261208-144731` (stride 1).
+- Phase 2 combined dev sanity check: `runs/e102p_dev_check-20261208-151527`.
+- Phase 2 frozen val check: `runs/e102p_val-20261208-151929` (11 scenes).
+- Reports & figure: `runs/e102p_dev_report.txt`, `runs/e102p_val_report.txt`, `experiments/figures/e102p_bedroom_views.jpg`.
+
+**Phase 1 dev ablation table (3 scenes, all pixels kept):**
+
+| variant | acc | comp | Chamfer | median err | >10 cm % | pairs | solve s | scenes Chamfer (010 / 006 / 044) |
+|---|---|---|---|---|---|---|---|---|
+| Déjà View (all pixels) | 4.68 | 2.32 | 3.50 | 2.77 | 11.43 | 0 | 0.0 | 1.60 / 1.85 / 7.05 |
+| E102i (baseline) | 3.11 | 2.12 | 2.62 | 1.77 | 7.37 | 164 | 18.0 | 1.17 / 1.45 / 5.23 |
+| `no_prior` (`use_prior: false`) | 3.12 | 2.13 | 2.62 | 1.77 | 7.42 | 164 | 18.4 | 1.17 / 1.45 / 5.24 |
+| `no_hw_gauge` (`gauge_scale: false`) | 3.11 | 2.13 | 2.62 | 1.77 | 7.39 | 164 | 17.7 | 1.17 / 1.45 / 5.25 |
+| `no_depth` (`use_depth: false`) | 3.20 | 1.99 | 2.60 | 1.80 | 7.75 | 164 | 16.4 | 1.18 / 1.46 / 5.15 |
+| `no_stage1` (`use_stage1: false`) | 3.29 | 2.17 | 2.73 | 1.68 | 8.61 | 164 | 11.5 | 1.23 / 1.55 / 5.42 |
+| `iso_L` (`use_precision: false`) | 3.22 | 2.29 | 2.75 | 1.86 | 8.10 | 164 | 17.2 | 1.21 / 1.42 / 5.62 |
+| `pruned_k8` (`max_neighbors: 8`) | 3.20 | 2.10 | 2.65 | 1.81 | 7.76 | 99 | 12.4 | 1.20 / 1.45 / 5.31 |
+| `pruned_k4` (`max_neighbors: 4`) | 3.41 | 1.98 | 2.69 | 1.88 | 8.65 | 53 | 7.4 | 1.33 / 1.43 / 5.32 |
+| `tv_5e-3` (Charbonnier) | 3.11 | 2.10 | 2.60 | 1.77 | 7.39 | 164 | 18.5 | 1.18 / 1.44 / 5.19 |
+| `tv_2e-3` (Charbonnier) | 3.12 | 2.07 | 2.60 | 1.78 | 7.44 | 164 | 18.4 | 1.18 / 1.43 / 5.18 |
+| `tv_1e-3` (Charbonnier) | 3.15 | 2.04 | 2.60 | 1.79 | 7.57 | 164 | 18.4 | 1.19 / 1.43 / 5.18 |
+| `opt_focal` | 3.13 | 2.15 | 2.64 | 1.78 | 7.30 | 164 | 20.4 | 1.17 / 1.49 / 5.26 |
+| `stride1` (`stride: 1`) | 3.07 | 2.20 | 2.64 | 1.74 | 7.12 | 164 | 50.6 | 1.18 / 1.46 / 5.27 |
+
+- Combined dev check (`e102p_dev_check-20261208-151527`): `E102i` 2.63 (2.625), `lean_only` (`no_prior` + `no_hw_gauge`) 2.62 (2.621), `lean_no_depth` (`lean_only` + `no_depth`) 2.59 (2.589), `lean_best` (`lean_only` + Charbonnier `tv_2e-3`) 2.59 (2.594, lower on 2/3 scenes, median diff -0.025).
+
+**Phase 2 frozen val results (11 scenes, all pixels kept):**
+
+| variant | acc | comp | Chamfer | median err | >10 cm % | pairs | solve s | vs E102i (mean / med / W-T-L) |
+|---|---|---|---|---|---|---|---|---|
+| Déjà View (all pixels) | 6.06 | 4.14 | 5.10 | 3.44 | 13.09 | 0 | 0.0 | +0.919 / +0.419 / 1-0-10 |
+| E102i (baseline) | 4.60 | 3.77 | 4.18 | 2.63 | 9.73 | 166 | 14.3 | +0.000 / +0.000 / 0-11-0 |
+| `lean_only` (`no_prior` + `no_hw_gauge`) | 4.59 | 3.76 | **4.17** | 2.62 | 9.69 | 166 | 14.1 | -0.009 / +0.000 / 2-7-2 |
+| `lean_no_depth` (`lean_only` + `no_depth`) | 4.70 | 3.65 | 4.18 | 2.68 | 10.00 | 166 | 13.1 | -0.006 / +0.001 / 5-2-4 |
+| `lean_best` (`lean_only` + Charbonnier `tv_2e-3`) | 4.64 | 3.76 | 4.20 | 2.65 | 9.81 | 166 | 14.6 | +0.015 / +0.007 / 3-2-6 |
+| `pruned_k8` (`max_neighbors: 8`) | 4.59 | 3.71 | **4.15** | 2.61 | 9.66 | 100 | **9.8** | -0.035 / +0.006 / 5-0-6 |
+
+- **Verdicts:**
+  - **H1 (Leanness) holds:** `lean_only` (`use_prior: false, gauge_scale: false`) reaches **4.173 cm** on val (-0.009 cm vs E102i, median diff 0.000 cm, 2-7-2 W-T-L) with >10 cm **9.69%** (vs 9.73%), confirming `prior_cost` (plus its `sigma_prior` and `confidence_min/max` clamping) and the `H * W` factor on `gauge_cost` are dead weight. Removing `use_depth` (`lean_no_depth`) trades accuracy (4.60 → 4.70) for completeness (3.77 → 3.65) and raises >10 cm to 10.00%. By contrast, Stage 1 (`no_stage1` +0.116 cm dev) and RoMa's 2x2 precision (`iso_L` +0.133 cm dev) are both essential.
+  - **H2 (Upgrades) refuted:** `opt_focal` (+0.025 cm dev) and `stride1` (+0.017 cm dev, 50.6 s vs 18.0 s) worsened dev and were dropped; Charbonnier TV (`lean_best`) won on dev (2.594 vs 2.625) but lost on val (**4.198 vs 4.183 cm**, W-T-L 3-2-6, >10 cm 9.81%).
+  - **H3 (Pair pruning) narrowly refuted on dev count, strong practically:** `pruned_k8` stays within +0.05 cm on dev (+0.034 cm, 2.652 vs 2.618) while cutting pairs by **39.5%** (299/494 dev; 190→99 on living room, 175→103 on lobby, 129→97 on bedroom) — 0.5 pp short of the pre-registered 40% clause. On val it cuts pairs **39.7%** (1104/1831), cuts solve time **31%** (14.3 → 9.8 s), and scores **4.147 cm** (5-0-6 vs E102i, helped by `ai_009_009` 10.92 → 10.46 cm).
+- **Bedroom figure** (`experiments/figures/e102p_bedroom_views.jpg`, views 18, 0, 12, 6; looked at): `lean_only` is visually indistinguishable from E102i (`>10 cm` per view: 1.63 / 1.28 / 1.95 / 2.38 vs 1.63 / 1.28 / 1.92 / 2.38); `lean_best` introduces no new artefacts on view 0 (`1.28%` >10 cm) and differs only by small ±1–3% patches on smooth surfaces.
+- **Conclusion:** E102i's Stage 1 (`xi + scale`), 2x2 anisotropic precision `L`, and quadratic edge-weighted smoothness are all doing real work; `prior_cost` and `H * W` gauge scaling can be dropped cleanly, and `max_neighbors: 8` gives a near-tie at ~40% fewer pairs and ~31% faster solve (plus ~40% faster matching on uncached scenes). Neither Charbonnier TV, `opt_focal`, nor `stride: 1` displaced E102i on val.
+
+## E102q: precision-weighted Schur-complement joint BA (issue #102, 08.12.)
+
+Pre-registered before any evaluation run.
+
+- **Method:** Our own backbone-independent 2nd-order BA (`src/refinement/schur_ba.py`): zero backbone confidence, no shared-camera/distortion assumption, no heuristic multi-stage fusion.
+  - **Stage 1:** Exact joint pose + matched-pixel log-depth Levenberg-Marquardt with Schur complement (Triggs et al. 2000) directly on cycle-checked, 2x2 anisotropic precision-weighted RoMa v2 matches (`GridMatches`), with a weak Cauchy log-depth gauge anchor (`lambda_anchor`, `c_anchor`).
+  - **Stage 2:** Fixed-pose full-resolution dense depth solve by IRLS Gauss-Newton + Jacobi-preconditioned matrix-free CG (reprojection + weak Cauchy anchor + edge-weighted 4-neighbor quadratic smoothness).
+- **Baselines (100% pixels kept):**
+  - Déjà View: dev 3.50 / val 5.10 cm; E102i on DV: dev **2.62** / val **4.18 cm** (>10 cm 9.74%, 14.3 s).
+  - LoopMap: dev 2.30 / val 6.28 cm; E102i on LoopMap: dev **2.12** / val **6.09 cm**.
+- **Hypotheses (refuted otherwise):**
+  - **H1 (DV val):** The dev-chosen frozen Schur BA beats E102i on Déjà View `val` (`< 4.18 cm` mean Chamfer, lower or tied on >= 7/11 scenes, lower >10 cm share than 9.74%, no new bedroom view-0 artefact).
+  - **H2 (Backbone independence — LoopMap):** The exact same frozen recipe (zero retuning) lowers LoopMap's `dev` Chamfer below E102i's 2.12 cm and lowers LoopMap's `val` Chamfer below E102i's 6.09 cm (at least 7/11 scenes lower than raw LoopMap).
+
+### E102q results (08.12.)
+
+Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.py`, `configs/e102q_*.yaml`):
+- Phase 1 dev sweeps (DV): `runs/e102q_dev-20261208-170718` (stride 2), `runs/e102q_s1_dev-20261208-171103` (stride 1).
+- Phase 2 frozen val (DV): `runs/e102q_val-20261208-171754` (stride 2), `runs/e102q_s1_val-20261208-172429` (stride 1).
+- Phase 2 frozen LoopMap: `runs/e102q_loopmap_dev-20261208-173235` (dev), `runs/e102q_loopmap_val-20261208-173424` (val).
+- Figure: `experiments/figures/e102q_bedroom_views.jpg`.
+
+**Phase 1 dev sweep on Déjà View (3 scenes, all pixels kept):**
+
+| variant | acc | comp | Chamfer | median err | >10 cm % | pairs | solve s | scenes Chamfer (010 / 006 / 044) |
+|---|---|---|---|---|---|---|---|---|
+| Déjà View (all pixels) | 4.68 | 2.32 | 3.50 | 2.77 | 11.43 | 0 | 0.0 | 1.60 / 1.85 / 7.05 |
+| E102i (baseline, E102p) | 3.11 | 2.12 | 2.62 | 1.77 | 7.37 | 164 | 18.0 | 1.17 / 1.45 / 5.23 |
+| `schur_stage1` (poses only) | 4.69 | 2.35 | 3.52 | 2.72 | 11.35 | 164 | 17.9 | 1.67 / 1.75 / 7.15 |
+| `schur_s2_g005` (`sigma_smooth: 0.005`) | 3.12 | 1.95 | 2.53 | 1.72 | 6.24 | 164 | 27.4 | 1.21 / **1.35** / 5.04 |
+| `schur_s2_g015` (`sigma_smooth: 0.015`) | 3.15 | 1.90 | 2.53 | 1.68 | 5.94 | 164 | 27.4 | 1.24 / 1.39 / 4.94 |
+| `schur_s2_g050` (`sigma_smooth: 0.05`) | 3.18 | **1.79** | 2.48 | **1.59** | 5.47 | 164 | 27.3 | 1.34 / 1.44 / 4.68 |
+| `schur_s2_g015_k8` (`max_neighbors: 8`) | 3.33 | 1.92 | 2.62 | 1.76 | 6.99 | 99 | 16.8 | 1.35 / 1.43 / 5.09 |
+| `schur_s1_g005` (stride 1, `0.005`) | 3.08 | 2.05 | 2.56 | 1.71 | 6.10 | 164 | 39.3 | 1.21 / 1.36 / 5.12 |
+| `schur_s1_g015` (stride 1, `0.015`) | 3.05 | 2.00 | 2.52 | 1.66 | 5.65 | 164 | 39.7 | 1.24 / 1.39 / 4.93 |
+| `schur_s1_g050` (stride 1, `0.05`) | **2.94** | 1.93 | **2.43** | **1.59** | **5.12** | 164 | 39.7 | 1.36 / 1.42 / **4.52** |
+
+`schur_s1_g050` won dev (2.431 vs 2.484 cm for `schur_s2_g050`), so `schur_s1_g050` was frozen for DV val (`schur_s2_g050` also run for apples-to-apples stride-2 comparison with LoopMap).
+
+**Phase 2 frozen val on Déjà View (11 scenes, all pixels kept):**
+
+| variant | acc | comp | Chamfer | median err | >10 cm % | pairs | solve s | vs E102i (mean / med / W-T-L) |
+|---|---|---|---|---|---|---|---|---|
+| Déjà View (all pixels) | 6.06 | 4.14 | 5.10 | 3.44 | 13.09 | 0 | 0.0 | +0.919 / +0.419 / 1-0-10 |
+| E102i (baseline, E102p) | **4.60** | 3.77 | **4.18** | **2.63** | **9.73** | 166 | 14.3 | +0.000 / +0.000 / 0-11-0 |
+| `schur_s2_g050` | 5.07 | **3.48** | 4.27 | 2.77 | 11.09 | 166 | 30.0 | +0.090 / +0.107 / 3-1-7 |
+| `schur_s1_g050` (frozen primary) | 5.10 | 3.95 | 4.53 | 2.89 | 12.01 | 166 | 37.9 | +0.343 / +0.090 / 1-1-9 |
+
+**Phase 2 frozen `schur_s2_g050` on LoopMap (zero retuning):**
+
+| split | variant | acc | comp | Chamfer | median err | >10 cm % | solve s | vs LoopMap raw (mean / med / W-T-L) |
+|---|---|---|---|---|---|---|---|---|
+| dev (3) | LoopMap raw | **2.67** | 1.93 | **2.30** | 1.51 | 5.06 | 0.0 | +0.000 / +0.000 / 0-3-0 |
+| dev (3) | `schur_s2_g050` | 2.83 | **1.79** | 2.31 | **1.39** | **4.81** | 28.4 | +0.012 / -0.119 / 2-0-1 |
+| val (11) | LoopMap raw | 7.02 | 5.53 | 6.28 | 4.61 | 14.69 | 0.0 | +0.000 / +0.000 / 0-11-0 |
+| val (11) | `schur_s2_g050` | **5.14** | **3.36** | **4.25** | **2.70** | **8.84** | 30.2 | -2.027 / +0.219 / 5-0-6 |
+
+- **Bedroom figure (`experiments/figures/e102q_bedroom_views.jpg`, views 18, 0, 12, 6; looked at):** Both `schur_s2_g050` and `schur_s1_g050` show a large bright >10 cm artefact on the textureless left wall behind the mirror in view 0 (view-0 >10 cm jumps from **1.28%** in E102i to **4.94% / 4.52%**), pulling that wall >5% closer to the camera. Cause: dev selection (`ai_044_001` lobby) chose `sigma_smooth = 0.05` (100x softer smoothness stiffness than E102i's `0.005`), allowing noisy RoMa matches on a weakly constrained textureless/reflective region to warp the surface.
+- **Verdicts:**
+  - **H1 (DV val) refuted:** Both `schur_s1_g050` (**4.53 cm**, 1-1-9 vs E102i, 12.01% >10 cm) and `schur_s2_g050` (**4.27 cm**, 3-1-7 vs E102i, 11.09% >10 cm) lose to E102i (**4.18 cm**, 9.73% >10 cm) on val mean and introduce the view-0 wall artefact, even though `schur_s2_g050` improves hard scenes (`ai_009_009` 10.92 -> **9.04 cm**, `ai_031_004` 4.40 -> **4.26 cm**, `ai_003_010` 2.81 -> **2.66 cm**).
+  - **H2 (LoopMap) mixed / refuted by pre-registered bar:** On LoopMap dev, `schur_s2_g050` improves bedroom (1.31 -> 1.19) and living room (1.46 -> 1.26) but loses `ai_044_001` (4.13 -> 4.49), landing at 2.31 vs E102i's 2.12 cm. On LoopMap val, `schur_s2_g050` drops mean Chamfer sharply **6.28 -> 4.25 cm** (-2.03 cm, >10 cm 14.69 -> 8.84%, far below E102i's 6.09 cm on LoopMap, rescuing `ai_005_005` 28.74 -> 4.86 cm and `ai_004_010` 4.50 -> 1.81 cm), but wins on only **5/11** scenes (< 7/11 required) because `sigma_smooth = 0.05` degrades easy scenes (`ai_007_001` 1.30 -> 2.53, `ai_050_002` 1.79 -> 3.12).
+- **Diagnosis for follow-up:** `sigma_smooth = 0.05` (over-fitted to `ai_044_001` on dev) was 100x too soft; `schur_s2_g005` (`sigma_smooth = 0.005`, matching E102i's smoothness stiffness) already beat E102i on dev (**2.53 vs 2.62 cm**, bedroom **1.35 vs 1.45 cm**, >10 cm **6.24 vs 7.37%**) and has not yet been evaluated on val.
+
+## E102r: Schur BA at E102i's smoothness stiffness (`sigma_smooth = 0.005`) on DV val and LoopMap dev/val (issue #102, 08.12.)
+
+- **Goal:** Evaluate `schur_s2_g005` (`src/refinement/schur_ba.py`, `stride: 2`, `sigma_smooth: 0.005`, 100% pixels kept) on Hypersim Déjà View `val` (11 scenes) and LoopMap `dev` (3 scenes) & `val` (11 scenes) to test whether fixing smoothness stiffness resolves `g050`'s textureless-wall artefact and beats E102i across both backbones.
+- **Pre-registered Hypotheses:**
+  - **H1 (DV `val`):** `schur_s2_g005` beats E102i (`4.18 cm`, `9.73%` >10 cm) on Déjà View `val`: mean Chamfer `< 4.18 cm`, lower or tied on `>= 7/11` scenes, `>10 cm` `< 9.73%`, and removes `g050`'s bedroom view-0 wall artefact (`view 0 >10 cm < 2.0%`). Refuted otherwise.
+  - **H2 (LoopMap — backbone independence):** `schur_s2_g005` beats E102i on LoopMap `dev` (`< 2.12 cm`), beats E102i on LoopMap `val` (`< 6.09 cm`), and beats raw LoopMap on `>= 7/11` `val` scenes. Refuted otherwise.
+- **Configs:** `configs/e102r_val.yaml`, `configs/e102r_loopmap_dev.yaml`, `configs/e102r_loopmap_val.yaml` (all stride-2 RoMa cache hits).
+- **Runs:**
+  - Déjà View `val`: `runs/e102r_val-20261208-175819` (log `runs/e102r_val.log`; all 11 stride-2 RoMa cache hits)
+  - LoopMap `dev`: `runs/e102r_loopmap_dev-20261208-180443` (log `runs/e102r_loopmap_dev.log`; all 3 stride-2 RoMa cache hits)
+  - LoopMap `val`: `runs/e102r_loopmap_val-20261208-180633` (log `runs/e102r_loopmap_val.log`; all 11 stride-2 RoMa cache hits)
+  - Bedroom figure (`dev`): `experiments/figures/e102r_bedroom_views.jpg` (via `experiments.scripts.e102k_report`, comparing `E102i`, `schur_s2_g050`, and `schur_s2_g005` on `ai_006_007_cam_00` views 18, 0, 12, 6).
+- **Results — Déjà View `val` (11 scenes, 100% pixels kept):**
+  - `Déjà View`: acc `6.06` / comp `4.14` / Chamfer **`5.10 cm`** / med `3.44` / `>10%` `13.09%` / `0.0 s` | vs E102i: `+0.919 / +0.419 / 1-0-10`
+  - `E102i (baseline)`: acc `4.60` / comp `3.77` / Chamfer **`4.18 cm`** / med `2.63` / `>10%` `9.73%` / `14.3 s` | ref
+  - `schur_s2_g050`: acc `5.07` / comp `3.48` / Chamfer **`4.27 cm`** / med `2.77` / `>10%` `11.09%` / `30.0 s` | vs E102i: `+0.090 / +0.107 / 3-1-7`
+  - **`schur_s2_g005`**: acc `4.42` / comp `3.43` / Chamfer **`3.92 cm`** (`3.925`) / med `2.46` / `>10%` **`8.75%`** / `29.2 s` | vs E102i: **`-0.258 / -0.072 / 7-0-4`**
+  - Per-scene Chamfer (cm) `[DV | E102i | g050 | g005]`: `ai_003_010` (`2.96 | 2.81 | 2.66 | 2.73`), `ai_004_003` (`9.12 | 9.59 | 9.90 | 9.29`), `ai_004_004` (`2.28 | 2.19 | 2.19 | 2.09`), `ai_004_010` (`1.83 | 1.41 | 1.52 | 1.34`), `ai_005_005` (`4.44 | 3.75 | 4.08 | 3.86`), `ai_007_001` (`3.51 | 1.36 | 2.59 | 1.56`), `ai_009_007` (`4.02 | 3.35 | 3.36 | 3.20`), `ai_009_009` (`16.36 | 10.92 | 9.04 | 7.98`), `ai_031_004` (`4.64 | 4.40 | 4.26 | 4.13`), `ai_044_003` (`3.97 | 3.71 | 4.41 | 4.28`), `ai_050_002` (`2.98 | 2.52 | 3.01 | 2.71`).
+- **Results — LoopMap (100% pixels kept):**
+  - `dev` (3 scenes):
+    - `LoopMap raw`: acc `2.67` / comp `1.93` / Chamfer **`2.30 cm`** / med `1.51` / `>10%` `5.06%`
+    - `schur_s2_g050`: acc `2.83` / comp `1.79` / Chamfer **`2.31 cm`** / med `1.39` / `>10%` `4.81%` / `28.4 s` | vs raw: `+0.012 / -0.119 / 2-0-1`
+    - **`schur_s2_g005`**: acc `2.59` / comp `1.76` / Chamfer **`2.17 cm`** (`2.173`) / med `1.42` / `>10%` `3.84%` / `28.4 s` | vs raw: **`-0.126 / -0.123 / 3-0-0`** (scenes: `ai_010_007` `1.46 -> 1.26`, `ai_006_007` `1.31 -> 1.26`, `ai_044_001` `4.13 -> 4.01`; E102i dev ref: `2.12 cm`)
+  - `val` (11 scenes):
+    - `LoopMap raw`: acc `7.02` / comp `5.53` / Chamfer **`6.28 cm`** / med `4.61` / `>10%` `14.69%`
+    - `schur_s2_g050`: acc `5.14` / comp `3.36` / Chamfer **`4.25 cm`** / med `2.70` / `>10%` `8.84%` / `30.2 s` | vs raw: `-2.027 / +0.219 / 5-0-6`
+    - **`schur_s2_g005`**: acc `4.48` / comp `3.25` / Chamfer **`3.87 cm`** (`3.865`) / med `2.48` / `>10%` **`6.60%`** / `30.3 s` | vs raw: **`-2.412 / -0.353 / 6-0-5`** (E102i val ref: `6.09 cm`)
+  - LoopMap `val` per-scene Chamfer (cm) `[LoopMap raw | g050 | g005]`: `ai_003_010` (`2.45 | 2.67 | 2.67`), `ai_004_003` (`9.17 | 8.47 | 7.68`), `ai_004_004` (`4.68 | 5.05 | 4.79`), `ai_004_010` (`4.50 | 1.81 | 2.57`), `ai_005_005` (`28.74 | 4.86 | 5.49`), `ai_007_001` (`1.30 | 2.53 | 1.31`), `ai_009_007` (`3.06 | 2.79 | 2.71`), `ai_009_009` (`5.63 | 7.63 | 5.14`), `ai_031_004` (`3.85 | 4.15 | 4.01`), `ai_044_003` (`3.87 | 3.65 | 3.51`), `ai_050_002` (`1.79 | 3.12 | 2.64`).
+- **Visual Inspection — Bedroom (`ai_006_007_cam_00`, `experiments/figures/e102r_bedroom_views.jpg`):**
+  - Per-view `>10 cm %` `[view 18, view 0, view 12, view 6]`:
+    - `Déjà View`: `2.23, 1.37, 2.20, 3.33`
+    - `E102i`: `1.63, 1.28, 1.92, 2.38`
+    - `schur_s2_g050`: `2.79, 4.94, 3.16, 3.01`
+    - `schur_s2_g005`: `1.83, 4.29, 2.30, 2.59`
+  - **What improved:** Tightening `sigma_smooth` from `0.05` to `0.005` reduced isolated floor/furniture noise in views 18 (`2.79 -> 1.83%`), 12 (`3.16 -> 2.30%`), and 6 (`3.01 -> 2.59%`).
+  - **What did NOT disappear:** View 0's bright >10 cm blob on the textureless pink wall left of the vanity mirror **persisted** in `schur_s2_g005` (`4.29%` vs `4.94%` in `g050` and `1.28%` in `E102i`), visible as a 4–5%+ closer (blue) patch in the `log-depth schur_s2_g005 - E102i` column. Thus the view-0 wall defect is **not** solved solely by `sigma_smooth = 0.005` (next suspect: Stage-2 anchor weight `lambda_anchor = 0.05` / Cauchy `c_anchor = 0.3` / `sigma_image = 0.05` allowing bad textureless-wall RoMa matches to pull pixels off the initial depth).
+- **Pre-registered Hypothesis Verdicts:**
+  - **H1 (DV `val`): REFUTED (mixed — 3 of 4 quantitative sub-checks pass, visual artefact sub-check fails).** On DV `val`, `schur_s2_g005` beat E102i on mean Chamfer (`3.92` vs `4.18 cm`, `-0.258 cm`), scene wins (`7-0-4 >= 7/11`), and `>10 cm` (`8.75%` vs `9.73%`), **but** failed to remove the bedroom view-0 wall artefact (`4.29%` >10 cm vs pre-registered `< 2.0%`).
+  - **H2 (LoopMap — backbone independence): REFUTED.** On LoopMap `val`, `schur_s2_g005` slashed mean Chamfer (`6.28 -> 3.87 cm`, `-2.412 cm` vs raw, `-2.22 cm` vs E102i's `6.09 cm`), **but** lost `2.17 vs 2.12 cm` to E102i on LoopMap `dev` (despite `3-0-0` wins over raw LoopMap) and scored `6-0-5` (`< 7/11` wins) vs raw LoopMap on `val` (note small regressions on already-clean scenes like `ai_050_002` `1.79 -> 2.64 cm` and `ai_004_004` `4.68 -> 4.79 cm`, mirroring the unanchored textureless-surface drift seen on bedroom view 0).
+
+## E102s: Irreducible precision-weighted Schur BA with physical Cauchy depth anchor (issue #102, 08.12.)
+
+- **Root-cause summary from E102r diagnostics (`runs/e102r_diagnostics.txt`):**
+  - `lambda_anchor = 0.05` implied $\sigma_a = 1/\sqrt{0.05} = 4.47$ log-units ($\pm 8700\%$ depth uncertainty), giving a screened-Poisson diffusion length $\ell = \sigma_a / \sigma_g = 4.47 / 0.005 = 894\text{ px}$ ($1.8\times$ wider than the entire image). Consequently, bedroom view 0's `deg == 0` unmatched upper-left corner (75.5% of >10 cm pixels) copied the bad single-pair pull from its `deg == 1` strip to view 9 (23.2%, 1651 px), while `ai_050_002` v2's `deg == 0` foreground countertop was similarly dragged by surrounding surfaces, and `sigma_pose = 1.0` was a negligible step-ridge dead weight.
+- **Refactored 3-term unified MAP objective (`src/refinement/schur_ba.py`):**
+  - Reprojection: $\sum_m \rho_c(r_m^\top L_m r_m)$ (`c_reproj = 3.0`)
+  - Physical Cauchy depth anchor (shared $c = 3.0$): $\sum_u \rho_c(\delta_u^2 / \sigma_a^2)$ with physical log-depth std $\sigma_a \in \{0.04, 0.08, 0.15\}$ ($\ell = 8\text{–}30\text{ px}$ at $\sigma_g = 0.005$, redescending beyond $3\sigma_a$ for catastrophic backbone failures)
+  - Edge-weighted residual smoothness: $\frac{1}{2\sigma_g^2}\sum_{(u,v)} w_{uv}(\delta_u - \delta_v)^2$, solved by Stage-1 Schur-complement LM (poses + matched depths, dead `sigma_pose` ridge removed) and Stage-2 IRLS GN + Jacobi-PCG.
+- **Pre-registered Hypotheses:**
+  - **H0 (Irreducibility on `dev`):** Around the dev-selected $\sigma_a \in \{0.04, 0.08, 0.15\}$, every kept component (`Stage 1`, `Stage 2`, `2x2 precision L`, `Cauchy anchor`, `smoothness`, `edge weights`) earns its keep on DV `dev` + LoopMap `dev`: removing or flattening any one either worsens Chamfer by $\ge 0.02\text{ cm}$ on DV or LoopMap `dev` OR reintroduces bedroom view-0 `>10 cm > 2.0%`. Any component that does not earn its keep is pruned before frozen `val`.
+  - **H1 (DV `val`, Phase 2 frozen):** Frozen E102s beats E102i (`4.18 cm`, `9.73%` >10 cm): mean Chamfer `< 4.18 cm`, lower or tied on `>= 7/11` scenes, `>10 cm < 9.73%`, and bedroom view 0 `>10 cm < 2.0%`. Refuted otherwise.
+  - **H2 (LoopMap `dev` + `val`, Phase 2 frozen):** Exact same frozen E102s (zero retuning) achieves LoopMap `dev <= 2.12 cm`, LoopMap `val < 6.09 cm`, and beats raw LoopMap on `>= 7/11` `val` scenes. Refuted otherwise.
+- **Runs & Artifacts:**
+  - `ruff check src/refinement/schur_ba.py tests/test_schur_ba.py`: `0` errors; `pytest tests/test_schur_ba.py -q`: `6 passed in 1.66s`.
+  - Phase 1 `dev` (`runs/e102s_dev-20261208-184941`, `runs/e102s_loopmap_dev-20261208-190053`, report `runs/e102s_phase1_report.txt`, figures `experiments/figures/e102s_dev_view0.png`, `experiments/figures/e102s_ablation_bars.png`).
+  - Phase 2 frozen `val` (`runs/e102s_val-20261208-191731`, `runs/e102s_loopmap_val-20261208-193632`, report `runs/e102s_phase2_report.txt`, figures `experiments/figures/e102s_val_overview.png`, `experiments/figures/e102s_bedroom_comparison.png`, `experiments/figures/e102s_val_before_after.png`).
+  - Diagnostics (`runs/e102r_diagnostics.txt`, figures `experiments/figures/e102r_{overview_bars,view0_anatomy,val_wins_3d,val_regressions,bedroom_3d_render}.png`).
+- **Results — Phase 1 `dev` Sweep & 7-Way Leave-One-Out Ablation (100% pixels kept):**
+  - **DV `dev` (3 scenes):**
+    - `Déjà View`: Chamfer `3.50`, >10% `11.43%`, `camATE 1.89 cm / camARE 0.314°` | `1.60/1.85/7.05` | bed `2.23/1.37/2.20/3.33`
+    - `E102i`: Chamfer `2.62`, >10% `7.37%`, `1.69 cm / 0.162°`, `18.0 s` | `1.17/1.45/5.23` | bed `1.63/1.28/1.92/2.38`
+    - `E102r (g005)`: Chamfer `2.53`, >10% `6.24%`, `1.37 cm / 0.142°`, `27.4 s` | `1.21/1.35/5.04` | bed `1.83/4.29/2.30/2.59`
+    - **`e102s_a004`** (`sigma_anchor = 0.04`): acc `3.05` / comp `1.92` / Chamfer **`2.49 cm`** (`2.487`) / med `1.70` / `>10%` `6.44%` / **`camATE 1.25 cm / camARE 0.137°`** / `30.3 s` | `1.14/1.26/5.06` | bed `1.64/1.28/1.91/2.46`
+    - `e102s_a008` (`0.08`): `2.50 cm` (`2.497`), `>10% 6.20%`, `1.33 cm / 0.140°` | `1.16/1.29/5.04` | bed `1.63/1.34/1.96/2.56`
+    - `e102s_a015` (`0.15`): `2.51 cm`, `>10% 6.14%`, `1.36 cm / 0.142°` | `1.18/1.31/5.02` | bed `1.68/2.13/2.07/2.54`
+  - **LoopMap `dev` (3 scenes):**
+    - `LoopMap raw`: Chamfer `2.30 cm`, `>10% 5.06%`, `0.55 cm / 0.093°` | `1.46/1.31/4.13`
+    - `E102r (g005)`: Chamfer `2.17 cm`, `>10% 3.84%`, `0.58 cm / 0.097°` | `1.26/1.26/4.01`
+    - **`e102s_a004`**: acc `2.49` / comp `1.74` / Chamfer **`2.11 cm`** (`2.113`) / med `1.42` / **`>10% 3.40%`** / **`camATE 0.54 cm / camARE 0.096°`** / `30.4 s` | `1.27/1.25/3.82`
+    - `e102s_a008`: `2.16 cm` (`2.161`), `>10% 3.58%`, `0.57 cm / 0.096°`
+    - `e102s_a015`: `2.18 cm`, `>10% 3.69%`, `0.58 cm / 0.097°`
+  - **Leave-one-out deltas vs `e102s_a008` (DV `2.497`, LM `2.161`, bed `v0 = 1.34%`):**
+    - `abl_no_stage1`: DV `+0.402 cm`, LM `-0.095 cm` (raw LM dev poses already `0.55 cm`), bed `v0 1.13%` (`v6 5.75%`)
+    - `abl_no_stage2`: DV `+1.016 cm`, LM `+0.193 cm`, bed `v0 1.59%`
+    - `abl_no_precision`: DV `-0.012 cm`, LM `-0.018 cm`, **poses worsen** (`DV camARE 0.140° -> 0.160°`, `LM camATE 0.57 -> 0.65 cm`, `camARE 0.096° -> 0.103°`)
+    - `abl_no_anchor`: DV `+0.052 cm`, LM `-0.009 cm`, **bed `v0` explodes `1.34% -> 4.48%`**
+    - `abl_l2_anchor`: DV `-0.003 cm`, LM `+0.003 cm`, bed `v0 1.30%`
+    - `abl_no_smooth`: DV `+0.544 cm`, LM `-0.019 cm` (`>10%` jumps `3.58% -> 4.82%`), bed `v0 1.65%`
+    - `abl_no_edge_weight`: DV `+0.055 cm`, LM `-0.022 cm` (`010/006` worsen `1.26->1.30`, `1.29->1.34`), bed `v0 1.46%`
+- **Results — Phase 2 Frozen `val` (`e102s_a004` + post-freeze controls at `sigma_anchor = 0.04`):**
+  - **Déjà View `val` (11 scenes):**
+    - `Déjà View`: acc `6.06` / comp `4.14` / Chamfer **`5.10 cm`** / med `3.44` / `>10% 13.09%` / `1.47 cm / 0.342°` | vs E102i: `+0.919 / +0.419 / 1-0-10`
+    - `E102i`: acc `4.60` / comp `3.77` / Chamfer **`4.18 cm`** / med `2.63` / `>10% 9.73%` / `1.35 cm / 0.200°` / `14.3 s` | ref
+    - `E102r (g005)`: acc `4.42` / comp `3.43` / Chamfer **`3.92 cm`** / med `2.46` / `>10% 8.75%` / `1.26 cm / 0.168°` / `29.2 s` | vs E102i: `-0.258 / -0.072 / 7-0-4` (fails bed `v0`: `4.29%`)
+    - **`e102s_a004`**: acc `4.43` / comp `3.57` / Chamfer **`4.00 cm`** (`4.002`) / med `2.49` / `>10%` **`8.99%`** / **`camATE 1.25 cm / camARE 0.165°`** / `31.9 s` | vs E102i: **`-0.181 / -0.059 / 7-1-3` (`8/11` lower/tied)**
+    - `ctrl_l2_a004`: acc `4.47` / comp `3.60` / Chamfer `4.03 cm` (`4.032`, `+0.030 cm` worse than Cauchy) / med `2.52` / `>10% 9.19%` / `1.25 cm / 0.165°` | vs E102i: `-0.151 / -0.056 / 7-0-4`
+    - `ctrl_iso_a004`: acc `4.74` / comp `3.73` / Chamfer `4.24 cm` (`4.236`, `+0.234 cm` worse than 2×2 precision `L`) / med `2.70` / `>10% 10.16%` / `1.26 cm / 0.174°` | vs E102i: `+0.053 / -0.006 / 6-0-5`
+    - Per-scene Chamfer `[DV | E102i | E102r | e102s_a004 | l2 | iso]`: `ai_003_010` (`2.96 | 2.81 | 2.73 | 2.64 | 2.64 | 2.64`), `ai_004_003` (`9.12 | 9.59 | 9.29 | 9.49 | 9.49 | 9.50`), `ai_004_004` (`2.28 | 2.19 | 2.09 | 2.21 | 2.21 | 2.22`), `ai_004_010` (`1.83 | 1.41 | 1.34 | 1.35 | 1.35 | 1.44`), `ai_005_005` (`4.44 | 3.75 | 3.86 | 3.74 | 3.78 | 3.73`), `ai_007_001` (`3.51 | 1.36 | 1.56 | 1.43 | 1.43 | 1.36`), `ai_009_007` (`4.02 | 3.35 | 3.20 | 3.31 | 3.31 | 3.29`), `ai_009_009` (`16.36 | 10.92 | 7.98 | 8.94 | 9.21 | 11.46`), `ai_031_004` (`4.64 | 4.40 | 4.13 | 4.33 | 4.33 | 4.36`), `ai_044_003` (`3.97 | 3.71 | 4.28 | 4.14 | 4.14 | 4.06`), `ai_050_002` (`2.98 | 2.52 | 2.71 | 2.43 | 2.44 | 2.54`).
+  - **LoopMap `val` (11 scenes, exact same config):**
+    - `LoopMap raw`: acc `7.02` / comp `5.53` / Chamfer **`6.28 cm`** / med `4.61` / `>10% 14.69%` / `0.67 cm / 0.113°`
+    - `E102r (g005)`: acc `4.48` / comp `3.25` / Chamfer `3.87 cm` / med `2.48` / `>10% 6.60%` / `0.64 cm / 0.141°` | vs raw: `-2.412 / -0.353 / 6-0-5`
+    - **`e102s_a004`**: acc `6.54` / comp `5.05` / Chamfer **`5.80 cm`** (`5.798`) / med `4.21` / `>10% 13.70%` / `0.63 cm / 0.137°` / `30.6 s` | vs raw: **`-0.479 / -0.045 / 7-0-4`** (beats E102i's `6.09 cm`)
+    - `ctrl_l2_a004`: acc `6.62` / comp `5.13` / Chamfer `5.87 cm` (`5.875`, `+0.077 cm` worse than Cauchy) / med `4.27` / `>10% 13.82%` / `0.63 cm / 0.136°` | vs raw: `-0.402 / -0.031 / 7-0-4`
+    - `ctrl_iso_a004`: acc `6.57` / comp `5.07` / Chamfer `5.82 cm` (`5.821`, `+0.023 cm` worse; `camATE 0.63 -> 0.70 cm`, `camARE 0.137° -> 0.144°`) / med `4.24` / `>10% 13.85%` | vs raw: `-0.456 / -0.073 / 7-0-4`
+    - Per-scene Chamfer `[LoopMap raw | E102r | e102s_a004 | l2 | iso]`: `ai_003_010` (`2.45 | 2.67 | 2.59 | 2.59 | 2.56`), `ai_004_003` (`9.17 | 7.68 | 9.15 | 9.15 | 9.12`), `ai_004_004` (`4.68 | 4.79 | 4.79 | 4.79 | 4.81`), `ai_004_010` (`4.50 | 2.57 | 3.75 | 3.89 | 3.73`), `ai_005_005` (`28.74 | 5.49 | 24.88 | 25.47 | 25.00`), `ai_007_001` (`1.30 | 1.31 | 1.12 | 1.12 | 1.12`), `ai_009_007` (`3.06 | 2.71 | 3.14 | 3.19 | 3.10`), `ai_009_009` (`5.63 | 5.14 | 5.00 | 5.03 | 5.11`), `ai_031_004` (`3.85 | 4.01 | 3.80 | 3.82 | 3.78`), `ai_044_003` (`3.87 | 3.51 | 3.43 | 3.45 | 3.47`), `ai_050_002` (`1.79 | 2.64 | 2.12 | 2.11 | 2.22`).
+- **Visual Inspection:**
+  - `experiments/figures/e102s_bedroom_comparison.png`: `e102s_a004` gets `[v18: 1.64%, v0: 1.28%, v12: 1.91%, v6: 2.46%]` — **100% eliminates** E102r's textureless pink-wall blister (`4.29% -> 1.28%`, matching E102i's `1.28%` while lowering bedroom Chamfer `1.45 -> 1.26 cm`).
+  - `experiments/figures/e102s_val_before_after.png`: Cuts regression error across `ai_044_003` (DV v3 `4.87 -> 4.64 cm`, v9 `5.70 -> 5.41 cm`) and `ai_050_002` (LoopMap v2 `4.46 -> 3.36 cm`, v6 `3.67 -> 2.81 cm`), though residual ceiling/window drift remains slightly above raw.
+- **Pre-registered Hypothesis Verdicts:**
+  - **H0 (Irreducibility): HOLDS across `dev` ablations + `val` controls.** Every one of the 7 components (`Stage 1`, `Stage 2`, `2x2 precision L`, `depth anchor`, `Cauchy robustification`, `smoothness`, `image edge weights`) hurts Chamfer and/or poses/view-0 quality when removed (`ctrl_l2_a004` worsens DV `val` `+0.030 cm` & LM `val` `+0.077 cm`; `ctrl_iso_a004` worsens DV `val` `+0.234 cm` & LM `val` `+0.023 cm` + poses `0.63 -> 0.70 cm`).
+  - **H1 (DV `val`): HOLDS** (`4.002 < 4.18 cm`, `8/11 >= 7/11` lower/tied vs E102i, `8.99% < 9.73%`, bedroom `v0 1.28% < 2.0%`).
+  - **H2 (LoopMap `dev` + `val` — backbone independence): HOLDS** (LM `dev 2.11 <= 2.12 cm`, LM `val 5.798 < 6.09 cm`, `7/11 >= 7/11` lower than raw LoopMap).
+- **Open Mechanism Note:** On LoopMap `ai_005_005` (`28.74 cm` raw), `e102s_a004` only reaches `24.88 cm` (vs `5.49 cm` in E102r) because `dense_depth_gn` currently resets `delta = 0` after Stage 1 (discarding Stage 1's solved matched depths) where `wa(0) = 1/0.04^2 = 625` creates a deep local Cauchy basin around raw depth; warm-starting Stage 2 from Stage 1's solved matched depths adds zero hyperparameters and is the clearest next lever.

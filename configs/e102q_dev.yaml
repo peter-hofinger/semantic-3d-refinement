@@ -1,0 +1,49 @@
+# E102q Phase 1: Schur BA dev sweep on Déjà View (stride 2).
+schur_ba:
+  covis_min: 0.10
+  covis_depth: 0.10
+  stride: 2
+  overlap_min: 0.5
+  cycle_px: 1.5
+  precision_min: 0.1
+  precision_max: 10.0
+  max_neighbors: 0
+  c_reproj: 3.0
+  lambda_anchor: 0.05
+  c_anchor: 0.3
+  sigma_pose: 1.0
+  sigma_smooth: 0.005
+  sigma_image: 0.05
+  lm_iters: 20
+  gn_iters: 10
+  cg_iters: 50
+  cg_tol: 1.0e-4
+  step_max: 0.5
+  delta_max: 2.0
+variants:
+  - name: Déjà View (all pixels)
+    refiner: none
+  - name: schur_stage1
+    refiner: schur_ba
+    stage: 1
+  - name: schur_s2_g005
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      sigma_smooth: 0.005
+  - name: schur_s2_g015
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      sigma_smooth: 0.015
+  - name: schur_s2_g050
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      sigma_smooth: 0.05
+  - name: schur_s2_g015_k8
+    refiner: schur_ba
+    stage: 2
+    schur_ba:
+      sigma_smooth: 0.015
+      max_neighbors: 8

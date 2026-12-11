@@ -1,0 +1,29 @@
+# E102q Phase 2: frozen stride-1 Schur BA on Déjà View (val, dev winner).
+root: data/processed/hypersim_val
+schur_ba:
+  covis_min: 0.10
+  covis_depth: 0.10
+  stride: 1
+  overlap_min: 0.5
+  cycle_px: 1.5
+  precision_min: 0.1
+  precision_max: 10.0
+  max_neighbors: 0
+  c_reproj: 3.0
+  lambda_anchor: 0.05
+  c_anchor: 0.3
+  sigma_pose: 1.0
+  sigma_smooth: 0.05
+  sigma_image: 0.05
+  lm_iters: 20
+  gn_iters: 10
+  cg_iters: 50
+  cg_tol: 1.0e-4
+  step_max: 0.5
+  delta_max: 2.0
+variants:
+  - name: Déjà View (all pixels)
+    refiner: none
+  - name: schur_s1_g050
+    refiner: schur_ba
+    stage: 2
