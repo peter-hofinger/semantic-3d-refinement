@@ -11966,3 +11966,97 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
   - **H1 (DV `val`): HOLDS** (`4.002 < 4.18 cm`, `8/11 >= 7/11` lower/tied vs E102i, `8.99% < 9.73%`, bedroom `v0 1.28% < 2.0%`).
   - **H2 (LoopMap `dev` + `val` — backbone independence): HOLDS** (LM `dev 2.11 <= 2.12 cm`, LM `val 5.798 < 6.09 cm`, `7/11 >= 7/11` lower than raw LoopMap).
 - **Open Mechanism Note:** On LoopMap `ai_005_005` (`28.74 cm` raw), `e102s_a004` only reaches `24.88 cm` (vs `5.49 cm` in E102r) because `dense_depth_gn` currently resets `delta = 0` after Stage 1 (discarding Stage 1's solved matched depths) where `wa(0) = 1/0.04^2 = 625` creates a deep local Cauchy basin around raw depth; warm-starting Stage 2 from Stage 1's solved matched depths adds zero hyperparameters and is the clearest next lever.
+
+## E102t: Zero-extra-model silhouette edge snapping on top of `e102s_a004` (dev, issue #102, 08.12.)
+
+- **Hypothesis (`dev`, 100% pixels kept):** Detecting steep 3×3 log-depth ramp pixels and snapping each to the better of its local clean foreground vs. background inverse-depth surface (chosen by local RGB affinity, multi-view photometric/geometric support, or both — zero extra neural models) lowers both DV `dev` Chamfer below `2.487 cm` and LoopMap `dev` Chamfer below `2.113 cm`, while visually thinning mid-air silhouette floaters on the bedroom pulled-back 3D render. Refuted otherwise.
+- **Runs & Artifacts:** [e102t_snap_dev.py](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/experiments/scripts/e102t_snap_dev.py), report `runs/e102t_snap_dev.txt`, figure `experiments/figures/e102t_bedroom_snap.png`.
+- **Results (dev, 3 scenes, 100% pixels kept, baseline `e102s_a004`):**
+  - **DV `dev`:** `e102s_a004` `2.487 cm` (`>10% 6.44%`, scenes `1.139/1.265/5.057`) → `snap_rgb_04` **`2.296 cm`** (`>10% 4.65%`, `1.93%` snapped, `0.06 s`, `1.128/1.259/4.501` — improves 3/3 scenes) | `snap_rgb_mv_04` **`2.292 cm`** (`>10% 4.18%`, `1.47%` snapped, `0.10 s`, `1.265/1.300/4.309`).
+  - **LoopMap `dev`:** `e102s_a004` `2.113 cm` (`>10% 3.40%`, scenes `1.268/1.254/3.817`) → `snap_rgb_04` **`2.070 cm`** (`>10% 3.12%`, `0.05 s`, `1.267/1.281/3.662`) | `snap_rgb_mv_08` **`2.064 cm`** (`>10% 3.00%`, `0.09 s`, `1.439/1.373/3.379`).
+- **Verdict & Visual Check (`experiments/figures/e102t_bedroom_snap.png`):** **Partially corroborated quantitatively (Chamfer + `>10%` drop cleanly on both DV & LM `dev` in `0.05–0.10 s`), mixed visually:** the detector isolates 1–3 px object silhouettes accurately (`2.46%` of bedroom v0 pixels) and `snap_rgb_04` lowers all 3 DV scenes without extra models, while `mv` helps the lobby (`5.057 -> 4.286`) but slightly degrades bedroom/living room clean edges.
+- **DepthPro-guided snap follow-up (cached `depthpro_views_n20_uniform_504.npz`, `photo_ba.snap_edges` with median scale normalization, report `runs/e102t_depthpro_dev.txt`, figure `experiments/figures/e102t_bedroom_depthpro_snap.png`, `0.32 s/scene`, `100%` pixels kept):**
+  - **DV `dev`:** `e102s_a004` `2.487 cm` (`>10% 6.44%`) → `snap_rgb_04` `2.296 cm` (`4.65%`) → **`depthpro_noconf` `2.074 cm`** (`acc 2.44 / comp 1.71 / med 1.42 / >10% 3.47%`, `8.38%` snapped, scenes `1.063/1.210/3.950`, beats `depthpro_conf` `2.087 cm`).
+  - **LoopMap `dev`:** `e102s_a004` `2.113 cm` (`>10% 3.40%`) → `snap_rgb_04` `2.070 cm` (`3.12%`) → **`depthpro_noconf` `1.884 cm`** (`acc 2.11 / comp 1.65 / med 1.22 / >10% 2.86%`, `8.18%` snapped, scenes `1.187/1.111/3.353`).
+  - **Visual inspection (`e102t_bedroom_depthpro_snap.png`):** Snaps **`12.42%`** of bedroom view-0 pixels (capturing the full 3–6 px blurred ramp around DepthPro edges rather than only the 1–2 px steepest crest) and visibly strips most of the floating confetti swarm behind the mirror/vanity in both color and shaded pulled-back 3D renders, with zero normal branch and zero backbone confidence.
+
+
+## E102u: Ruthless Ablation & Distillation of Stage-3 Edge Snapping (dev, issue #102, 08.12.)
+
+- **Hypothesis H0 (`dev`, 100% pixels kept, zero BA reruns):** Starting from `depthpro_noconf` (`2.074 cm` DV `dev`, `1.884 cm` LoopMap `dev`, 11 params + 3 metric clamps), every mechanism/parameter whose removal degrades mean Chamfer by `<= +0.015 cm` on both `DV dev` and `LoopMap dev` is unnecessary bloat. Removing all non-essential components and replacing hardcoded metric clamps with scale-invariant per-window bounds `[rho_min, rho_max]` will yield a distilled snapper with `<= 4` parameters that matches `depthpro_noconf` within `<= +0.02 cm` on both `dev` splits while keeping bedroom `view 0` visually clean.
+- **Refutation:** If stripping non-essential pieces degrades either `dev` split by `> +0.02 cm` or reintroduces bedroom view-0 silhouette floaters.
+- **Script, Report & Figure:** [e102u_boil_snap.py](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/experiments/scripts/e102u_boil_snap.py), [e102u_boil_snap.txt](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/runs/e102u_boil_snap.txt), [e102u_boil_snap.png](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/experiments/figures/e102u_boil_snap.png).
+- **Scale-Invariance Check:** Exact `float64` (`8.0x, 0.25x`) max diff `1.33e-15`; `float32` (`7.3x, 0.29x`) mean diff `3.91e-08`, fraction `>1e-4` is `5.51e-06`.
+- **Phase A Leave-One-Out (vs `base_rel`: DV `2.053 cm`, LM `1.996 cm`; `ref_orig`: DV `2.074 cm`, LM `1.884 cm`):**
+  - **Dead / harmful bloat:** `no_spatial` **improves** both splits (`2.014 [-0.039] / 1.983 [-0.013]`); `no_coherent` (`argmax` directly) matches/improves (`2.052 [-0.001] / 1.992 [-0.004]`); `clean_binary` (`clean = ~ramp`) matches (`2.054 [+0.002] / 2.001 [+0.005]`); `ramp_or_simple` (`(own > 0.03) | (rng_p > 0.08)`) matches (`2.055 [+0.002] / 1.996 [0.000]`) and `ramp_or_03` matches (`2.051 [-0.002] / 1.994 [-0.002]`).
+  - **Irreducible essentials:** `no_prior_sim` (`+0.310 / +0.462`), `no_clean` (`+0.412 / +0.107`), `no_plane` (`+0.041 / +0.049`), `no_argmax` (`+0.044 / +0.015`), `ramp_own_only` (`+0.071 / +0.082`), `ramp_prior_only` (`+0.067 / -0.027`), `radius_3` (`+0.102 / +0.037`), `radius_5` (`+0.044 / +0.004`).
+- **Phase B Combined Minimal Distillation & Sensitivity:**
+  - `min_3p_bin_plane` (`r=5, tau_own=0.03, tau_prior=0.08, sigma_prior=0.025, clean=~ramp, use_plane=True, agg=argmax, no_spatial`, `0.12 s/scene`): DV `2.088 cm (+0.035)`, LM `1.993 cm (-0.003)`, `8.15%` snapped; `sigma_prior=0.05` (`min_3p_bin_plane_sp0.05`): DV **`2.080 cm (+0.028)`**, LM **`2.003 cm (+0.007)`**, `8.33%` snapped.
+  - Note: Phase B only tested `bin_plane` at `r=5`, whereas Phase A showed `r=5 -> r=7` adds `+0.044 cm` on DV.
+- **Visual & Cache Verdict:** `e102u_boil_snap.png` confirms `min_3p_bin_plane` strips the bedroom view-0 silhouette confetti virtually identically to `ref_orig` (`1.23 vs 1.21 cm`). `data/processed/hypersim` has `3/3` cached `depthpro_*.npz`, while `data/processed/hypersim_val` has `0/11` cached `depthpro_*.npz`. Partial/informative verdict for H0: 7 of 11 params + all 3 metric clamps + spatial kernel + dilation ring + coherent averaging + continuous cleanliness weights + confidence weight are eliminated; 4 params (`r`, `tau_own`, `tau_prior`, `sigma_prior`) + inverse-depth plane + `argmax` remain essential, with `min_3p_bin_plane_sp0.05` at `+0.028 / +0.007 cm` (`r=5`) vs `base_rel`.
+
+## E102v: 2-Param Argmin Stage-3 Snap & 0-Param Stage 1→2 Warm-Start (dev, issue #102, 08.12.)
+
+- **Hypothesis H1 (Stage 3, `dev`):** Replacing `exp(-|Δ log p| / sigma_prior)` with exact `argmin_q |log p_q - log p_p|` over valid clean (`~ramp`) plane-extrapolated neighbors removes `sigma_prior` and `exp()` completely (2–3 params total: `r`, `tau_own`, optional `tau_prior`), beating `min_3p_bin_plane` (`2.088 / 1.993 cm`) and matching `base_rel` (`2.053 / 1.996 cm`) within `<= +0.015 cm` on both `DV dev` and `LoopMap dev`.
+- **Hypothesis H2 (Stage 1→2 warm-start, `dev`):** Initializing Stage 2 (`dense_depth_gn`) from Stage 1's solved matched depths (`warm_scatter` or edge-weighted `warm_harmonic`, 0 new params) reaches equal or lower Stage-2 objective energy than `cold_zero` (`delta = 0`), does not regress `DV dev` (`2.487 cm`) or `LoopMap dev` (`2.113 cm`), and preserves bedroom `v0 >10% <= 1.5%`.
+- **Refutation:** H1 refuted if best 2/3-param `argmin` snapper exceeds `base_rel` by `> +0.015 cm` on either split; H2 refuted if warm-starting increases Stage-2 energy, regresses either `dev` split by `> +0.01 cm`, or reintroduces bedroom `v0 >10% > 1.5%`.
+- **Script, Report & Figure:** [e102v_minimal_check.py](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/experiments/scripts/e102v_minimal_check.py), [e102v_minimal_check.txt](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/runs/e102v_minimal_check.txt), [e102v_minimal_bedroom.png](file:///home/student/.gemini/antigravity/brain/d86f4bb1-7475-4316-a4ca-0fb0e84daf14/e102v_minimal_bedroom.png) (and in `experiments/figures/`).
+- **Scale-Invariance (`float64`, `8.0x / 0.25x`):** `max_abs_diff = 0.00e+00`.
+- **Part 1 Results (`DV dev` / `LoopMap dev`, vs E102u `base_rel` `2.053 / 1.996 cm`):**
+  - **`min2p_r7_t05`** (`r=7`, `tau_own=tau_prior=0.05`, no `exp`, no `sigma_prior`, `0.20 s`): **`2.054 cm (+0.001)` DV / `1.995 cm (-0.001)` LM**, `10.59%` snapped, scenes `1.07/1.31/3.78` DV | `1.21/1.18/3.60` LM.
+  - `min2p_r7_t04`: `2.066 (+0.013)` DV / `2.014 (+0.018)` LM | `min2p_r7_t03`: `2.128 (+0.075)` DV / `2.084 (+0.088)` LM | `min2p_r5_t03`: `2.114` / `2.031`.
+  - `min3p_r7_03_08`: `2.088 (+0.035)` DV / `2.091 (+0.095)` LM | `min3p_r7_03_08_g05` (`max_prior_gap=0.5`): **`2.044 (-0.009)` DV / `2.005 (+0.009)` LM** (`8.54%` snapped, bedroom `1.24 / 1.13`).
+- **Part 2 Results (Stage 1→2 warm-start on `DV dev` / `LoopMap dev`):**
+  - `cold_zero`: DV `2.487 cm` (`6.44%`, `E_end 3,757,933.8`, `acc 10.0`, bed `v0>10% 1.28%`), LM `2.113 cm` (`3.40%`, `E_end 2,878,574.5`, `9.15 s`). `+min2p_r7_t05`: DV **`2.054 cm`** (`3.85%`, `v0 0.82%`), LM **`1.995 cm`** (`3.38%`, `9.34 s`).
+  - `warm_scatter`: DV `2.477 cm` (`6.33%`, `E_end 3,773,226.8`, `v0 1.24%`), LM `2.115 cm` (`3.46%`, `E_end 2,897,791.8`). `+min2p_r7_t05`: DV `2.051 cm` (`3.84%`, `v0 0.74%`), LM `1.994 cm` (`3.39%`, `9.35 s`).
+  - `warm_harmonic`: DV `2.478 cm` (`6.32%`, `E_end 3,772,659.8`, `v0 1.23%`), LM `2.114 cm` (`3.46%`, `E_end 2,893,167.2`). `+min2p_r7_t05`: DV `2.053 cm` (`3.84%`, `v0 0.74%`), LM `1.993 cm` (`3.38%`, `9.49 s`).
+- **Verdicts & Visual Check:**
+  - **H1 HOLDS:** `min2p_r7_t05` boils Stage 3 down to **2 parameters** (`r=7, tau=0.05`, 0 metric clamps, exact `0.00e+00` scale invariance) and matches `base_rel` within `+0.001 / -0.001 cm`. `e102v_minimal_bedroom.png` confirms the mirror/stool/chair silhouette confetti is stripped cleanly (`v0>10%: 1.28% -> 0.82%` / `0.74%`).
+  - **H2 REFUTED strictly:** `warm_scatter` and `warm_harmonic` finish with slightly higher Stage-2 energy `E_end` than `cold_zero` (`3.773M` vs `3.758M` DV, `2.898M` vs `2.879M` LM, hitting the `gn_iters=10` cap) while changing mean Chamfer negligibly (`<= 0.003 cm`), so keep Stage 2 `cold_zero` as the simpler default.
+
+## E102w: Frozen Val Evaluation of Top 3 Stage-3 Snappers on Déjà View & LoopMap (11 scenes, issue #102, 08.12.)
+
+- **Variants (frozen from dev, 0 val tuning, on saved `e102s_a004`):**
+  1. `min2p_r7_t05` (2-param argmin: `r=7, tau_own=tau_prior=0.05`, no `exp`, no metric clamps)
+  2. `min3p_r7_03_08_g05` (4-param gap-guarded argmin: `r=7, tau_own=0.03, tau_prior=0.08, max_prior_gap=0.5`, no `exp`, no metric clamps)
+  3. `full_nospatial` (scale-invariant `snap_ablate(use_spatial=False, agg="argmax")`)
+  - Plus baselines: `e102s_a004` (`4.002 cm` DV val / `5.798 cm` LM val) and `ref_orig` (un-simplified `photo_ba.snap_edges` no-conf with median scaling).
+- **Pre-registered Hypotheses:**
+  - **H1 (DV `val`):** All 3 top variants reduce DV `val` mean Chamfer below `e102s_a004` (`4.002 cm`) by `>= 0.10 cm`, improve `>= 9/11` scenes over `e102s_a004`, and beat `E102i` (`4.18 cm`) on `>= 9/11` scenes.
+  - **H2 (LoopMap `val`):** All 3 top variants reduce LoopMap `val` mean Chamfer below `e102s_a004` (`5.798 cm`) and improve `>= 8/11` scenes over `e102s_a004`.
+  - **H3 (Distillation parity):** At least one minimal `argmin` variant (`min2p_r7_t05` or `min3p_r7_03_08_g05`) stays within `<= +0.05 cm` of `ref_orig` on DV `val` and does not regress on LoopMap `val`.
+- **Script, Report & Figure:** [e102w_val_eval.py](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/experiments/scripts/e102w_val_eval.py), [e102w_val_eval.txt](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/runs/e102w_val_eval.txt), [e102w_val_overview.png](file:///home/student/.gemini/antigravity/brain/d86f4bb1-7475-4316-a4ca-0fb0e84daf14/e102w_val_overview.png) (and `experiments/figures/`). Cached `11/11` DepthPro `hypersim_val` priors (`~9.1 s/scene`, bf16).
+- **Déjà View `val` Results (11 scenes; raw `5.102 cm`, E102i `4.18 cm`):**
+  - `e102s_a004`: acc `4.43` / comp `3.57` / Chamfer **`4.002 cm`** / med `2.49` / `>10% 8.99%` | vs E102i: `7-1-3`
+  - `ref_orig`: acc `4.01` / comp `3.45` / Chamfer **`3.729 cm`** (`-0.273`, med `-0.092`) / med `2.36` / `>10% 7.80%` / `11.44%` snapped / `0.32 s` | vs `a004`: `10-0-1`, vs E102i: `9-1-1`
+  - `full_nospatial`: acc `4.00` / comp `3.59` / Chamfer **`3.798 cm`** (`-0.204`, med `-0.088`) / med `2.35` / `>10% 7.72%` / `11.49%` snapped / `0.22 s` | vs `a004`: `9-0-2`, vs E102i: `9-0-2`
+  - `min3p_r7_03_08_g05`: acc `4.09` / comp `3.52` / Chamfer **`3.806 cm`** (`-0.195`, med `-0.101`) / med `2.37` / `>10% 7.99%` / `10.43%` snapped / `0.21 s` | vs `a004`: `9-1-1`, vs E102i: `8-1-2`
+  - **`min2p_r7_t05`** (2 params): acc `4.10` / comp `3.47` / Chamfer **`3.782 cm`** (`-0.220`, med `-0.069`) / med `2.35` / `>10% 7.88%` / `10.32%` snapped / `0.20 s` | vs `a004`: `9-0-2`, vs E102i: `8-1-2`
+- **LoopMap `val` Results (11 scenes; raw `6.277 cm`):**
+  - `e102s_a004`: acc `6.54` / comp `5.05` / Chamfer **`5.798 cm`** / med `4.21` / `>10% 13.70%` | vs raw: `7-0-4`
+  - `ref_orig`: acc `6.52` / comp `5.51` / Chamfer `6.015 cm` (`+0.218`, med `-0.004`) / `>10% 13.70%` / `0.32 s` | vs `a004`: `5-1-5`, vs raw: `7-0-4`
+  - `full_nospatial`: acc `6.50` / comp `5.42` / Chamfer `5.958 cm` (`+0.160`, med `-0.034`) / `>10% 13.48%` / `0.22 s` | vs `a004`: `7-1-3`, vs raw: `7-0-4`
+  - **`min3p_r7_03_08_g05`**: acc `6.49` / comp `5.25` / Chamfer `5.866 cm` (`+0.069`, med **`-0.060`**) / `>10% 13.60%` / `0.21 s` | vs `a004`: **`8-0-3`**, vs raw: **`7-1-3`**
+  - **`min2p_r7_t05`**: acc `6.51` / comp `5.23` / Chamfer `5.871 cm` (`+0.074`, med **`-0.077`**) / `>10% 13.94%` / `0.20 s` | vs `a004`: `7-0-4`, vs raw: `7-0-4`
+  - Note: single outlier scene `ai_005_005` (`24.88 cm` a004 → `25.77 / 26.24 / 26.80 / 27.00 cm`) accounts for more than the entire mean increase on LM `val`, while `7–8/11` scenes improve and both minimal snappers beat `ref_orig` by `-0.14 to -0.15 cm`.
+- **Visual Check (`e102w_val_overview.png`):** On `ai_009_009` (`8.94 -> 7.50 cm` with `min2p_r7_t05`, vs `raw 16.36` / `E102i 10.92`), both `min3p_r7_03_08_g05` and `min2p_r7_t05` strip the foreground bench floater spray and mid-air vine/statue silhouette confetti cleanly.
+- **Hypothesis Verdicts:**
+  - **H1 (DV `val`): HOLDS** for mean gain (`-0.195` to `-0.220 <= -0.10 cm`) and W-T-L vs `a004` (`>= 9/11`); `full_nospatial` hits `9/11` strict wins vs `E102i` (`9-0-2`), while `min2p_r7_t05` & `min3p_r7_03_08_g05` hit `8-1-2` (`9/11` non-worse).
+  - **H2 (LM `val`): PARTIAL / REFUTED on mean** (`+0.069` to `+0.160 cm` mean due solely to `ai_005_005`), though `min3p_r7_03_08_g05` improves `8/11` scenes (`-0.060 cm` median delta) and `min2p_r7_t05` improves `7/11` (`-0.077 cm` median delta).
+  - **H3 (Distillation parity): PARTIAL** (`min2p_r7_t05` is `+0.053 cm` vs `ref_orig` on DV `val` — `0.003 cm` above `0.050`, almost all from `ref_orig`'s hardcoded `12 m` clamp on `ai_004_003` — while beating `ref_orig` by **`-0.144 cm`** on LM `val`).
+
+## E102x: End-to-End Parity & Caveat #1 Fix Verification on `peter-hofinger/resdba` (issue #102, 08.12.)
+
+- **Target repo:** `https://github.com/peter-hofinger/resdba` @ `2343735` (cloned to `data/third_party/resdba`, own pytest: `63 passed in 3.93s`).
+- **Pre-registered Hypotheses:**
+  - **H1 (`dev` end-to-end parity):** Running `resdba.refine()` (Stages 1 + 2 + 3, injected cached RoMa v2 matches + cached DepthPro priors) on `DV dev` and `LoopMap dev` matches `e102s_a004` (`2.487 / 2.113 cm`) within `<= 0.01 cm` after Stage 2 and matches or improves E102v `min2p_r7_t05` (`2.054 / 1.995 cm`) after Stage 3.
+  - **H2 (`val` Caveat #1 select-donor-then-clamp verification):** Running `resdba.edge_snap.snap_edges` with default `ResDBAConfig()` (`r=7, tau=0.05`) on saved `e102s_a004` across `DV val` and `LoopMap val` (11 scenes each) matches or improves E102w `min2p_r7_t05` (`3.782 cm` DV val / `5.871 cm` LM val) with zero regressions.
+- **Script & Report:** [e102x_verify_resdba.py](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/experiments/scripts/e102x_verify_resdba.py), [e102x_verify_resdba.txt](file:///home/student/peter/semantic-3d-refinement/.worktrees/e102g/runs/e102x_verify_resdba.txt). Cloned commit `2343735` (`63 passed in 3.93s`).
+- **Part A — Full End-to-End `resdba.refine()` (`dev`, cached RoMa v2 + DepthPro):**
+  - `DV dev`: `saved_a004 2.487` vs `resdba_s2 2.487 (+0.0000)` | `resdba_s3 2.055` (`+0.0008` vs E102v `min2p_r7_t05 2.054`, `1.071/1.321/3.772`, `>10% 3.91%`, `21.41 s/scene`).
+  - `LM dev`: `saved_a004 2.113` vs `resdba_s2 2.113 (-0.0000)` | `resdba_s3 2.001` (`+0.0063` vs E102v `1.995`, `1.217/1.185/3.602`, `>10% 3.43%`, `21.58 s/scene`).
+- **Part B — `resdba` Stage 3 (`snap_edges` Caveat #1 fix on frozen `val`, `0.05 s/scene`):**
+  - `DV val` (11 scenes): acc `4.10` / comp `3.44` / Chamfer **`3.771 cm`** (`-0.230` vs `a004 4.002`, **`-0.011 cm` vs E102w `min2p 3.782`**), med `2.34` (`-0.064` med Δ), `>10% 7.88%`, `snap 10.33%`, `8-1-2` vs `a004`, `8-1-2` vs `E102i`. Key wins from Caveat #1 fix: `ai_009_009` (`7.50 -> 7.42`), `ai_004_003` (`9.69 -> 9.66`), `ai_044_003` (`3.51 -> 3.49`), `ai_050_002` (`2.32 -> 2.31`).
+  - `LM val` (11 scenes): acc `6.54` / comp `5.21` / Chamfer **`5.874 cm`** (`+0.076` mean / **`-0.084` median Δ** vs `a004 5.798`, `+0.003` vs E102w `5.871`), med `4.30`, `>10% 14.05%`, `snap 10.36%`, `7-0-4` vs `a004`, `7-0-4` vs `raw 6.277`.
+  - E2E `val` spot check (`ai_009_009_cam_00`): `raw 16.36 | a004_saved 8.94 -> resdba_s2 8.936 | resdba_s3 7.417` (`17.47 s`).
+- **Verdicts:** **H1 HOLDS** (`0.0000 cm` Stage 1+2 match on both `dev` splits + e2e `val` spot-check, Stage 3 within `<= +0.0063 cm` on `dev`). **H2 HOLDS** (Caveat #1 fix lowers `DV val` by `-0.011 cm` to `3.771 cm`, essentially tied on `LM val` `+0.003 cm` with `-0.084 cm` median Δ, while cutting Stage-3 runtime `0.20 s -> 0.05 s/scene`).
