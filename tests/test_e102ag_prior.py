@@ -1,7 +1,12 @@
 """The octave prior's square root and its transpose are adjoint; its fit is exact."""
 
+from pathlib import Path
+
 import pytest
 import torch
+
+if not Path("data/third_party/resdba/resdba").is_dir():
+    pytest.skip("needs the ResDBA clone", allow_module_level=True)
 
 from experiments.scripts.e102ag_prior import Octaves, correlated
 
