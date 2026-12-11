@@ -12210,3 +12210,50 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Camera sources (E102ag, train, 12 scenes, mean Chamfer):** our fit to Déjà View's rays 4.647 cm, its own cameras (RANSAC on the rays) 4.663, its camera head 4.698 (camera to world; focal 0.47 %, rotation 0.38 degrees, medians).
 - **Snap first, before its own test (the 11 fresh scenes not used above, as many as fit until 09:28):** measured prior, no smoothing, snap first is no worse than today's method by more than one standard error of the paired log gap. Refuted otherwise.
 - **Snap first, after (9 of the 11 scenes done by 09:28, x 2 backbones): holds.** Paired log gap to today's method -1.61 ± 1.00 % (Déjà View -1.01 ± 1.36, LoopMap -2.22 ± 1.51). All 25 scenes: -0.47 ± 0.60 %; mean / median cm today's against snap first: Déjà View 11.37 / 3.58 against 11.33 / 3.62 (better on 10 of 25), LoopMap 8.24 / 2.85 against 8.11 / 2.78 (better on 17). Flying points 8.9 against 9.0 % and 3.9 against 3.7 %. So: a tie with fewer parts, at 512 px matches; not run on val, at 800 px, or with per-pixel matches.
+
+## E102ai: what limits the answers a 3D-aware language model would read off our output (dev and val, 11.12.)
+
+- **Why:** Umut proposes to optimize geometry and semantics for VLMs to use. Before choosing a direction: which of the two limits such use today?
+- **Test, no VLM:** VSI-Bench's numeric questions (how many objects of a class, how large one is, how far two are apart) answered from the labelled points, scored by its mean relative accuracy, with geometry (Déjà View, refined, true) and labels (SAM 3 linked, with parts merged, true) swapped. **Prediction:** with true labels Déjà View's geometry loses under 10 points against true geometry and our refinement changes it by under 3; with true geometry SAM 3's labels lose over 30. Refuted otherwise. It is a diagnosis; nothing is chosen from it.
+
+## E102aj: can better geometry give better labels? The upper bound (dev and val, 11.12.)
+
+- **Test:** SAM 3's masks linked across views with Déjà View's, LoopMap's and the true geometry, same linking settings, scored as in E59a (PQ, AP, mIoU), with and without E59c/d's merging. **Prediction:** the true geometry gives under +0.05 PQ on val over Déjà View, so refining geometry cannot be what makes the labels better. Refuted if it gives +0.05 or more.
+
+
+## E102al: instances propagated across views by the matches instead of the depth (dev and val, 11.12.)
+
+- **Why:** the user's idea: RoMa v2's matches say directly which pixels show the same point, so they may carry instances across views better than Déjà View's depth does.
+- **Test:** (link) the linking's overlap between two masks counted over matches instead of reprojected pixels, all other linking settings unchanged, at least 12 matches per mask (50 pixels, one match per 4); (fill) then every pixel SAM 3 left unlabeled takes the instance most of its matched pixels have, given at least 2 votes; both with and without E59c/d's merging, against Déjà View's depth, the true geometry and E59a's perfect linking. One setting, nothing tuned. **Prediction:** linking by matches gains 0.01–0.03 PQ on val over Déjà View's depth; under 0.01 means the links are not where the matches help. Filling gains mIoU by at least 0.01.
+
+## E102am: is the filling the matches or any fill? (dev and val, 11.12.)
+
+- **Control for E102al's fill:** on the merged labels, the pixels the matches fill take instead the label of the nearest labeled pixel in their own view (no other view needed). **Prediction:** the matches beat it by at least 0.01 PQ on val; if not, carrying instances across views adds nothing there.
+- **Correction to E102ai:** the cached `depthpro_*.npz` hold DepthPro's canonical inverse depth, not its depth (its `depth` key is misnamed). The edge snap only uses absolute log differences, which inversion leaves unchanged, so no refinement result moves; E102ai's two "scale" rows are void and are redone with depth = (f / W) / value.
+
+## E102ai, E102aj, E102am: results (11.12.)
+
+- **E102ai (14 scenes, mean relative accuracy of size / distance, own question set, not VSI-Bench itself):** true labels: Déjà View 80.8 / 28.8, refined + snapped 87.3 / 42.8, Déjà View without pixels at depth jumps 89.8 / 53.0 (true geometry under the same cut 99.4 / 99.8). SAM 3 labels with true geometry: 58.9 / 26.1, count 35.2. Mean over count, size and distance: true geometry + SAM 3 labels 40.1, Déjà View + true labels 69.9, refined + true labels 76.7, Déjà View + SAM 3 labels 38.2. **The prediction's first half is refuted** (Déjà View loses 30 points, refinement changes it by 7), the second half holds. The distance is between closest points, so flying points decide it; two scenes have few or no distance pairs. Metric scale from DepthPro: off by 4.5 % (median, max 9.9 %), costs under 1 point.
+- **E102aj (val PQ):** linked with Déjà View 0.258, LoopMap 0.264, true geometry 0.265; merged 0.336 and 0.342. The prediction holds: better geometry cannot be what makes the labels better.
+- **E102am (PQ, merged labels):** dev 0.373 -> filled by matches 0.403, nearest mask 0.370; val 0.336 -> 0.350, nearest mask 0.332; val AP 0.325 -> 0.319, mIoU 0.381 -> 0.382. The prediction holds (+0.018 over the control on val), but val has now been looked at once for it and the gain over the merged labels is +0.014.
+
+## Plan: E102an = the object list a VLM would read, built from our output (11.12.)
+
+- **Goal:** approach 1 of the reply to Umut: per object a label, centre and size, in metres. Scored against the true list by VSI-Bench's mean relative accuracy of count, size and distance (E102ai's questions), no VLM yet (the cached Qwen3-VL-2B has no weights).
+- **Arms (14 scenes):** Déjà View or ResDBA geometry; E59c/d merged labels, or those filled by matches (E102am); all pixels or only pixels not at a depth jump (E102ai: +24 points distance). True labels as ceiling.
+- **Prediction:** ResDBA + filled labels + jump cut beats Déjà View + merged labels + all pixels by at least 5 points of the mean of the three; under that, the list is limited by labels alone and the geometry work does not reach the VLM.
+
+## E102an: the object list from our output -> labels limit it; the prediction is refuted (14 scenes, 11.12.)
+
+- Mean of count / size / distance accuracy (own questions as in E102ai, not VSI-Bench itself; `runs/e102an_object_list.json`):
+
+  | geometry, labels, pixels | merged labels | merged + matches | true labels |
+  |---|---|---|---|
+  | Déjà View, all pixels | 37.7 | 35.3 | 69.9 |
+  | Déjà View, no depth jumps | 41.1 | 39.2 | 80.4 |
+  | ResDBA, all pixels | 37.9 | 36.5 | 76.7 |
+  | ResDBA, no depth jumps | 40.1 | 39.0 | 81.4 |
+
+- **Prediction refuted:** ResDBA + matches + jump cut 39.0 vs Déjà View + merged + all pixels 37.7 (+1.3, needed +5). With merged labels the jump cut gives +2.4 to +3.4 and ResDBA adds nothing (40.1 vs 41.1). With true labels the geometry matters (69.9 -> 81.4).
+- Filling by matches lowers distance accuracy (23.2 -> 15.0): a filled pixel from another view can bring an object far from its true place into the list, and the count rises only 1.5 points.
+- **Conclusion:** the list is limited by the labels (about 40 vs 80). Next step is the labels, not the geometry: the 20 objects per scene a VLM must name or merge.
