@@ -12257,3 +12257,11 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Prediction refuted:** ResDBA + matches + jump cut 39.0 vs Déjà View + merged + all pixels 37.7 (+1.3, needed +5). With merged labels the jump cut gives +2.4 to +3.4 and ResDBA adds nothing (40.1 vs 41.1). With true labels the geometry matters (69.9 -> 81.4).
 - Filling by matches lowers distance accuracy (23.2 -> 15.0): a filled pixel from another view can bring an object far from its true place into the list, and the count rises only 1.5 points.
 - **Conclusion:** the list is limited by the labels (about 40 vs 80). Next step is the labels, not the geometry: the 20 objects per scene a VLM must name or merge.
+
+## E130a: which label errors cost the object list the most (dev and val, 13.12.)
+
+- **Why (#130):** E102ai / E102an: the object list read off our output scores about 40 (mean of count, size and distance accuracy) with SAM 3's linked and merged labels, 70-100 with true labels, whatever the geometry. Before changing the labelling: which error costs the most?
+- **Test:** true geometry, so only labels differ; start from E59c/d's merged labels; repair one kind of error at a time from the ground truth and read the result with E102ai's reader (moved unchanged to `src/evaluation/reader.py`). Fixes: class, extras, merged, bleed, split across views, split (within a view too), missed, incomplete, and all together (definitions in `experiments/scripts/e130a_label_errors.py`). Also each true object's first error and the class confusions. CPU, 3 dev + 11 val scenes.
+- **Prediction:** wrong class is the largest single fix on dev; refuted if another fix gains more. All fixes together land within 5 points of true labels; if not, this list of errors misses something.
+- **Decision rule:** the largest fix on dev is what we work on next; val only checks the ranking holds.
+- **Known limit of the reader, unchanged:** it never asks about classes absent from the room, so an invented object costs only through the count of a class the room has.
