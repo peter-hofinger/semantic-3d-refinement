@@ -12286,3 +12286,9 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **First error per true object** (dev / val): merged into another 23 / 28, wrong class 7 / 14, missed 6 / 18, split in a view 7 / 4, split across views 0 / 5, right 46 / 125; extra objects the reader counts 19 / 123. Splits across views, the linking's own error, are rare.
 - **Class confusions** (25 over 14 scenes, of 17 kinds): mostly near-synonyms in NYU40: blinds -> curtain 5, table -> desk 3, cabinet <-> dresser 3, chair -> sofa 2.
 - **Decision (rule from the plan):** class names next. Caveat: missed objects are about as costly, and much of the class error is synonym choice inside NYU40, which a real VLM may not be penalized for; the reader matches names exactly.
+
+## E130b: are E130a's extra objects label errors or holes in Hypersim's labels? (dev and val, 13.12.)
+
+- **Why:** E130a counts 19 (dev) and 123 (val) extra objects against 186 counted true objects on val. If most lie where Hypersim gives no label or a vague class (otherprop, otherfurniture), SAM 3 found real objects the dataset never named, and Hypersim undercounts what a VLM would be asked about. That decides how far E130a's "extras" and "missed" can be trusted, and whether to move the labels work to ScanNet++.
+- **Test:** each extra's main true id put in one bin: no label, vague class, wall / floor / ceiling, small named object (`experiments/scripts/e130b_extras.py`), plus SAM 3's class for the first two. Same labels and scenes as E130a, CPU.
+- **Prediction:** more than half of the extras lie on no label or a vague class. Refuted if under half: then they are mostly SAM 3 naming parts of the room's shell or small objects, real label errors.

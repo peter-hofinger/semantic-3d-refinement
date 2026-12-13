@@ -137,3 +137,24 @@ def test_the_reader_scores_the_truth_perfectly_and_a_known_miss() -> None:
     assert accuracy(0.78, 1.0) == pytest.approx(0.6)
     gone = {c: v for c, v in real.items() if c != "lamp"}
     assert np.mean(answers(real, gone)["count"]) == pytest.approx(2 / 3)
+
+
+def test_extras_are_binned_by_what_the_truth_has_under_them() -> None:
+    from experiments.scripts.e130b_extras import extras  # noqa: PLC0415
+
+    true, names, valid = truth()
+    true = true.copy()
+    true[:, 58:64, :32] = NO_INSTANCE
+    true[:, 58:64, 32:] = 7
+    names = names | {7: "otherprop"}
+    ids, classes = perfect()
+    ids = ids.copy()
+    ids[:, 58:64, :32] = 30
+    ids[:, 58:64, 32:] = 31
+    ids[:, 30:34, :] = 32
+    labels = (ids, classes | {30: "lamp", 31: "box", 32: "shelves"})
+    assert sorted(extras(labels, (true, names, valid))) == [
+        ("no label", "lamp"),
+        ("vague class", "box"),
+        ("wall / floor / ceiling", "shelves"),
+    ]

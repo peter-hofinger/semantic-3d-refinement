@@ -247,8 +247,8 @@ def confusions(labels: Labels, truth: Truth) -> dict[str, int]:
     return out
 
 
-def scene(folder: Path) -> dict:
-    """Reader scores of every fix and the error counts of one scene."""
+def inputs(folder: Path) -> tuple[Labels, Truth, np.ndarray]:
+    """One scene's merged SAM 3 labels (E59c/d), its truth and the true points."""
     views = Views.load(folder / f"{STEM}.npz")
     gt = GroundTruth.load(folder / f"gt_{STEM}.npz")
     dv = Geometry.load(folder / f"dejaview_k16_{STEM}.npz")
@@ -263,12 +263,21 @@ def scene(folder: Path) -> dict:
         (0.5, 0.1),
         set(linked.classes.values()) - STUFF,
     )
-    truth: Truth = (gt.instance_ids, gt.classes, valid)
-    labels: Labels = (merged.instance_ids, merged.classes)
-    real = objects(gt.instance_ids, gt.classes, cloud, valid)
+    return (
+        (merged.instance_ids, merged.classes),
+        (gt.instance_ids, gt.classes, valid),
+        cloud,
+    )
+
+
+def scene(folder: Path) -> dict:
+    """Reader scores of every fix and the error counts of one scene."""
+    labels, truth, cloud = inputs(folder)
+    true, names, valid = truth
+    real = objects(true, names, cloud, valid)
     arms = {"none": labels} | {k: f(labels, truth) for k, f in FIXES.items()}
     arms["all"] = fix_all(labels, truth)
-    arms["true labels"] = (gt.instance_ids, gt.classes)
+    arms["true labels"] = (true, names)
     return {
         "scores": {
             k: answers(real, objects(*v, cloud, valid)) for k, v in arms.items()
