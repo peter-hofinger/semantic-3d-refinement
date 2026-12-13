@@ -9,8 +9,9 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from experiments.scripts.e102ai_vlm_limits import STEM, accuracy, apart, objects, size
+from experiments.scripts.e102ai_vlm_limits import STEM
 from src.evaluation.labeled import umeyama
+from src.evaluation.reader import accuracy, apart, objects, size
 from src.geometry import Geometry
 from src.loaders import Views
 from src.loaders.ground_truth import GroundTruth
