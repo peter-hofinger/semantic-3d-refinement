@@ -12265,3 +12265,24 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Prediction:** wrong class is the largest single fix on dev; refuted if another fix gains more. All fixes together land within 5 points of true labels; if not, this list of errors misses something.
 - **Decision rule:** the largest fix on dev is what we work on next; val only checks the ranking holds.
 - **Known limit of the reader, unchanged:** it never asks about classes absent from the room, so an invented object costs only through the count of a class the room has.
+
+## E130a: result -> class names and missed objects cost the most, about equally; the prediction holds only on the mean (13.12.)
+
+- Reader mean of count / size / distance accuracy (`src/evaluation/reader.py`, true geometry, `runs/e130a_label_errors/e130a.json`, run at a506f7f on the 3080's CPU, 5:39 min, 2 GB). Without fixes dev 33.9, val 38.7; all fixes together 100 on both (by construction: together they rebuild the true labels, so this checks the code, not the list of errors).
+
+  | single fix | dev gain (3 scenes) | val gain (11 scenes) |
+  |---|---|---|
+  | class | +15.3 | +11.4 |
+  | missed | +14.4 | +6.8 |
+  | bleed | +2.6 | +9.1 |
+  | extras | -3.2 | +8.2 |
+  | incomplete | +0.6 | +2.9 |
+  | split | +0.5 | -0.2 |
+  | split across views | +0.0 | -1.2 |
+  | merged | -0.8 | -0.9 |
+
+- **Prediction holds on the mean only:** class is the largest single fix on dev (+15.3), but missed is +14.4 and larger in 2 of the 3 dev scenes; on val class is largest on the mean (+11.4) and in 4 of 11 scenes. Per-scene gains span -21 to +50 (`experiments/figures/e130a_label_errors.jpg`): with 3 dev scenes the ranking of class vs missed is not beyond the scene spread.
+- **Single fixes interact:** cutting merged objects apart alone loses 0.8-0.9, because the cut-out piece keeps the merger's class (a second "bed") and overshoots the count; its cost shows only together with the class fix. Dropping extras loses 3.2 on dev (13.8 in ai_010_007): an extra object sometimes stands in by chance for a missed or misnamed one of its class.
+- **First error per true object** (dev / val): merged into another 23 / 28, wrong class 7 / 14, missed 6 / 18, split in a view 7 / 4, split across views 0 / 5, right 46 / 125; extra objects the reader counts 19 / 123. Splits across views, the linking's own error, are rare.
+- **Class confusions** (25 over 14 scenes, of 17 kinds): mostly near-synonyms in NYU40: blinds -> curtain 5, table -> desk 3, cabinet <-> dresser 3, chair -> sofa 2.
+- **Decision (rule from the plan):** class names next. Caveat: missed objects are about as costly, and much of the class error is synonym choice inside NYU40, which a real VLM may not be penalized for; the reader matches names exactly.

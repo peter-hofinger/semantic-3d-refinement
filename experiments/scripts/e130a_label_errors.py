@@ -20,13 +20,16 @@ valid pixels. The fixes:
 `all` applies them in that order, merged first; it should reach the true labels' score,
 and what it misses is what this list of errors misses.
 
-`uv run python -m experiments.scripts.e130a_label_errors`
+`uv run python -m experiments.scripts.e130a_label_errors [--figure]` (--figure: redraw
+from the saved json only)
 """
 
 import json
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 import yaml
 
@@ -304,5 +307,74 @@ def main() -> None:
         print(split, "outcomes", total, flush=True)
 
 
+def mean(scores: dict[str, list[float]]) -> float:
+    """One scene's reader score: mean over its question kinds, in percent."""
+    return 100 * float(np.mean([np.mean(v) for v in scores.values() if v]))
+
+
+def figure() -> None:
+    """Gain of each single fix per split, with the scenes, and the first errors."""
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    log = json.loads((OUT / "e130a.json").read_text())
+    arms = list(FIXES)
+    colours = {"dev": "#257de0", "val": "#f47230"}
+    fig, (left, right) = plt.subplots(
+        1, 2, figsize=(12, 4.8), gridspec_kw={"width_ratios": [3, 2]}
+    )
+    y = np.arange(len(arms))
+    for k, split in enumerate(("dev", "val")):
+        rows = [s for s in log["scenes"].values() if s["split"] == split]
+        base = summary([r["scores"]["none"] for r in rows])["mean"]
+        gains = [summary([r["scores"][a] for r in rows])["mean"] - base for a in arms]
+        at = y + (k - 0.5) * 0.38
+        left.barh(
+            at, gains, 0.36, color=colours[split], label=f"{split} ({len(rows)} scenes)"
+        )
+        for i, a in enumerate(arms):
+            each = [mean(r["scores"][a]) - mean(r["scores"]["none"]) for r in rows]
+            left.scatter(each, [at[i]] * len(each), s=9, color="#333333", zorder=3)
+    left.axvline(0, color="#999999", lw=0.8)
+    left.set_yticks(y, arms)
+    left.invert_yaxis()
+    left.set_xlabel("gain of the reader's mean accuracy (points); dots: single scenes")
+    left.set_title("One oracle fix at a time, true geometry")
+    left.legend(loc="lower right", frameon=False)
+    kinds = ["missed", "merged into another", "split across views", "split in a view"]
+    kinds += ["wrong class", "extra objects"]
+    z = np.arange(len(kinds))
+    for k, split in enumerate(("dev", "val")):
+        rows = [s for s in log["scenes"].values() if s["split"] == split]
+        counted_ = sum(
+            sum(v for c, v in r["outcomes"].items() if c != "extra objects")
+            for r in rows
+        )
+        share = [100 * sum(r["outcomes"][c] for r in rows) / counted_ for c in kinds]
+        right.barh(z + (k - 0.5) * 0.38, share, 0.36, color=colours[split])
+    right.set_yticks(z, kinds)
+    right.invert_yaxis()
+    right.set_xlabel("% of the true objects the reader counts")
+    right.set_title("Each true object's first error")
+    for ax in (left, right):
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.grid(axis="x", color="#e5e5e5", lw=0.6)
+        ax.set_axisbelow(True)
+    none = {
+        split: summary(
+            [s["scores"]["none"] for s in log["scenes"].values() if s["split"] == split]
+        )["mean"]
+        for split in ("dev", "val")
+    }
+    fig.suptitle(
+        "E130a: SAM 3 linked + merged labels (E59c/d), Hypersim; reader mean without "
+        f"fixes dev {none['dev']:.1f}, val {none['val']:.1f}; all fixes 100"
+    )
+    fig.tight_layout()
+    out = Path("experiments/figures/e130a_label_errors.jpg")
+    fig.savefig(out, dpi=150, pil_kwargs={"quality": 90})
+    print(out)
+
+
 if __name__ == "__main__":
-    main()
+    figure() if "--figure" in sys.argv else main()
