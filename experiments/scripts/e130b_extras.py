@@ -10,7 +10,8 @@ dataset never named. Each extra is put in one bin by its main true id:
 - wall / floor / ceiling: a part of the room's shell;
 - small object: a named object under `LEAST` pixels, too small for the reader.
 
-`uv run python -m experiments.scripts.e130b_extras [--figure]`
+`uv run python -m experiments.scripts.e130b_extras [--figure | --crops]` (--figure: redraw
+from the saved json; --crops: 24 random unnamed extras, each in its view with most pixels)
 """
 
 import json
@@ -21,9 +22,17 @@ import matplotlib as mpl
 import numpy as np
 import yaml
 
-from experiments.scripts.e130a_label_errors import STUFF, Labels, Truth, inputs, mains
+from experiments.scripts.e130a_label_errors import (
+    STEM,
+    STUFF,
+    Labels,
+    Truth,
+    inputs,
+    mains,
+)
 from src.analysis.scene_eval import git_hash
 from src.evaluation.reader import VAGUE, counted
+from src.loaders import Views
 from src.loaders.ground_truth import STUFF_BASE
 from src.segmentation.base import NO_INSTANCE
 
@@ -44,12 +53,17 @@ def where(g: int, names: dict[int, str]) -> str:
 
 def extras(labels: Labels, truth: Truth) -> list[tuple[str, str]]:
     """(bin, predicted class) of every extra object the reader counts."""
+    return [(b, c) for b, c, _ in located(labels, truth)]
+
+
+def located(labels: Labels, truth: Truth) -> list[tuple[str, str, int]]:
+    """(bin, predicted class, predicted id) of every extra object the reader counts."""
     ids, classes = labels
     true, names, valid = truth
     things = counted(true, names, valid)
     main = mains(ids, true, valid)
     return [
-        (where(main[p], names), classes[p])
+        (where(main[p], names), classes[p], p)
         for p in sorted(counted(ids, classes, valid))
         if main[p] not in things
     ]
@@ -141,5 +155,51 @@ def figure() -> None:
     print(out)
 
 
+def crops() -> None:
+    """24 random extras on no label or a vague class, outlined in their best view."""
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    splits = yaml.safe_load(Path("configs/hypersim.yaml").read_text())["splits"]
+    pool = []
+    for split in ("dev", "val"):
+        for name, cam in splits[split].items():
+            folder = Path(f"data/processed/hypersim/{name}_{cam}")
+            labels, truth, _ = inputs(folder)
+            images = Views.load(folder / f"{STEM}.npz").images
+            for b, c, p in located(labels, truth):
+                if b in ("no label", "vague class"):
+                    mask = labels[0] == p
+                    v = int(mask.sum(axis=(1, 2)).argmax())
+                    pool.append((folder.name, b, c, images[v], mask[v]))
+    pick = np.random.default_rng(0).choice(len(pool), min(24, len(pool)), replace=False)
+    fig, axes = plt.subplots(4, 6, figsize=(15, 9.5))
+    for ax, i in zip(axes.flat, sorted(pick), strict=False):
+        scene, b, c, image, mask = pool[i]
+        rows, cols = np.nonzero(mask)
+        pad = 20
+        r0, r1 = max(rows.min() - pad, 0), rows.max() + pad
+        c0, c1 = max(cols.min() - pad, 0), cols.max() + pad
+        ax.imshow(image[r0:r1, c0:c1])
+        ax.contour(mask[r0:r1, c0:c1], levels=[0.5], colors="#ff2d2d", linewidths=1.2)
+        ax.set_title(f"{c}\n{scene[:10]}, {b}", fontsize=8)
+        ax.axis("off")
+    for ax in axes.flat[len(pick) :]:
+        ax.axis("off")
+    fig.suptitle(
+        f"E130b: 24 random of {len(pool)} extras on Hypersim pixels with no label or a "
+        "vague class (red: SAM 3's mask, title: its class)"
+    )
+    fig.tight_layout()
+    out = Path("experiments/figures/e130b_extras_crops.jpg")
+    fig.savefig(out, dpi=120, pil_kwargs={"quality": 90})
+    print(out)
+
+
 if __name__ == "__main__":
-    figure() if "--figure" in sys.argv else main()
+    if "--figure" in sys.argv:
+        figure()
+    elif "--crops" in sys.argv:
+        crops()
+    else:
+        main()
