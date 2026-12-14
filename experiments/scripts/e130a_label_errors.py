@@ -270,9 +270,8 @@ def inputs(folder: Path) -> tuple[Labels, Truth, np.ndarray]:
     )
 
 
-def scene(folder: Path) -> dict:
+def scene(labels: Labels, truth: Truth, cloud: np.ndarray) -> dict:
     """Reader scores of every fix and the error counts of one scene."""
-    labels, truth, cloud = inputs(folder)
     true, names, valid = truth
     real = objects(true, names, cloud, valid)
     arms = {"none": labels} | {k: f(labels, truth) for k, f in FIXES.items()}
@@ -295,7 +294,7 @@ def main() -> None:
     for split in ("dev", "val"):
         for name, cam in splits[split].items():
             folder = Path(f"data/processed/hypersim/{name}_{cam}")
-            log["scenes"][folder.name] = {"split": split} | scene(folder)
+            log["scenes"][folder.name] = {"split": split} | scene(*inputs(folder))
             print(folder.name, log["scenes"][folder.name]["outcomes"], flush=True)
             (OUT / "e130a.json").write_text(json.dumps(log, indent=1))
     for split in ("dev", "val"):
