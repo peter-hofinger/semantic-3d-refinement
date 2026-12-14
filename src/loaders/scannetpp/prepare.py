@@ -55,16 +55,24 @@ def output_path(cfg: ScannetppConfig, scene_id: str) -> Path:
 
 
 def main() -> None:
-    """Prepare every scene listed in the config."""
+    """Prepare the chosen splits; existing views are kept, missing scenes logged."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("configs/scannetpp.yaml"))
+    parser.add_argument("--splits", nargs="+", default=["dev"], help="dev val test")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     cfg = load_config(args.config)
-    for scene_id in cfg.scenes:
-        views = build_views(ScannetppScene(cfg.data_root, scene_id), cfg.prepare)
+    for scene_id in cfg.scenes(args.splits):
         path = output_path(cfg, scene_id)
+        if path.exists():
+            log.info("%s: kept %s", scene_id, path)
+            continue
+        try:
+            views = build_views(ScannetppScene(cfg.data_root, scene_id), cfg.prepare)
+        except FileNotFoundError as err:  # not downloaded (yet)
+            log.error("%s: not prepared: %s", scene_id, err)  # noqa: TRY400
+            continue
         views.save(path)
         height, width = views.images.shape[1:3]
         log.info("%s: %d views, %dx%d -> %s", scene_id, len(views), width, height, path)
