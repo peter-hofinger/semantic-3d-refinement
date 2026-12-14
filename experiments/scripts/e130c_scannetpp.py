@@ -10,8 +10,9 @@ label becomes `otherprop`, which the reader ignores as vague. The raw true label
 each extra is kept, to tell objects named outside the vocabulary from ScanNet++'s own
 catch-alls.
 
-`uv run python -m experiments.scripts.e130c_scannetpp [--figure | --crops] <folder> ...`
-(--figure: redraw from the saved json; --crops: every extra on no label or a vague class)
+`uv run python -m experiments.scripts.e130c_scannetpp [--figure | --crops] [--out=<dir>] <folder> ...`
+(--figure: redraw from the saved json; --crops: every extra on no label or a vague class;
+--out: where the json goes, default runs/e130c_scannetpp, so E130d's splits keep their own)
 """
 
 import csv
@@ -92,9 +93,9 @@ def inputs(folder: Path) -> tuple[Labels, Truth, np.ndarray, dict[int, str]]:
     )
 
 
-def run(folders: list[Path]) -> None:
-    """E130a's scores and E130b's extras for each scene; prints both."""
-    OUT.mkdir(parents=True, exist_ok=True)
+def run(folders: list[Path], out: Path) -> None:
+    """E130a's scores and E130b's extras for each scene into out/e130c.json; prints both."""
+    out.mkdir(parents=True, exist_ok=True)
     log: dict = {"git": git_hash(), "scenes": {}}
     for folder in folders:
         name = folder.name
@@ -113,7 +114,7 @@ def run(folders: list[Path]) -> None:
         print(name, "raw under vague", [x[2] for x in s["extras"] if x[0] == BINS[1]])
         print(name, "scores", {a: round(mean(v), 1) for a, v in s["scores"].items()})
         print(name, "confusions", s["confusions"], flush=True)
-        (OUT / "e130c.json").write_text(json.dumps(log, indent=1))
+        (out / "e130c.json").write_text(json.dumps(log, indent=1))
 
 
 def figure() -> None:
@@ -235,4 +236,7 @@ if __name__ == "__main__":
     elif "--crops" in sys.argv:
         crops(scenes)
     else:
-        run(scenes)
+        flags = dict(
+            a[2:].split("=", 1) for a in sys.argv[1:] if a.startswith("--out=")
+        )
+        run(scenes, Path(flags.get("out", OUT)))
