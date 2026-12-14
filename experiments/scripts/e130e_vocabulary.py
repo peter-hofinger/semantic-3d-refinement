@@ -155,6 +155,7 @@ def figure() -> None:
     axes[0].set_ylabel("reader's mean accuracy without fixes (points)")
     axes[0].set_title("Reader on SAM 3's labels; dots: scenes")
     axes[0].legend(frameon=False, fontsize=8)
+    axes[2].sharex(axes[1])
     arms = list(FIXES)
     y = np.arange(len(arms))
     for ax, split in zip(axes[1:], SPLITS, strict=True):
