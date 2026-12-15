@@ -47,6 +47,7 @@ BENCH = Path("data/scannetpp/metadata/semantic_benchmark")
 SEGMENTS = f"sam3image-top100-t0.3_{STEM}.npz"
 OUT = Path("runs/e130c_scannetpp")
 VAGUE_NAME = "otherprop"
+STAGES = ("masks", "linked", "touching", "absorbed")
 
 
 def vocabulary() -> tuple[dict[str, str], frozenset[str]]:
@@ -68,6 +69,18 @@ def benchmark(classes: dict[int, str], remap: dict, things: frozenset) -> dict:
     return out
 
 
+def stages(folder: Path, dv: Geometry) -> dict[str, Segmentation]:
+    """SAM 3's per-view masks and the labels after each step of E59c/d, in order."""
+    masks = Segmentation.load(folder / SEGMENTS)
+    linked = working_associator().associate(masks, dv)
+    side = 4 * pixel_footprint(dv.depth, dv.intrinsics)
+    touching = merge_touching(linked, dv, side, 0.3)
+    absorbed = absorb_parts(
+        touching, dv, side, (0.5, 0.1), set(linked.classes.values()) - STUFF
+    )
+    return dict(zip(STAGES, (masks, linked, touching, absorbed), strict=True))
+
+
 def inputs(folder: Path) -> tuple[Labels, Truth, np.ndarray, dict[int, str]]:
     """One scene's merged SAM 3 labels, its truth, the true points and raw true labels."""
     views = Views.load(folder / f"{STEM}.npz")
@@ -75,15 +88,7 @@ def inputs(folder: Path) -> tuple[Labels, Truth, np.ndarray, dict[int, str]]:
     dv = Geometry.load(folder / f"dejaview_k16_{STEM}.npz")
     valid = gt.depth > 0
     cloud = gt_geometry(views, gt).world_points().astype(np.float64)
-    linked = working_associator().associate(Segmentation.load(folder / SEGMENTS), dv)
-    side = 4 * pixel_footprint(dv.depth, dv.intrinsics)
-    merged = absorb_parts(
-        merge_touching(linked, dv, side, 0.3),
-        dv,
-        side,
-        (0.5, 0.1),
-        set(linked.classes.values()) - STUFF,
-    )
+    merged = stages(folder, dv)[STAGES[-1]]
     remap, things = vocabulary()
     return (
         (merged.instance_ids, benchmark(merged.classes, remap, things)),

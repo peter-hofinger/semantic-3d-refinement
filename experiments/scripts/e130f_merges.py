@@ -101,17 +101,22 @@ def kind(piece: dict) -> str:
     return KINDS[2] if right else KINDS[3]
 
 
-def merged_objects(labels: Labels, truth: Truth) -> tuple[int, int]:
-    """Counted true objects merged into another (as `outcomes`), and how many get a piece."""
+def merged_true(labels: Labels, truth: Truth) -> list[int]:
+    """Counted true objects merged into another, as `outcomes` calls them."""
     ids, _ = labels
     true, names, valid = truth
     found = set(mains(ids, true, valid).values())
-    cut = {g for _, g, _ in pieces(labels, truth)}
-    merged = [
+    return [
         g
-        for g in counted(true, names, valid) - found
+        for g in sorted(counted(true, names, valid) - found)
         if (ids[(true == g) & valid] == NO_INSTANCE).mean() < 0.5
     ]
+
+
+def merged_objects(labels: Labels, truth: Truth) -> tuple[int, int]:
+    """Counted true objects merged into another, and how many get a piece."""
+    cut = {g for _, g, _ in pieces(labels, truth)}
+    merged = merged_true(labels, truth)
     return len(merged), sum(g in cut for g in merged)
 
 
