@@ -91,19 +91,41 @@ def fix_extras(labels: Labels, truth: Truth) -> Labels:
     return out, {p: c for p, c in classes.items() if p not in gone}
 
 
-def fix_merged(labels: Labels, truth: Truth) -> Labels:
-    """An object's share of another counted true object becomes its own object."""
-    ids, classes = labels
+def pieces(labels: Labels, truth: Truth) -> list[tuple[int, int, int]]:
+    """(predicted id, true id, valid pixels) of each share of a counted true object.
+
+    A share is a predicted object's pixels on a counted true object that is not its
+    main one, with at least `LEAST` of them.
+    """
+    ids, _ = labels
     true, names, valid = truth
     things = counted(true, names, valid)
     main = mains(ids, true, valid)
-    out, new = ids.copy(), dict(classes)
     a, b, n = count_pairs(ids[valid], true[valid])
-    for p, g, k in zip(a.tolist(), b.tolist(), n.tolist(), strict=True):
-        if p != NO_INSTANCE and g in things and g != main[p] and k >= LEAST:
+    return [
+        (p, g, k)
+        for p, g, k in zip(a.tolist(), b.tolist(), n.tolist(), strict=True)
+        if p != NO_INSTANCE and g in things and g != main[p] and k >= LEAST
+    ]
+
+
+def fix_merged(
+    labels: Labels, truth: Truth, *, named: bool = False, lost_only: bool = False
+) -> Labels:
+    """An object's share of another counted true object becomes its own object.
+
+    The piece keeps the merger's class, or with `named` takes its true object's; with
+    `lost_only` only true objects no predicted object has as its main one are cut.
+    """
+    ids, classes = labels
+    true, names, valid = truth
+    found = set(mains(ids, true, valid).values())
+    out, new = ids.copy(), dict(classes)
+    for p, g, _ in pieces(labels, truth):
+        if not lost_only or g not in found:
             q = fresh(new)
             out[(ids == p) & (true == g)] = q
-            new[q] = classes[p]
+            new[q] = names[g] if named else classes[p]
     return out, new
 
 

@@ -78,19 +78,27 @@ def left_out(labels: Labels, truth: Truth) -> tuple[Labels, list[int]]:
     return (ids, out), gone
 
 
-def readings(
-    labels: Labels, truth: Truth, cloud: np.ndarray, group: dict[str, str]
-) -> tuple[dict[str, dict], list[int]]:
-    """E130a's scores under each rule, and the ids the extras rule leaves out."""
+def ruled(
+    labels: Labels, truth: Truth, group: dict[str, str]
+) -> tuple[dict[str, tuple[Labels, Truth]], list[int]]:
+    """Labels and truth as each rule reads them, and the ids the extras rule leaves out."""
     true, names, valid = truth
     grouped = (*renamed((true, names), group), valid)
     mine = renamed(labels, group)
     kept, gone = left_out(mine, grouped)
     return {
-        RULES[0]: read(labels, truth, cloud),
-        RULES[1]: read(mine, grouped, cloud),
-        RULES[2]: read(kept, grouped, cloud),
+        RULES[0]: (labels, truth),
+        RULES[1]: (mine, grouped),
+        RULES[2]: (kept, grouped),
     }, gone
+
+
+def readings(
+    labels: Labels, truth: Truth, cloud: np.ndarray, group: dict[str, str]
+) -> tuple[dict[str, dict], list[int]]:
+    """E130a's scores under each rule, and the ids the extras rule leaves out."""
+    each, gone = ruled(labels, truth, group)
+    return {r: read(*v, cloud) for r, v in each.items()}, gone
 
 
 def run(folders: list[Path], out: Path) -> None:
