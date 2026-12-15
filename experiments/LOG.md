@@ -12365,3 +12365,22 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
   2. The clean fix (lost only, true class) gains at least 3 points on val under both rules, about as much as the next-largest single fixes in E130d / E130e (bleed +3.6 / +4.9, missed +3.4 / +5.2); refuted if under 3 under either rule. Then merges cost little even when cut apart cleanly.
 - **Expected by construction, not a test:** all minus merged should stay near 100, because bleed then missed also rebuild a merged object (bleed unlabels its pixels and missed fills them with its true class). Leave-one-out therefore cannot measure merges, and is reported only as a code check.
 - **Decision rule:** if prediction 2 holds, E130a's merged fix becomes the clean one in later tables and the merge step is a candidate for work next to the class names; if it is refuted, merges are not worked on.
+
+## E130f: result -> merges cost about as much as wrong class names; E130a's fix hid it because each piece kept the merger's class; both predictions hold (15.12.)
+
+- Run at 7889e67 on the 3080's CPU (`jobs_e130f.sh dev val`, `e130f_merges.py --out=runs/e130f_<split>`): dev 4:18 min, val 17:28, peak 2.1 GB. Code checks: the unchanged merged fix and the class fix match E130d / E130e (val -0.9 / +0.6 and +15.1 / +15.5); all, all but merged and true labels are equal on every scene, as expected by construction. Figure: `experiments/figures/e130f_merges.jpg` (dev and val on one scale, pieces by kind).
+- **Prediction 1 holds:** 71.3 % of val's 478 pieces carry a class other than their true object's (strict; grouped + extras 73.2 %, dev 70.3 %). Half of the pieces (243) lie on true objects that another predicted object already has as its main one. These are bleed of 500 px or more (median 979 px; pieces of lost objects 2622 px), and 87 % of them have the wrong class.
+- **Prediction 2 holds:** the clean fix (lost only, true class) gains, on val, +10.9 points strict (sd 9.8, up 18 / down 1 of 20 scenes) and +15.8 grouped + extras (sd 12.3, up 19 / down 0); on dev +13.6 / +15.2. Under grouped + extras that is as large as the class fix (+15.5); strict it is 4.2 below (+15.1), within the scene spread.
+
+  | merged fix, val (dev) | strict | grouped + extras |
+  |---|---|---|
+  | as in E130a (merger's class, every piece) | -0.9 (-3.1) | +0.6 (-2.8) |
+  | true class, every piece | +14.1 (+9.9) | +18.5 (+9.7) |
+  | merger's class, lost only | -0.6 (-2.0) | +1.1 (-1.2) |
+  | true class, lost only (clean) | +10.9 (+13.6) | +15.8 (+15.2) |
+  | for scale: class / merged then class | +15.1 / +27.2 | +15.5 / +30.8 |
+
+- **What hid the cost is the piece's class:** giving it its true class turns -0.9 into +14.1 (strict, val); keeping it on lost objects only changes nothing by itself (-0.6). Restricting the true-class fix to lost objects trades size and distance for count (strict, val: count +4.9 -> +9.8, size +16.6 -> +10.6, distance +20.8 -> +12.2). A piece cut from a found object makes the merger smaller, which helps size and distance, but also adds a duplicate to the count.
+- **Small pieces are not the reason:** 204 of val's 224 merged true objects get a piece (91 %; dev 47 / 51).
+- **Merges and class names add up:** merged then class +27.2 strict on val, about clean + class (10.9 + 15.1).
+- **Decision (rule from the plan):** from now on the clean fix stands for merges in the tables, and the merge step is a candidate for work next to the class names. Caveat: the clean fix is an oracle that also names each piece. Cutting a piece out without naming it (merger's class, lost only) gains nothing, so work on merges has to separate the objects and name the pieces. Test stays unread.

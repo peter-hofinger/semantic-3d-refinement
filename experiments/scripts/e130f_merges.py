@@ -49,7 +49,12 @@ READ = (RULES[0], RULES[2])
 SPLITS = ("dev", "val")
 OUT = Path("runs/e130f_merges")
 CLEAN = "merged, lost only, true class"
-KINDS = ("lost, right class", "lost, wrong class", "found, right class", "found, wrong")
+KINDS = (
+    "lost, right class",
+    "lost, wrong class",
+    "found, right class",
+    "found, wrong class",
+)
 
 
 def all_but_merged(labels: Labels, truth: Truth) -> Labels:
@@ -229,9 +234,9 @@ def figure() -> None:
         left += n
     axes[2].set_yticks(z, [f"{sp}, {r}" for sp in SPLITS for r in READ])
     axes[2].invert_yaxis()
-    axes[2].set_xlabel("pieces the merged fix cuts (all scenes of the split)")
-    axes[2].set_title("Pieces: true object lost or found elsewhere; class")
-    axes[2].legend(frameon=False, fontsize=8)
+    axes[2].set_xlabel("pieces cut, all scenes of the split")
+    axes[2].set_title("Pieces by kind")
+    axes[2].legend(loc="upper right", frameon=False, fontsize=8)
     for ax in axes:
         ax.spines[["top", "right"]].set_visible(False)
         ax.set_axisbelow(True)
