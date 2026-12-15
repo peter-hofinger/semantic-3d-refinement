@@ -11,13 +11,15 @@ main true object is its host's (a piece joined right) or another counted object 
 object lost). A folder under `data/processed/hypersim` is read as Hypersim (NYU40
 prompts and classes), any other as ScanNet++ (top100 prompts, benchmark classes).
 
-`uv run python -m experiments.scripts.e130h_absorb [--out=<dir>] <folder> ...`
+`uv run python -m experiments.scripts.e130h_absorb [--figure] [--out=<dir>] <folder> ...`
+(--figure: draw `runs/e130h_{dev,val}` into one figure)
 """
 
 import json
 import sys
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 
 from experiments.scripts.e59a_pq_loss import EVALUATED as HYPERSIM_EVALUATED
@@ -38,7 +40,7 @@ from experiments.scripts.e130c_scannetpp import (
 )
 from experiments.scripts.e130c_scannetpp import benchmark, vocabulary
 from experiments.scripts.e130e_vocabulary import grouping, nyu40, ruled
-from experiments.scripts.e130f_merges import READ
+from experiments.scripts.e130f_merges import READ, SPLITS
 from src.analysis.filters import pixel_footprint
 from src.analysis.scene_eval import git_hash
 from src.evaluation.labeled import NONE, ground_truth_cloud, label_metrics
@@ -202,7 +204,80 @@ def run(folders: list[Path], out: Path) -> None:
             print(f"  absorbed {kind:6s} {len(these):4d}, median ratio {ratio:.4f}")
 
 
+def figure() -> None:
+    """Each arm's change over off per dataset and split, and the absorbed objects' sizes."""
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    logs = {
+        s: json.loads(Path(f"runs/e130h_{s}/e130h.json").read_text()) for s in SPLITS
+    }
+    fig, axes = plt.subplots(1, 5, figsize=(22, 4.6))
+    panels = [
+        ("scannetpp", "pq_th", "PQ things"),
+        ("scannetpp", READ[0], "reader, strict"),
+        ("hypersim", "pq_th", "PQ things"),
+        ("hypersim", READ[0], "reader, strict"),
+    ]
+    shown = [k for k in ARMS if k != "off"]
+    for ax, (dataset, key, label) in zip(axes, panels, strict=False):
+        for j, split in enumerate(SPLITS):
+            rows = [
+                r for r in logs[split]["scenes"].values() if r["dataset"] == dataset
+            ]
+            for i, k in enumerate(shown):
+                d = [value(r, k, key) - value(r, "off", key) for r in rows]
+                x = i + (j - 0.5) * 0.35
+                ax.bar(
+                    x, np.mean(d), 0.3, color=f"C{j}", label=split if i == 0 else None
+                )
+                ax.scatter(np.full(len(d), x), d, s=8, color="k", zorder=3)
+        ax.axhline(0, color="grey", lw=0.8)
+        ax.set_xticks(range(len(shown)), [f"absorb {k}" for k in shown])
+        unit = "PQ things" if key == "pq_th" else "reader score (points)"
+        ax.set_ylabel(f"{unit}, arm - off")
+        name = "ScanNet++" if dataset == "scannetpp" else "Hypersim"
+        ax.set_title(f"{name}: {label} (bars mean, dots scenes)")
+        ax.legend()
+    absorbed = [
+        a
+        for log in logs.values()
+        for r in log["scenes"].values()
+        if r["dataset"] == "scannetpp"
+        for a in r["absorbed"]
+    ]
+    bins = np.logspace(-4, -1, 25)
+    for kind, colour in (("piece", "C2"), ("object", "C3")):
+        ratios = [a["ratio"] for a in absorbed if a["kind"] == kind]
+        axes[4].hist(ratios, bins, histtype="step", lw=2, color=colour,
+                     label=f"{kind} ({len(ratios)})")  # fmt: skip
+    axes[4].set_xscale("log")
+    axes[4].set_xlabel("size ratio, absorbed / host (cubes)")
+    axes[4].set_ylabel("absorbed objects (0.5:0.1, dev + val)")
+    axes[4].set_title("ScanNet++: pieces of the host vs true objects lost")
+    axes[4].legend()
+    fig.suptitle(
+        "E130h: absorb_parts arms against off (after merge_touching 0.3); "
+        "true geometry for the reader, labels only"
+    )
+    fig.tight_layout()
+    out = Path("experiments/figures/e130h_absorb.jpg")
+    fig.savefig(out, dpi=120, bbox_inches="tight", pil_kwargs={"quality": 90})
+    print(out)
+
+
+def value(row: dict, arm: str, key: str) -> float:
+    """One scene's label metric or reader (rule `key`) for one arm."""
+    a = row["arms"][arm]
+    return a["metrics"][key] if key in METRICS else mean(a["reader"][key]["scores"])
+
+
 if __name__ == "__main__":
-    flags = dict(a[2:].split("=", 1) for a in sys.argv[1:] if a.startswith("--out="))
-    scenes = [Path(a) for a in sys.argv[1:] if not a.startswith("--")]
-    run(scenes, Path(flags.get("out", OUT)))
+    if "--figure" in sys.argv:
+        figure()
+    else:
+        flags = dict(
+            a[2:].split("=", 1) for a in sys.argv[1:] if a.startswith("--out=")
+        )
+        scenes = [Path(a) for a in sys.argv[1:] if not a.startswith("--")]
+        run(scenes, Path(flags.get("out", OUT)))
