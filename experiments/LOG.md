@@ -12395,3 +12395,21 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
   1. More than half of the merged true objects are first lost in `merge_touching` or `absorb_parts`, not in SAM 3's masks or the linking. Refuted if half or fewer.
   2. Of those lost in these two steps, more than half had their own object with the right class just before. Refuted if half or fewer.
 - **Decision rule:** if both hold, the next step is to change or drop the losing step and check the change against the reader *and* the object / geometry metrics E59c/d chose these steps for. If 1 is refuted, the merges are made by SAM 3's masks or by the linking (whichever loses more) and that is where to look next. If only 2 is refuted, turning the step off would split the objects but not name them; it then needs the per-piece naming that E130f's oracle supplied.
+
+## E130g: result -> merges are made by the merge steps, mostly `absorb_parts`; both predictions hold; turning it off is the next test (15.12.)
+
+- Run at 78cb90c on the 3080's CPU (`jobs_e130g.sh dev val`, `e130g_merge_stages.py --out=runs/e130g_<split>`): dev 2:26 min, val 10:44, peak 2.0 GB. Code checks: dev 51 and val 224 merged objects traced, as in E130f; the reader at the last stage equals E130f's "none" on every scene. Figure: `experiments/figures/e130g_merge_stages.jpg` (bars: stage each merged object is first lost; lines: reader after each step).
+- **Prediction 1 holds:** on dev, 47 of 51 merged true objects (92 %) are first lost in the merge steps: `absorb_parts` 34, `merge_touching` 13. SAM 3's masks lose 4 and the linking none. Val checks: 197 of 224 (88 %), `absorb_parts` 149, `merge_touching` 48, masks 15, linking 12. Both rules give the same stages (they only rename classes). No object is found again at a later stage.
+- **Prediction 2 holds:** 31 of those 47 on dev (66 %) had their own object with the right class just before the step. That is 13 / 13 for `merge_touching` and 18 / 34 for `absorb_parts`. Val (strict): 121 / 197 (61 %), `merge_touching` 43 / 48, `absorb_parts` 78 / 149 (grouped + extras 89 / 149).
+- **What each step merges.** `merge_touching` joins touching objects of one class, so the lost one is a separate object of the same class (val: tables 13, shoes 7, chairs 6, bottles 5). `absorb_parts` joins a small object to the larger object of another class it touches: val's most common pairs (own class -> taker's class) are office chair -> chair 11, keyboard -> table 10, book -> bookshelf 9, box -> cabinet 5, otherprop -> table 5. Most of these are real objects that rest on or stand next to a larger one, not parts of it, which is the case the step was written for (E59d: a "desk" mask on a table).
+- **Reader after each step** (true geometry, mean of the scene means; difference = with the step minus without, sd over scenes, scenes up / down):
+
+  | | after linking | after `merge_touching` | after `absorb_parts` (E59c/d, used so far) | `absorb_parts` off (touching - absorbed) |
+  |---|---|---|---|---|
+  | dev, strict | 55.7 | 59.0 | 50.4 | +8.6 (sd 16.3, 2 up / 3 down of 5) |
+  | dev, grouped + extras | 62.0 | 64.7 | 54.5 | +10.1 (sd 15.7, 3 / 2) |
+  | val, strict | 33.5 | 34.9 | 30.7 | +4.3 (sd 7.9, 12 / 6 of 20) |
+  | val, grouped + extras | 39.1 | 39.8 | 34.0 | +5.8 (sd 7.5, 15 / 4) |
+
+  `merge_touching` helps the reader despite its merges (val +1.4 strict, +0.7 grouped + extras over linking; it joins splits: "split across views" 115 -> 28 on val). `absorb_parts` costs it. On dev that cost is within the scene spread (one scene drives the mean). On val it is about half a standard deviation, up in 12 to 15 of 20 scenes. `absorb_parts` also removes errors: val's extra objects drop 533 -> 430 and its splits within a view 125 -> 85.
+- **Decision (rule from the plan):** both predictions hold, so the next step is to change or drop `absorb_parts`. Each variant gets checked against the reader *and* against the object / geometry metrics that E59d chose the step for. Turning it off gives back a rightly named object for about half of its merges (78 / 149 on val); the other half needs per-piece names. `merge_touching` stays: it gains more through joined splits than its merges cost. Test stays unread.

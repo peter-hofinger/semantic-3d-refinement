@@ -190,7 +190,7 @@ def figure() -> None:
         s: json.loads(Path(f"runs/e130g_{s}/e130g.json").read_text()) for s in SPLITS
     }
     fig, (left, right) = plt.subplots(
-        1, 2, figsize=(15, 4.8), gridspec_kw={"width_ratios": [3, 2]}
+        1, 2, figsize=(16, 5.8), gridspec_kw={"width_ratios": [3, 2]}
     )
     keys = [(sp, r) for sp in SPLITS for r in READ]
     z = np.arange(len(keys))
@@ -203,6 +203,8 @@ def figure() -> None:
     }
     for k in STAGES:
         for named, shade in zip((True, False), shades[k], strict=True):
+            if k == STAGES[0] and named:
+                continue
             n = []
             for sp, r in keys:
                 t = [
@@ -212,26 +214,38 @@ def figure() -> None:
                     if o["lost at"] == k
                 ]
                 n.append(sum((o["own class before"] == o["true"]) == named for o in t))
-            what = "own object named right before" if named else "not"
+            what = "own object named right just before" if named else "not"
+            if k == STAGES[0]:
+                what = "no stage before"
             left.barh(z, n, 0.6, left=start, color=shade, label=f"{k}: {what}")
             start += n
     left.set_yticks(z, [f"{sp}, {r}" for sp, r in keys])
     left.invert_yaxis()
     left.set_xlabel("merged true objects, all scenes of the split")
     left.set_title("Stage at which a merged true object is first lost")
-    left.legend(loc="lower right", frameon=False, fontsize=7, ncols=2)
-    y = np.arange(len(READ_FROM) + 1)
+    left.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.14),
+        frameon=False,
+        ncols=2,
+        fontsize=8,
+    )
+    y = np.arange(len(READ_FROM))
     for k, (sp, r) in enumerate(keys):
         rows = [s[r] for s in logs[sp]["scenes"].values()]
         score = [np.mean([mean(x["scores"][a]) for x in rows]) for a in READ_FROM]
-        right.plot(score, y[:-1], "o-", label=f"{sp}, {r}", color=f"C{k}")
-        best = np.mean([mean(x["scores"]["true labels"]) for x in rows])
-        right.plot([best], [y[-1]], "o", color=f"C{k}")
-    right.set_yticks(y, [*(f"after {a}" for a in READ_FROM), "true labels"])
+        right.plot(score, y, "o-", label=f"{sp}, {r}", color=f"C{k}")
+    right.set_yticks(y, [f"after {a}" for a in READ_FROM])
     right.invert_yaxis()
     right.set_xlabel("reader's mean accuracy (points), true geometry")
-    right.set_title("Reader after each step")
-    right.legend(loc="lower right", frameon=False, fontsize=8)
+    right.set_title("Reader after each step (true labels: 100)")
+    right.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.14),
+        frameon=False,
+        ncols=2,
+        fontsize=8,
+    )
     for ax in (left, right):
         ax.spines[["top", "right"]].set_visible(False)
         ax.grid(axis="x", color="#e5e5e5", lw=0.6)
@@ -242,7 +256,7 @@ def figure() -> None:
     )
     fig.tight_layout()
     out = Path("experiments/figures/e130g_merge_stages.jpg")
-    fig.savefig(out, dpi=140, pil_kwargs={"quality": 90})
+    fig.savefig(out, dpi=140, bbox_inches="tight", pil_kwargs={"quality": 90})
     print(out)
 
 
