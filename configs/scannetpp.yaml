@@ -3,10 +3,65 @@
 data_root: data/scannetpp                # raw ScanNet++ layout: data/<scene_id>/...
 output_root: data/processed/scannetpp    # preprocessed views (.npz)
 
-# nvs_sem_val scenes: held out from backbone training
-scenes:
-  - 7b6477cb95   # office
-  - 5ee7c22ba0   # kitchen
+# Scene split (issue #130): the 50 scenes of ScanNet++'s nvs_sem_val (splits/nvs_sem_val.txt),
+# held out from backbone training and with public labels (sem_test's are hidden). Drawn once,
+# before any result on them (14.12.): the two scenes we already had go to dev; the other 48,
+# sorted, are permuted by numpy.random.default_rng(130), first 3 -> dev, next 20 -> val, last 25
+# -> test. dev is for quick decisions, val checks them, test is only reported at the end.
+splits:
+  dev:
+    - 7b6477cb95  # office
+    - 5ee7c22ba0  # kitchen
+    - 5942004064
+    - 825d228aec
+    - a24f64f7fb
+  val:
+    - 09c1414f1b
+    - 0d2ee665be
+    - 25f3b7a318
+    - 27dd4da69e
+    - 286b55a2bf
+    - 38d58a7a31
+    - 3e8bba0176
+    - 578511c8a9
+    - 7831862f02
+    - 99fa5c25e1
+    - acd95847c5
+    - c49a8c6cff
+    - c4c04e6d6c
+    - c5439f4607
+    - cc5237fd77
+    - e7af285f7d
+    - f2dc06b1d2
+    - f3685d06a9
+    - f3d64c30f8
+    - fb5a96b1a2
+  test:
+    - 13c3e046d7
+    - 1ada7a0617
+    - 21d970d8de
+    - 31a2c91c43
+    - 3864514494
+    - 3db0a1c8f3
+    - 3f15a9266d
+    - 40aec5fffa
+    - 45b0dac5e3
+    - 5748ce6f01
+    - 5eb31827b7
+    - 5f99900f09
+    - 6115eddb86
+    - 7bc286c1b6
+    - 9071e139d9
+    - a8bf42d646
+    - a980334473
+    - ac48a9b736
+    - b0a08200c9
+    - bcd2436daf
+    - bde1e479ad
+    - c50d2d1d42
+    - d755b3d9d8
+    - e398684d27
+    - f9f95681fd
 
 download:
   root_url: https://scannetpp.mlsg.cit.tum.de/scannetpp/download/v2?version=v1&token=TOKEN&file=FILEPATH

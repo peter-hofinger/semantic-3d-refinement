@@ -12,10 +12,11 @@ import torch
 from experiments.scripts.e102af_selfcal import shared
 from experiments.scripts.e102af_train import rig_of
 from experiments.scripts.e102ah_combinations import solved
-from experiments.scripts.e102ai_vlm_limits import STEM, answers, objects
+from experiments.scripts.e102ai_vlm_limits import STEM
 from experiments.scripts.e102al_match_links import STUFF, filled
 from src.analysis.filters import pixel_footprint
 from src.evaluation.labeled import umeyama
+from src.evaluation.reader import answers, objects
 from src.geometry import Geometry
 from src.loaders import Views
 from src.loaders.ground_truth import GroundTruth

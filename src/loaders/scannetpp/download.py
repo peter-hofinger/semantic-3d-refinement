@@ -97,9 +97,10 @@ class Downloader:
 
 
 def main() -> None:
-    """Download everything listed in the config."""
+    """Download the metadata and the scenes of the chosen splits."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("configs/scannetpp.yaml"))
+    parser.add_argument("--splits", nargs="+", default=["dev"], help="dev val test")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
@@ -113,7 +114,7 @@ def main() -> None:
     try:
         if cfg.download.metadata:
             downloader.metadata()
-        for scene_id in cfg.scenes:
+        for scene_id in cfg.scenes(args.splits):
             for asset in cfg.download.assets:
                 downloader.asset(scene_id, asset)
     except urllib.error.HTTPError as err:
