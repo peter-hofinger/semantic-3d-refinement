@@ -12667,4 +12667,15 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - The peak excludes the backbone's own 8.2 GB at 40 views.
 - **By the rule:** *fast* is out, the large edge network stays, and 32 px knots replace 16 (+0.007 cm in the mean of both backbones' medians, bar 0.01).
 - **Next, before the run:** 6.0 of the 8.1 s are matching, 61 ms a pair, about half of it attention, whose cost falls with the fourth power of the image side. RoMa's own setting runs its attention at 800 px and refines at 1280. Arms: attention at 512, 448, 384 px before the refiner at 640 px. Prediction: 448 px loses at most 0.01 cm (mean of both backbones' medians) and saves a quarter of the matching time. The smallest size within 0.01 cm of *fine_32* is taken. *fine_s4*, matches every 4 px, is taken if it gains more than 0.02.
+- **Result, smaller attention:** refuted. Median change over dev and train against the 60 s method (Déjà View / LoopMap) and cold time at 20 views, refiner at 640 px throughout:
 
+  | attention at | Déjà View | LoopMap | matching | ResDBA |
+  |---|---|---|---|---|
+  | 640 px (*fine_32*) | +0.136 | +0.084 | 5.99 s | 7.97 s |
+  | 512 px | +0.174 | +0.094 | 4.53 s | 6.26 s |
+  | 448 px | +0.195 | +0.127 | 4.04 s | 5.68 s |
+  | 384 px | +0.244 | +0.164 | 3.55 s | 5.07 s |
+
+  Already 512 px loses 0.024 cm in the mean of both backbones (bar 0.01). Matches every 4 px gain 0.006 (bar 0.02): not taken.
+- **Frozen (17.12., 00:55):** *fine_32*: 8 geometric neighbors and a spanning tree, RoMa v2 at 640 px up to its stride-4 refiner, matches every 8 px with weight 16, 32 px knots, at most 4 exact steps, snap onto Depth Anything V2 Large. Val and then the 27 fresh train scenes are read once with it. *fast* is scored on val for the trade-off only.
+- **Prediction for val:** *fine_32* is worse than the 60 s method by 0.05 to 0.15 cm in the mean on both backbones, and better than no refinement on Déjà View. This is beyond the plan's limit of 0.05 a stage, and allowed there only because it is more than 3 times faster.
