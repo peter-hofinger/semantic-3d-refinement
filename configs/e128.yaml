@@ -4,8 +4,9 @@
 # E102af's frozen method: 800 px, warp refiners 4 and 2, every covisible pair, 10 x 30
 base: {}
 
-# E128c: encode once, decode in batches, correlation on the lattice; nothing else changes
-scene: {from: base, matcher: scene}
+# E128c: encode once, decode in batches, correlation on the lattice; nothing else changes.
+# The batch only bounds the memory: 8 pairs at 800 px need more than 10 GB
+scene: {from: base, matcher: scene, batch: 2}
 
 # E128d: sparse graph; k geometric and k_visual DINOv3 neighbors per view, spanning tree
 k4: {from: scene, k: 4}
@@ -19,8 +20,8 @@ k6v2_apart: {from: k6v2, baseline_min: 0.05}
 # E128e: earlier exit and smaller input, all pairs
 exit4: {from: scene, last: 4}
 exit4_640: {from: exit4, size: 640}
-exit4_512: {from: exit4, size: 512}
-exit4_384: {from: exit4, size: 384}
+exit4_512: {from: exit4, size: 512, batch: 4}
+exit4_384: {from: exit4, size: 384, batch: 4}
 
 # E128f and g: matches on a stride grid, coarse residual, exact Gauss-Newton steps;
 # match_weight keeps the data term's total: (stride / 2)^2

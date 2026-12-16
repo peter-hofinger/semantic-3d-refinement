@@ -24,7 +24,12 @@ from resdba.graph import covisible_fractions, sparse_pairs
 from resdba.grid_ba import grid_bundle_adjust
 from resdba.matches import Matches
 from resdba.priors import DepthProPredictor  # noqa: F401 - for the latency script
-from resdba.roma import SceneMatcher, consistent_matches, lattice_correlation
+from resdba.roma import (
+    SceneMatcher,
+    consistent_matches,
+    fuse_norms,
+    lattice_correlation,
+)
 
 from experiments.scripts.e102ae_joint_map import JointConfig, solve
 from experiments.scripts.e102ae_matching import ranked_pairs
@@ -136,7 +141,10 @@ def roma() -> torch.nn.Module:
 
 
 def lattice(*, on: bool) -> None:
-    """Switch RoMa's local correlation between E102's strips and the lattice."""
+    """Switch RoMa's local correlation between E102's strips and the lattice.
+
+    The lattice also fuses the refiners' batch norms, which stays for the process.
+    """
     from romav2 import local_correlation  # noqa: PLC0415 - on the path after load_roma
 
     if not hasattr(local_correlation, "strips"):
@@ -144,6 +152,9 @@ def lattice(*, on: bool) -> None:
     local_correlation.native_torch_local_corr = (
         lattice_correlation if on else local_correlation.strips
     )
+    if on:
+        for refiner in roma().refiners.values():
+            fuse_norms(refiner)
 
 
 def similarity(descriptors: torch.Tensor) -> torch.Tensor:
