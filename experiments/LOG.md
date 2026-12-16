@@ -12263,3 +12263,29 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Why:** every ResDBA number so far is on synthetic rooms (Hypersim, SAGE, HiRoom, NRGBD). E130d (Mircea) prepared ScanNet++'s 50 nvs_sem_val scenes with Deja View K16 caches and a dev 5 / val 20 / test 25 split; none has a ResDBA output.
 - **Run:** `peter-hofinger/resdba` at 2343735 (`data/third_party/resdba`), default config, unchanged, on each scene's cached Deja View depth and pinhole cameras (`e131a_scannetpp_resdba.py`, 3080). Scored like `scene_eval`: one Sim(3) on the GT pixels, accuracy / completeness / Chamfer, precision / recall / F1 at 1, 2, 5, 10 cm, normal consistency, pose AUC@3/@30, and E102ai's object list read with the true labels on both sides, so only the geometry differs. ResDBA before the edge snap is scored too. dev decides nothing here (nothing is tuned); val is the test of the claim; test stays unread.
 - **Prediction:** on val, ResDBA's mean Chamfer is below Deja View's and lower on at least 14 of 20 scenes; F1@5cm and pose AUC@3 rise as on the synthetic sets. **Refuted if** the mean is not lower or fewer than 14 of 20 scenes improve.
+
+## E131a: result -> ResDBA's surface gain holds on real captures, its poses get worse; the prediction holds (16.12.)
+
+- Run at f56c2f4 on the 3080 (`~/pouya/jobs_e131a.sh`, dev then val): 52 min, 106 s per dev scene and 128 s per val scene for ResDBA, peak 11.6 GB RAM. Pre-flight on 7b6477cb95 first (Chamfer 1.42 -> 1.14). Per scene in `runs/e131a_{dev,val}.json`.
+- **Val, 20 scenes, Deja View -> ResDBA (better / worse scenes, two-sided sign test):**
+
+  | metric | Deja View | ResDBA | before edge snap | better / worse | p |
+  |---|---|---|---|---|---|
+  | Chamfer, cm | 2.094 | 1.871 | 1.881 | 16 / 4 | 0.012 |
+  | Chamfer median, cm | 1.410 | 1.249 | 1.238 | 15 / 5 | 0.041 |
+  | accuracy, cm | 2.748 | 2.299 | 2.319 | 18 / 2 | 0.0004 |
+  | completeness, cm | 1.439 | 1.442 | 1.444 | 11 / 9 | 0.82 |
+  | precision @5cm | 0.870 | 0.906 | 0.906 | 18 / 2 | 0.0004 |
+  | recall @5cm | 0.966 | 0.962 | 0.962 | 10 / 10 | 1 |
+  | F1 @5cm | 0.914 | 0.933 | 0.933 | 15 / 5 | 0.041 |
+  | normal consistency | 0.885 | 0.878 | 0.886 | 3 / 17 | 0.003 |
+  | pose AUC@3 | 0.826 | 0.696 | 0.696 | 2 / 18 | 0.0004 |
+  | pose AUC@30 | 0.979 | 0.961 | 0.961 | 2 / 18 | 0.0004 |
+  | object list, size | 0.657 | 0.697 | 0.705 | 14 / 3 | 0.013 |
+  | object list, distance | 0.649 | 0.656 | 0.664 | 14 / 6 | 0.12 |
+
+- Dev (5) agrees: Chamfer 1.460 -> 1.288 (5 / 0), F1 0.958 -> 0.971 (5 / 0), pose AUC@3 0.816 -> 0.600 (1 / 4).
+- **Prediction holds for the surface:** mean Chamfer lower, on 16 of 20 val scenes (bar 14). As on the synthetic sets the gain is accuracy and precision, recall and completeness stay. Largest loss: 99fa5c25e1, 4.10 -> 4.53 cm.
+- **Not as predicted: poses and normals.** Pose AUC@3 drops on 18 of 20 val scenes (it rose on Hypersim, SAGE, HiRoom and NRGBD). Stage 2 and 3 do not move poses, so this is Stage 1. Not checked yet; a guess to test: Deja View's intrinsics (centred principal point, its own focal) are wrong on real DSLR images and Stage 1 bends the poses to absorb them. The edge snap lowers normal consistency (0.886 before, 0.878 after, Deja View 0.885), consistent with its plane extrapolation at ramps.
+- **Object list (true labels on both sides, E102ai's reader, unmapped ScanNet++ classes):** sizes better on 14 of 20; count is 1.0 for both by construction.
+- Test stays unread.
