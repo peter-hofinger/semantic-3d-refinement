@@ -46,6 +46,13 @@ grid16_it4: {from: grid16, iters: 4}
 grid16_it6: {from: grid16, iters: 6}
 grid8_it4: {from: grid8, iters: 4}
 
+# ... or does it average more matches? Denser ones for knots, fewer for pixels
+grid16_s2: {from: grid16, stride: 2, match_weight: 1}
+grid8_s4: {from: grid8, stride: 4, match_weight: 4}
+grid8_s2: {from: grid8, stride: 2, match_weight: 1}
+pixel_s4: {from: exit4_512, stride: 4, iters: 5, cfg: {data_weight: 4.0}}
+pixel_s8: {from: exit4_512, stride: 8, iters: 5, cfg: {data_weight: 16.0}}
+
 # E128h: edges from a faster network than DepthPro, or no snap at all
 anything: {from: base, snap: anything-large}
 unsnapped: {from: base, snap: none}
