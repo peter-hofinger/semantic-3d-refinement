@@ -1,0 +1,116 @@
+"""E128's parts that need no matcher and no GPU: settings, camera fit, edge prior, report."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import torch
+import yaml
+
+from src.geometry import Geometry
+
+
+@dataclass(frozen=True)
+class Arm:
+    """One setting of the method; the defaults are the 60 s baseline of E102af."""
+
+    matcher: str = (
+        "pairwise"  # pairwise: upstream per pair; scene: encode once, batched
+    )
+    size: int = 800
+    last: int = 2  # stride of the last warp refiner
+    k: int = 0  # geometric neighbors per view, 0 for every covisible pair
+    k_visual: int = 0
+    baseline_min: float = 0.0  # least camera distance, in median depths, of a neighbor
+    batch: int = 8
+    solver: str = "joint"  # joint: per-pixel residual with CG; grid: coarse, Cholesky
+    iters: int = 10
+    stride: int = 2
+    grid: int = 16
+    match_weight: float = 1.0
+    snap: str = "depthpro"
+    snap_first: bool = False
+    edge_matches: bool = True  # keep matches that start on a depth ramp
+    cfg: tuple = ()  # further (name, value) pairs of the solver's settings
+
+    @classmethod
+    def read(cls, values: dict) -> "Arm":
+        """Build an arm from its YAML mapping."""
+        extra = tuple(sorted(values.get("cfg", {}).items()))
+        return cls(**{**values, "cfg": extra})
+
+
+def arms(path: Path, names: list[str]) -> dict[str, Arm]:
+    """Read arms from the config; each may start from another one."""
+    table = yaml.safe_load(path.read_text())
+
+    def values(name: str) -> dict:
+        own = dict(table[name])
+        parent = own.pop("from", None)
+        base = values(parent) if parent else {}
+        merged = {**base, **own}
+        merged["cfg"] = {**base.get("cfg", {}), **own.get("cfg", {})}
+        return merged
+
+    return {name: Arm.read(values(name)) for name in names}
+
+
+def paired(rows: list[dict], label: str, base: str) -> str:
+    """Mean, median and the paired change against `base` with its standard error."""
+    x = np.array([r[label] for r in rows])
+    gap = x - np.array([r[base] for r in rows])
+    error = gap.std(ddof=1) / len(gap) ** 0.5 if len(gap) > 1 else float("nan")
+    return (
+        f"mean {x.mean():.3f} median {np.median(x):.3f} | change {gap.mean():+.3f} "
+        f"± {error:.3f}, better on {(gap < 0).sum()} of {len(x)}"
+    )
+
+
+def fast_rig(
+    geometry: Geometry, device: str = "cuda"
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Depth, K and world-to-camera poses of `rig_of`, fitted for all views at once."""
+    depth = torch.from_numpy(geometry.depth).to(device).float()
+    pose = torch.from_numpy(geometry.cam_to_world).to(device).double()
+    rays = torch.from_numpy(geometry.ray_directions).to(device).double().flatten(1, 2)
+    centre = (
+        torch.from_numpy(geometry.ray_origins).to(device).double().flatten(1, 2).mean(1)
+    )
+    local = rays @ pose[:, :3, :3]
+    x = local[..., :2] / local[..., 2:]
+    views, height, width = depth.shape
+    v, u = torch.meshgrid(
+        torch.arange(height, device=x.device),
+        torch.arange(width, device=x.device),
+        indexing="ij",
+    )
+    pixel = torch.stack((u, v), -1).double().flatten(0, 1)
+    mean, middle = x.mean(1, keepdim=True), pixel.mean(0)
+    focal = ((x - mean) * (pixel - middle)).sum(1) / (x - mean).square().sum(1)
+    k = torch.eye(3, dtype=torch.double, device=x.device).repeat(views, 1, 1)
+    k[:, 0, 0], k[:, 1, 1] = focal.unbind(1)
+    k[:, :2, 2] = middle - focal * mean[:, 0]
+    to_cam = torch.eye(4, dtype=torch.double, device=x.device).repeat(views, 1, 1)
+    to_cam[:, :3, :3] = pose[:, :3, :3].mT
+    to_cam[:, :3, 3] = -(pose[:, :3, :3].mT @ centre[..., None])[..., 0]
+    return depth, k.float(), to_cam.float()
+
+
+def sharp_prior(inverse: torch.Tensor, depth: torch.Tensor) -> torch.Tensor:
+    """Depth (V, H, W) of an affine-invariant inverse depth, fitted to `depth` per view.
+
+    Two rounds of least squares in inverse depth, the second without the pixels that the
+    first leaves more than three median errors off (they lie beside the edges).
+    """
+    x, y = inverse.flatten(1).double(), 1 / depth.flatten(1).double()
+    weight = torch.ones_like(x)
+    for _ in range(2):
+        total = weight.sum(1, keepdim=True)
+        mx, my = ((weight * t).sum(1, keepdim=True) / total for t in (x, y))
+        slope = (weight * (x - mx) * (y - my)).sum(1, keepdim=True)
+        slope = slope / (weight * (x - mx) ** 2).sum(1, keepdim=True)
+        fit = my + slope * (x - mx)
+        error = (fit - y).abs()
+        weight = (error <= 3 * error.median(1, keepdim=True).values).double()
+    least = 0.5 * y.amin(1, keepdim=True)
+    return (1 / fit.clamp_min(least)).view_as(depth).float()

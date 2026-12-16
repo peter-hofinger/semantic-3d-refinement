@@ -1,0 +1,36 @@
+# Arms of E128 (issue #128): what makes ResDBA linear in the number of views, one change at
+# a time. `from` copies another arm. Run with experiments/scripts/e128_{accuracy,bench}.py.
+
+# E102af's frozen method: 800 px, warp refiners 4 and 2, every covisible pair, 10 x 30
+base: {}
+
+# E128c: encode once, decode in batches, correlation on the lattice; nothing else changes
+scene: {from: base, matcher: scene}
+
+# E128d: sparse graph; k geometric and k_visual DINOv3 neighbors per view, spanning tree
+k4: {from: scene, k: 4}
+k6: {from: scene, k: 6}
+k8: {from: scene, k: 8}
+k4v2: {from: scene, k: 4, k_visual: 2}
+k6v2: {from: scene, k: 6, k_visual: 2}
+k8v2: {from: scene, k: 8, k_visual: 2}
+k6v2_apart: {from: k6v2, baseline_min: 0.05}
+
+# E128e: earlier exit and smaller input, all pairs
+exit4: {from: scene, last: 4}
+exit4_640: {from: exit4, size: 640}
+exit4_512: {from: exit4, size: 512}
+exit4_384: {from: exit4, size: 384}
+
+# E128f and g: matches on a stride grid, coarse residual, exact Gauss-Newton steps;
+# match_weight keeps the data term's total: (stride / 2)^2
+grid16: {from: exit4_512, solver: grid, stride: 8, grid: 16, match_weight: 16}
+grid32: {from: grid16, grid: 32}
+grid8: {from: grid16, grid: 8}
+grid16_s4: {from: grid16, stride: 4, match_weight: 4}
+grid16_s16: {from: grid16, stride: 16, match_weight: 64}
+grid16_w4: {from: grid16, match_weight: 4}
+grid16_w1: {from: grid16, match_weight: 1}
+grid16_edges: {from: grid16, edge_matches: false}
+grid16_first: {from: grid16, snap_first: true}
+grid16_flat: {from: grid16, cfg: {sigma_image: 1000.0}}

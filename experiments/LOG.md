@@ -12542,3 +12542,39 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Prediction 1 not supported:** no gate arm gains 0.01 pooled mIoU on either dev split (best *sure 0.7*: +0.001 / -0.009). Its stated refuter (every gate below *current* on both dev splits) is missed only because *sure 0.9* and *both* rename (almost) nothing; fixed < broken wherever a gate renames.
 - **Prediction 2 vacuous:** *both* (0.324 / 0.347) is not below *sure 0.7* (0.325 / 0.338), but it renames no object on dev: the two gates never open together.
 - **Decision:** no arm passed the dev rule; SAM 3's class stays and val is not run. With E134b: zero-shot SigLIP 2 over SAM 3's prompt list names worse than SAM 3, with or without context, and neither its confidence nor SAM 3's score finds the objects where it is right. Scoped: one model, one template, masked crops; a VLM is untested. Test stays unread.
+
+## E128: ResDBA in linear time, cold (issue #128, 16.12.)
+
+- **Why:** E102af took ResDBA from 195 to 60 s on the living room (20 views, RTX 3080), but every stage grows with the square of the views, the solvers run out of 10 GB at 40, and DepthPro's 8.7 s are unavoidable without a cache. Goal: linear growth, at most 1 to 2 s cold, under 2 to 4 GB.
+- **Protocol:** *accuracy* is the Sim(3)-aligned Chamfer distance of E102af's scorer (cm, mean / median over scenes), from backbone geometry cached on disk. *Latency* is cold (`experiments/scripts/e128_bench.py`): uint8 images in memory, weights on the GPU, kernels warmed on another scene, nothing read from disk or kept between repeats, every stage ended by a GPU synchronization, median of 3. Two totals: ResDBA alone, and backbone + ResDBA. The GPU is shared, so nothing runs until it was free of other users for 30 minutes, and a run during which one appears is stopped and repeated.
+- **Splits:** choices on dev (3) and the 12 calibration scenes of train (E102af's), checked on val (11); the other 27 train scenes are read once with everything frozen; test is never read. ai_003_001 is left out (black images).
+- **Guardrail:** a stage that raises the val mean by more than 0.05 cm on either backbone is dropped or flagged (0.10 for all together), unless it is more than 3 times faster.
+- **Corrections to the plan before starting:** RoMa v2's encoder is DINOv3 ViT-L, not DINOv2. E102ae already encodes each view once, and the encoders are 0.7 of 19 s at 512 px, so reuse alone gains nothing over the 60 s method; what is left there is batching and the kernels. DepthPro's metric scale is not used by ResDBA, whose output keeps the backbone's scale, so there is no metric scale to replace.
+
+### E128a: cold profile of the 60 s method, before the run
+- **Prediction:** at 20 views ResDBA alone takes 55 to 65 s, of which matching at least 70 % and DepthPro at least 10 %; matching and solve grow with an exponent of at least 1.8 from 10 to 30 views; 40 views run out of memory. Refuted clause by clause.
+
+### E128b: LoopMap's accelerated schedules (facebookresearch/loopmap#13, merged as 08f4522), before the run
+- **Arms:** the release we use (55eeb37), `off`, `auto`, `sparse`, `low_vram`, all at E102ae's setting (768 x 576, 8 fixed passes; 34,600 tokens at 20 views, so `auto` is dense there and sparse from about 31 views; `low_vram` is sparse from 19).
+- **Prediction:** `auto` is at least 1.5 times faster than the old release at 20 views and 3 times at 40, and changes neither the dev nor the val mean by more than 0.05 cm; `sparse` changes one of them by more. The README's 13.6 times is for 500 frames, so nothing near it is expected here. If `auto` holds it becomes the default.
+
+### E128c: one encoding per view, batched pairs, correlation on the pixel lattice, before the run
+- **Change:** upstream's local correlation samples the other image's features bilinearly at 49 offsets per pixel. The offsets are whole feature pixels, so all 49 share one fractional part: 64 dot products with whole pixels, interpolated afterwards, give the same values (tested). With it pairs fit in batches of 8. No approximation.
+- **Prediction:** the dev means move by at most 0.01 cm on both backbones, and a pair costs at most half the time of E102af's loop at 800 px.
+
+### E128d: a sparse view graph, before the run
+- **Change:** each view keeps its k most covisible views, read from 64 x 64 depth samples, and k_v most similar ones by its pooled DINOv3 features; a maximum spanning tree keeps the graph connected. k in 4, 6, 8, k_v in 0, 2.
+- **Prediction:** pairs grow linearly (at most (k + k_v) V); k = 6 with k_v = 2 stays within 0.05 cm of all pairs on dev and train on both backbones. The risk is that the most covisible views are the nearest, which see the least depth; the arm `apart` asks neighbors for a baseline of 5 % of the median depth. Visual neighbors should matter only where poses failed (ai_006_006, ai_047_008).
+
+### E128e: leaving RoMa after its stride-4 refiner, at smaller inputs, before the run
+- **Prediction:** at 800 px the stride-4 exit costs at most 0.03 cm on train (E102af's H14: +0.04 / +0.03 at 512 px with two refiners less); 512 px costs at most a further 0.05; 384 px more than 0.05 on one backbone. The round-trip check itself costs under 5 % of the matching time, because the other direction shares the cross attention and gives matches of its own.
+
+### E128f and E128g: matches every 8 px and a coarse log-depth residual, solved exactly, before the run
+- **Idea:** E102af measured the backbone's log-depth error to change by 0.11 % over 2 px and 0.93 % over 128 px, and match errors to correlate at 0.65 over 8 px. Neither the correction nor the evidence needs every pixel.
+- **Method:** log D = log D0 + B x, x on a knot grid (16 px), B bilinear with each knot weighted by how close its depth is to the pixel's (tau 0.05, the snap's), so corrections do not cross depth edges and constants are reproduced. A match constrains the depth of its source view only, so the depth block of the normal equations is one dense 825 x 825 matrix per view: a batched Cholesky solves each Gauss-Newton step exactly, smoothness and cameras included, where E102af needed CG and a preconditioner. Time and memory are linear in views and matches. The energy is E102af's, with samples weighted by the pixels they stand for.
+- **Prediction:** 16 px knots and matches every 8 px stay within 0.05 cm of the per-pixel solver on dev and train on both backbones at under 0.5 s for 20 views; 8 px knots gain at most 0.02 over 16; 32 px lose at most 0.05. Dropping matches that start on depth edges changes less than 0.02.
+
+### E128h: the edges without DepthPro, before the run
+- **Known:** colour alone, or colour and matches, place the edges worse than DepthPro (E102ae H3, E102af H16: val 3.912 against 3.795 cm).
+- **Change:** Depth Anything V2, whose inverse depth is fitted to the backbone's per view by scale and shift, so that only its edges are used.
+- **Prediction:** within 0.05 cm of DepthPro on dev and train on both backbones, at less than a tenth of its time. Refuted otherwise.
