@@ -12444,3 +12444,101 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **No stricter arm wins on dev** (rule: within 0.01 PQ of 0.5:0.1 and above it on the reader, both datasets). 0.5:0.03 holds ScanNet++'s PQ (-0.002) and reads +2.3 better, but on Hypersim dev loses 0.016 PQ and 2.4 reader. On val it would have passed on Hypersim (PQ +0.007, reader +4.0) and failed on ScanNet++ (PQ -0.014). It is not chosen from val. The default stays at 0.5:0.1.
 - **Absorbed objects cannot be told apart by size or contact** (0.5:0.1; piece = its main true object is the host's, object = another counted true object): ScanNet++ dev + val 1865 pieces and 677 objects, size ratio quartiles 0.0021 / 0.0069 / 0.0206 (pieces, val) vs 0.0008 / 0.0045 / 0.017 (objects, val), contact share median 1.0 in both. The class pairs mix too: val's lost objects are mostly office chair -> chair 80, monitor -> tv 18, chair -> table 17, tv -> monitor 16, while pieces are near-synonyms of the same kind (storage cabinet -> cabinet, rack -> shelf, chair -> office chair). A size or class-pair rule would cut pieces and objects alike.
 - **Decision:** `absorb_parts` stays at 0.5:0.1 (no arm passed the dev rule). What separates pieces from separate objects is not size, contact or class pair, so no restriction of the step is planned. The remaining question is which metric decides when PQ and the reader disagree (as #32 for accuracy against completeness); that is a team decision, not one this experiment makes. Test stays unread.
+
+## E134a: how much better object names would gain in per-point mIoU, and cheap vote rules, plan (16.12.)
+
+- **Why:** #130 (E130a-h) found wrong class names the largest error fixable from the truth, read by the simulated object list (ScanNet++ val: class fix +15.1 reader points). The main label metric is now per-point mIoU (issue #134; Umut, 16.12: the target is the class of each point), which #130 never used to size the class fix. E130h also showed that keeping absorbed pieces' own classes lowers mIoU (absorb off: ScanNet++ val 0.276 -> 0.234, scene means), so the naming work starts from the objects as they are and changes only their class.
+- **Arms** (objects of the working labels: SAM 3 top100 (ScanNet++) or NYU40 (Hypersim) t0.3 masks, E17 linking, `merge_touching` 0.3 and `absorb_parts` 0.5:0.1 as E59c/d; every arm keeps each object's pixels): *current*, the pipeline's class, a nested pixel vote (each step names a joined object by its parts' classes, so a linked object votes once with its whole area); *area*, the same vote flat over the object's SAM 3 masks; *score*, the flat vote with pixels weighted by the mask's SAM 3 score; *mask*, one vote per mask, ties to the larger area; *oracle*, the class of the object's main true object (under most of its valid pixels), the own class over no true object: the upper bound for any rule that names these objects.
+- **Read:** mIoU pooled over the split (intersections and unions summed per class, as `split_scores`) decides; per-scene mIoU, PQ, PQ things, AP and E130f's reader (true geometry, strict and grouped + extras) next to it. ScanNet++ on the benchmark's 84 instance classes plus wall / floor / ceiling (`otherprop` not evaluated), Hypersim on its vocabulary, as E130h. Also how many objects each arm renames.
+- **Splits:** ScanNet++ dev (5) and Hypersim dev (3) decide; ScanNet++ val (20) and Hypersim val (11) check; test stays unread. 3080 CPU. `experiments/scripts/e134a_naming.py`.
+- **Code checks:** *current* reproduces E130h's 0.5:0.1 arm (scene-mean mIoU ScanNet++ dev 0.378 / val 0.276, Hypersim dev 0.418 / val 0.381; same PQ and reader).
+- **Predictions:**
+  1. Naming has room: the oracle raises ScanNet++ val pooled mIoU by at least 0.10 over *current*. Refuted if under 0.05: then naming is not worth a classifier and the next step is the objects themselves (merges, missed).
+  2. The cheap rules are no answer: none gains more than 0.01 pooled mIoU on val, as the area vote already pools the views. Refuted if one does.
+- **Decision rule:** a vote rule replaces the pipeline's if on both datasets' dev it gains at least 0.01 pooled mIoU over *current* and loses at most 0.01 PQ; val checks it before the default changes. If 1 holds and no rule closes the gap, E134b re-classifies each object from its crops in all views (CLIP / SigLIP over the evaluated classes, area-weighted vote), same arms and scenes.
+
+## E134a: result -> true names would add 0.27 pooled mIoU on ScanNet++ val; no vote rule moves it; both predictions hold (16.12.)
+
+- Run at b61e2ff on the 3080's CPU (`jobs_e134a.sh <split>`, `e134a_naming.py --out=runs/e134a_<split>`, ScanNet++ and Hypersim folders of the split in one call): dev 5:10 min, val 20:41, peak 2.0 GB. Code check holds: *current* reproduces E130h's 0.5:0.1 arm on all four splits (scene-mean mIoU ScanNet++ dev 0.378 / val 0.276, Hypersim dev 0.418 / val 0.381; PQ 0.403 / 0.281 / 0.373 / 0.336; reader strict 50.4 / 30.7 / 37.9 / 37.4). Figure: `experiments/figures/e134a_naming.jpg` (each arm minus *current*, bars pooled mIoU, dots scenes).
+- **Pooled mIoU** (objects renamed against *current* in brackets):
+
+  | | ScanNet++ dev (5) | Hypersim dev (3) | ScanNet++ val (20) | Hypersim val (11) |
+  |---|---|---|---|---|
+  | current | 0.324 | 0.347 | 0.312 | 0.404 |
+  | area | 0.324 (0) | 0.347 (0) | 0.312 (1) | 0.404 (0) |
+  | score | 0.324 (1) | 0.347 (0) | 0.314 (15) | 0.402 (5) |
+  | mask | 0.319 (16) | 0.328 (4) | 0.277 (100) | 0.386 (12) |
+  | oracle | 0.560 (151 of 338) | 0.569 (31 of 126) | 0.580 (1197 of 2713) | 0.688 (135 of 515) |
+
+- **Per scene, oracle minus current** (scene mIoU; mean, sd, up / down): ScanNet++ dev +0.219 (0.133, 5 / 0), val +0.280 (0.083, 20 / 0, lowest +0.126); Hypersim dev +0.168 (0.088, 3 / 0), val +0.232 (0.094, 11 / 0). With true names the other metrics rise too (ScanNet++ val): PQ 0.281 -> 0.440, PQ things 0.225 -> 0.396, AP 0.199 -> 0.281, reader strict 30.7 -> 48.3.
+- **Prediction 1 holds:** the oracle adds +0.268 pooled mIoU on ScanNet++ val (bar: 0.10; Hypersim val +0.284). Naming is the largest single gain measured on these labels: E130h's `absorb_parts` moved scene-mean mIoU by 0.04, the oracle by 0.28.
+- **Prediction 2 holds:** no rule gains more than 0.01 pooled mIoU on val (score +0.002 ScanNet++, -0.002 Hypersim; area 0.000; mask -0.035 / -0.018). The flat area vote renames 1 object in 3,692 across the four splits: the pipeline's nested vote already equals a flat vote over the masks, so the masks of one object rarely disagree in a way a weighting can fix. One vote per mask is worse on 12 of 20 ScanNet++ val scenes: likely small masks of a wrong class outvoting the large ones (not checked).
+- **Decision:** no rule passed the dev rule (largest dev gain 0.000); the pipeline's vote stays. The wrong names are not a vote problem: SAM 3's own classes are wrong on the masks themselves (the oracle renames 44 % of ScanNet++ val's objects). Next is E134b, as planned: re-classify each object from its crops in all views with an image-text model over the evaluated classes, same arms and scenes. Test stays unread.
+
+## E134b: SigLIP 2 names each object from its crops in all views, plan (16.12.)
+
+- **Why:** E134a: true names would add 0.27 pooled mIoU on ScanNet++ val (0.312 -> 0.580), and no vote over SAM 3's own mask classes moves it (largest val gain +0.002). The masks' classes are wrong themselves, so the class has to come from somewhere else: here an image-text model looks at each mask's pixels. SigLIP 2 first (user, 16.12): it runs at milliseconds per crop; a VLM names better but costs about 100x more.
+- **Classifier:** SigLIP 2 so400m, patch 16, 384 px (`google/siglip2-so400m-patch16-384`, revision dd658fa, Apache-2.0; Tschannen et al. 2025), bf16. Each SAM 3 mask inside an object gives a crop; its class probabilities are a softmax over the prompts of SigLIP's logits for "a photo of a {prompt}." (prompts of one class summed). The prompts are the ones SAM 3 was given (ScanNet++ top100, Hypersim NYU40), so both name into the same vocabulary and the benchmark map treats them alike. Each object takes the class with the largest area-weighted probability over its masks in all views: c(o) = argmax_c sum_m |m| p_m(c).
+- **Arms** (objects and their pixels as E134a; only the class changes): *current* and *oracle* as E134a; *crop*, a square around the mask's box, side 1.5x its longer side (at least 32 px), grey outside the image, context kept; *masked*, the same crop with every pixel outside the mask grey. Prompt template and crop margin are fixed before the run and not tuned.
+- **Read:** pooled mIoU decides; per-scene mIoU, PQ, PQ things, AP, E130f's reader and objects renamed next to it, as E134a. New: the share of objects on a true object whose class equals the oracle's (naming accuracy), for every arm. Seconds per scene for the classifier.
+- **Splits:** ScanNet++ dev (5) and Hypersim dev (3) decide; ScanNet++ val (20) and Hypersim val (11) check; test stays unread. 3080 GPU (2 GB expected), asked first if a split runs over 30 min. `experiments/scripts/e134b_siglip.py`.
+- **Code check:** *current* and *oracle* reproduce E134a's pooled mIoU on every split (ScanNet++ dev 0.324 / 0.560, Hypersim dev 0.347 / 0.569).
+- **Predictions:**
+  1. SigLIP 2 names better than SAM 3: the better of *crop* and *masked* raises ScanNet++ val pooled mIoU by at least 0.02 over *current* and matches the oracle on more objects. Refuted if it is below *current*: then a crop classifier names worse than SAM 3's detections, and the next step is a VLM or keeping SAM 3's class where it is sure.
+  2. Context helps: *crop* is at least as good as *masked* on both datasets' dev. Refuted if *masked* wins by more than 0.01 pooled mIoU on both.
+- **Decision rule:** an arm replaces *current* if on both datasets' dev it gains at least 0.01 pooled mIoU and loses at most 0.01 PQ; val checks it before the default changes.
+
+## E134b: result -> SigLIP 2 names worse than SAM 3 on every split; both predictions refuted (16.12.)
+
+- Run at 15cca38 on the 3080 (`jobs_e134b.sh <split>`, `e134b_siglip.py --out=runs/e134b_<split>`): dev 7:56 min (SigLIP 132 s of it), val 32:12 (SigLIP 569 s; 2 min over the 30 min estimate), peak 3.3 GB GPU. Code check holds: *current* and *oracle* reproduce E134a's pooled mIoU on all four splits. Probabilities checked against SigLIP's own forward pass on two bedroom views (largest difference 0.004, bf16). Figure: `experiments/figures/e134b_siglip.jpg` (each arm minus *current*, bars pooled mIoU, dots scenes).
+- **Pooled mIoU** (objects renamed against *current*; share of objects over a true object named as the oracle):
+
+  | | ScanNet++ dev (5) | Hypersim dev (3) | ScanNet++ val (20) | Hypersim val (11) |
+  |---|---|---|---|---|
+  | current | 0.324 (0; 0.50) | 0.347 (0; 0.71) | 0.312 (0; 0.46) | 0.404 (0; 0.67) |
+  | crop | 0.195 (242; 0.25) | 0.208 (85; 0.40) | 0.184 (2050; 0.24) | 0.156 (361; 0.29) |
+  | masked | 0.207 (225; 0.30) | 0.231 (60; 0.48) | 0.221 (1801; 0.31) | 0.319 (287; 0.42) |
+  | oracle | 0.560 (151; 1) | 0.569 (31; 1) | 0.580 (1197; 1) | 0.688 (135; 1) |
+
+- **Per scene:** *crop* lowers scene mIoU on 18 of 20 ScanNet++ val scenes and 11 of 11 Hypersim val scenes, *masked* on 17 of 20 and 10 of 11; on dev both lower all 8.
+- **Where it loses** (pooled IoU, ScanNet++ val, current -> crop / masked): wall 0.84 -> 0.03 / 0.19, floor 0.69 -> 0.23 / 0.62, ceiling 0.85 -> 0.35 / 0.21; the mean over the other classes 0.295 -> 0.183 / 0.217. Hypersim val: wall 0.64 -> 0.01 / 0.55, things 0.374 -> 0.158 / 0.293. So SigLIP loses on the walls, the largest class, and on things too. The context crop of a wall mask is most of the image and likely shows the furniture in front of it (not checked); with the context greyed out small things recover (ScanNet++ dev toilet, printer, microwave keep IoU 0.84-0.96, crop 0.03-0.41).
+- **Prediction 1 refuted:** the better arm, *masked*, is 0.091 pooled mIoU below *current* on ScanNet++ val (bar: +0.02 over it; refuted below 0) and names fewer objects as the oracle does (0.31 vs 0.46).
+- **Prediction 2 refuted:** context hurts. *masked* beats *crop* on both dev splits by more than 0.01 (ScanNet++ +0.012, Hypersim +0.023), and on val by 0.037 / 0.163.
+- **Decision:** no arm passed the dev rule; SAM 3's class stays. Zero-shot SigLIP 2 over SAM 3's prompt list, one crop per mask with an area-weighted vote, names worse than SAM 3's own detections on both datasets. Scoped: one model, one template, two crops, no gate; a VLM, or a classifier that only overrides SAM 3 where it is confident, is untested. Test stays unread.
+
+## E134c: SigLIP 2 renames an object only where it is sure, plan (16.12.)
+
+- **Why:** E134b: SigLIP 2 on masked crops names worse than SAM 3 on every split (ScanNet++ val pooled mIoU 0.312 -> 0.221; objects named as the oracle 0.46 -> 0.31), and loses most on walls (IoU 0.84 -> 0.19). It may still be right where it is sure and SAM 3 is not; a gate that lets it rename only there could keep SAM 3's good names and fix some bad ones (user, 16.12: "we'll try gated").
+- **Classifier:** E134b's *masked* crops and SigLIP 2 unchanged (same checkpoint, template, prompts); the *crop* arm is dropped (worse on all splits). Per object, SigLIP's share of its top class q(o) = max_c sum_m |m| p_m(c) / sum_m |m| (in [0, 1]), and SAM 3's score s(o) = the area-weighted mean SAM 3 score of its masks.
+- **Arms** (objects and pixels as E134a, only the class changes; each gate one change from *masked*): *current*, *area*, *score*, *mask*, *oracle* as E134a; *masked* as E134b (every object takes SigLIP's class); *things*: objects SAM 3 names wall / floor / ceiling keep that class; *sure 0.5 / 0.7 / 0.9*: SigLIP renames only where q(o) >= 0.5 / 0.7 / 0.9; *unsure*: only where SAM 3 is unsure, s(o) < 0.5; *both*: q(o) >= 0.7 and s(o) < 0.5. The values 0.5 / 0.7 / 0.9 and 0.5 are fixed before the run (SAM 3 keeps masks from 0.3; its per-mask median on two ScanNet++ and one Hypersim dev scene is 0.61-0.79), not tuned further.
+- **Read:** pooled mIoU decides; PQ, PQ things, AP, the reader, objects renamed and naming accuracy (*agree*) as E134b. New: of the renamed objects over a true object, how many the rename made right (*fixed*) and how many it made wrong (*broken*): a gate helps where fixed > broken.
+- **Splits:** ScanNet++ dev (5) and Hypersim dev (3) decide; ScanNet++ val (20) and Hypersim val (11) check the chosen arm; test stays unread. 3080 GPU, `experiments/scripts/e134c_gated.py`; val is expected at about 33 min (E134a's 21 min, SigLIP on one arm 5 min, 7 more arms about 1 min each), said before it starts.
+- **Code check:** *current*, *masked* and *oracle* reproduce E134b's pooled mIoU on every split (ScanNet++ dev 0.324 / 0.207 / 0.560, Hypersim dev 0.347 / 0.231 / 0.569).
+- **Predictions:**
+  1. Sure renames are right more often than not: some gate arm has fixed > broken and gains at least 0.01 pooled mIoU over *current* on both dev splits, losing at most 0.01 PQ. Refuted if every gate arm is below *current* on both dev splits: then SigLIP's confidence does not mark where it is right.
+  2. SAM 3's score adds to SigLIP's: *both* is at least as good as *sure 0.7* on both dev splits. Refuted if it is lower by more than 0.01 pooled mIoU on both.
+- **Decision rule:** the gate arm with the largest gain on the worse of the two dev splits replaces *current* if it passes E134a's rule (>= 0.01 pooled mIoU on both dev splits, <= 0.01 PQ loss); val checks it before the default changes.
+
+## E134c: result -> no gate lets SigLIP 2 rename well; renames break more names than they fix at every gate (16.12.)
+
+- Run at 03f3b4a on the 3080 (`jobs_e134c.sh dev`, `e134c_gated.py --out=runs/e134c_dev`): dev 9:19 min (SigLIP 66 s of it), peak 3.3 GB GPU. Code check holds: *current*, *masked* and *oracle* reproduce E134b's pooled mIoU on both dev splits. Val not run: the decision rule sends only a chosen arm to val, and no arm was chosen. Figure: `experiments/figures/e134c_gated.jpg` (each arm minus *current*, bars pooled mIoU, dots scenes; tick labels now rotated in `e134a_naming.figure`).
+- **Pooled mIoU** (objects renamed against *current*; of those over a true object, renames made right / made wrong):
+
+  | | ScanNet++ dev (5) | Hypersim dev (3) |
+  |---|---|---|
+  | current | 0.324 (0) | 0.347 (0) |
+  | masked | 0.207 (225; 24 / 86) | 0.231 (60; 3 / 27) |
+  | things | 0.223 (191; 23 / 62) | 0.296 (49; 2 / 17) |
+  | sure 0.5 | 0.316 (28; 4 / 14) | 0.323 (10; 0 / 6) |
+  | sure 0.7 | 0.325 (9; 1 / 6) | 0.338 (4; 0 / 2) |
+  | sure 0.9 | 0.324 (0) | 0.346 (1; 0 / 1) |
+  | unsure | 0.318 (20; 3 / 3) | 0.298 (13; 0 / 7) |
+  | both | 0.324 (0) | 0.347 (0) |
+  | oracle | 0.560 (151; 151 / 0) | 0.569 (31; 31 / 0) |
+
+- **PQ** (scene mean, current 0.403 / 0.373): every arm that renames loses it, *sure 0.7* 0.379 / 0.361.
+- **Per scene:** *sure 0.7* raises 1 of 5 ScanNet++ dev scenes (7b6477cb95 +0.028) and lowers 3 (a24f64f7fb -0.049); *unsure* raises 2 of 5 and 1 of 3, lowers the rest; every other renaming arm lowers all 8 or leaves them.
+- **SigLIP's confidence does not mark where it is right.** At every gate that renames anything, more renames turn a right name wrong than a wrong one right (ScanNet++ dev: 4 / 14 at 0.5, 1 / 6 at 0.7). Its share of the top class rarely reaches 0.9 over ~100 prompts (0 / 1 objects), so high gates only switch the classifier off. SAM 3's own score is no better guide: where it is below 0.5, SigLIP's renames fix 3 and break 10 over both dev splits. Keeping SAM 3's wall / floor / ceiling recovers part of E134b's loss (+0.016 / +0.065 over *masked*) but the things themselves are still named worse (23 / 62 on ScanNet++ dev).
+- **Prediction 1 not supported:** no gate arm gains 0.01 pooled mIoU on either dev split (best *sure 0.7*: +0.001 / -0.009). Its stated refuter (every gate below *current* on both dev splits) is missed only because *sure 0.9* and *both* rename (almost) nothing; fixed < broken wherever a gate renames.
+- **Prediction 2 vacuous:** *both* (0.324 / 0.347) is not below *sure 0.7* (0.325 / 0.338), but it renames no object on dev: the two gates never open together.
+- **Decision:** no arm passed the dev rule; SAM 3's class stays and val is not run. With E134b: zero-shot SigLIP 2 over SAM 3's prompt list names worse than SAM 3, with or without context, and neither its confidence nor SAM 3's score finds the objects where it is right. Scoped: one model, one template, masked crops; a VLM is untested. Test stays unread.
