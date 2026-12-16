@@ -21,12 +21,13 @@ A folder under `data/processed/hypersim` is read as Hypersim (NYU40 prompts and
 classes), any other as ScanNet++ (top100 prompts, benchmark classes), as E130h.
 
 `uv run python -m experiments.scripts.e134a_naming [--figure] [--out=<dir>] <folder> ...`
-(--figure: draw `runs/e134a_{dev,val}` into one figure)
+(--figure: draw `runs/e134a_{dev,val}` into one figure). E134b adds arms through `rename`.
 """
 
 import json
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from pathlib import Path
 
 import matplotlib as mpl
@@ -55,7 +56,8 @@ from src.loaders import Views
 from src.loaders.ground_truth import GroundTruth
 from src.segmentation.associate import absorb_parts, gt_geometry, merge_touching
 from src.segmentation.base import NO_INSTANCE, Segmentation
-from src.segmentation.linked import working_associator
+from src.segmentation.linked import TOP100, working_associator
+from src.segmentation.sam3 import load_prompts
 
 OUT = Path("runs/e134a_naming")
 CONTACT = 0.3  # merge_touching's contact share (E59c)
@@ -63,6 +65,11 @@ ABSORB = (0.5, 0.1)  # absorb_parts' contact share and size ratio (E59d)
 ARMS = ("current", "area", "score", "mask", "oracle")
 VOTES = ("area", "score", "mask")
 METRICS = ("miou", "pq", "pq_th", "ap")
+NYU40_PROMPTS = Path("configs/prompts/nyu40.txt")
+# views, SAM 3's masks, each kept mask's object, prompt -> class: arm -> object -> class
+Rename = Callable[
+    [Views, Segmentation, dict[int, int], dict[str, str]], dict[str, dict[int, str]]
+]
 
 
 def owners(masks: np.ndarray, objects_: np.ndarray) -> dict[int, int]:
@@ -118,7 +125,15 @@ def labelled(folder: Path, dv: Geometry, segments: str) -> tuple[Segmentation, .
     return masks, absorb_parts(touching, dv, side, ABSORB, hosts)
 
 
-def scene(folder: Path) -> dict:
+def agreement(
+    classes: dict[int, str], main: dict[int, int], names: dict[int, str]
+) -> list[int]:
+    """[objects named as their main true object, objects over a true object]."""
+    over = [p for p, t in main.items() if t in names and p in classes]
+    return [sum(classes[p] == names[main[p]] for p in over), len(over)]
+
+
+def scene(folder: Path, rename: Rename | None = None) -> dict:
     """Label metrics, mIoU counts and the reader of every arm on one scene."""
     views = Views.load(folder / f"{STEM}.npz")
     gt = GroundTruth.load(folder / f"gt_{STEM}.npz")
@@ -127,6 +142,7 @@ def scene(folder: Path) -> dict:
     hypersim = folder.parent.name == "hypersim"
     if hypersim:
         segments, evaluated, group = HYPERSIM_SEGMENTS, HYPERSIM_EVALUATED, {}
+        prompts = load_prompts([NYU40_PROMPTS])
 
         def name(c: dict[int, str]) -> dict[int, str]:
             return dict(c)
@@ -135,6 +151,7 @@ def scene(folder: Path) -> dict:
         remap, things = vocabulary()
         segments, group = SCANNETPP_SEGMENTS, grouping(things, nyu40())
         evaluated = sorted(things | STUFF)
+        prompts = load_prompts([TOP100])
 
         def name(c: dict[int, str]) -> dict[int, str]:
             return benchmark(c, remap, things)
@@ -145,6 +162,8 @@ def scene(folder: Path) -> dict:
     named = {"current": name(final.classes)} | {
         r: name(voted(masks, owner, r)) for r in VOTES
     }
+    if rename is not None:
+        named |= {k: name(v) for k, v in rename(views, masks, owner, prompts).items()}
     named["oracle"] = oracle(
         final.instance_ids, named["current"], gt.instance_ids, names, valid
     )
@@ -155,6 +174,7 @@ def scene(folder: Path) -> dict:
     ids = np.where(ids >= 0, ids, NONE)
     points = gt_geometry(views, gt).world_points().astype(np.float64)
     truth = (gt.instance_ids, names, valid)
+    main = mains(final.instance_ids, gt.instance_ids, valid)
     out: dict = {"dataset": "hypersim" if hypersim else "scannetpp", "arms": {}}
     for k, classes in named.items():
         assert set(classes) == set(final.classes), k
@@ -163,6 +183,7 @@ def scene(folder: Path) -> dict:
             "metrics": {x: float(m[x]) for x in METRICS},
             "iou_counts": m["iou_counts"],
             "renamed": sum(classes[p] != named["current"][p] for p in classes),
+            "agree": agreement(classes, main, names),
             "reader": {},
         }
         labels = (final.instance_ids, classes)
@@ -190,9 +211,9 @@ def pooled(rows: list[dict], arm: str) -> float:
 
 
 def summary(rows: list[dict]) -> dict[str, dict[str, float]]:
-    """Per arm: pooled mIoU, scene means of each metric and reader rule, renamed."""
+    """Per arm: pooled mIoU, scene means of metrics and reader, renamed, agreement."""
     out = {}
-    for k in ARMS:
+    for k in rows[0]["arms"]:
         got = {"miou_pooled": pooled(rows, k)}
         got |= {
             x: float(np.mean([r["arms"][k]["metrics"][x] for r in rows]))
@@ -205,22 +226,27 @@ def summary(rows: list[dict]) -> dict[str, dict[str, float]]:
                 )
             )
         got["renamed"] = float(sum(r["arms"][k]["renamed"] for r in rows))
+        if all("agree" in r["arms"][k] for r in rows):
+            hits = np.sum([r["arms"][k]["agree"] for r in rows], axis=0)
+            got["agree"] = float(hits[0] / max(hits[1], 1))
         out[k] = got
     return out
 
 
-def run(folders: list[Path], out: Path) -> None:
-    """Every scene into out/e134a.json; prints each dataset's arms."""
+def run(
+    folders: list[Path], out: Path, rename: Rename | None = None, tag: str = "e134a"
+) -> None:
+    """Every scene into out/<tag>.json; prints each dataset's arms."""
     out.mkdir(parents=True, exist_ok=True)
     log: dict = {"git": git_hash(), "scenes": {}}
     for folder in folders:
-        s = log["scenes"][folder.name] = scene(folder)
+        s = log["scenes"][folder.name] = scene(folder, rename)
         print(
             folder.name,
             {k: round(v["metrics"]["miou"], 3) for k, v in s["arms"].items()},
             flush=True,
         )
-        (out / "e134a.json").write_text(json.dumps(log, indent=1))
+        (out / f"{tag}.json").write_text(json.dumps(log, indent=1))
     for dataset in ("scannetpp", "hypersim"):
         rows = [s for s in log["scenes"].values() if s["dataset"] == dataset]
         if rows:
@@ -229,7 +255,12 @@ def run(folders: list[Path], out: Path) -> None:
                 print(f"  {k:8s}", {x: round(y, 3) for x, y in v.items()}, flush=True)
 
 
-def figure() -> None:
+def figure(
+    tag: str = "e134a",
+    title: str = "E134a: object classes by vote rule and by the truth (oracle); "
+    "same objects, only their class changes",
+    path: Path = Path("experiments/figures/e134a_naming.jpg"),
+) -> None:
     """Each arm's change over current: pooled mIoU and per-scene mIoU, per split."""
     mpl.use("Agg")
     import matplotlib.pyplot as plt  # noqa: PLC0415
@@ -237,9 +268,10 @@ def figure() -> None:
     logs = {
         s: json.loads(p.read_text())
         for s in SPLITS
-        if (p := Path(f"runs/e134a_{s}/e134a.json")).exists()
+        if (p := Path(f"runs/{tag}_{s}/{tag}.json")).exists()
     }
-    shown = [k for k in ARMS if k != "current"]
+    first = next(iter(next(iter(logs.values()))["scenes"].values()))
+    shown = [k for k in first["arms"] if k != "current"]
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.6), sharey=True)
     for ax, dataset in zip(axes, ("scannetpp", "hypersim"), strict=True):
         for j, (split, log) in enumerate(logs.items()):
@@ -260,15 +292,11 @@ def figure() -> None:
         ax.axhline(0, color="grey", lw=0.8)
         ax.set_xticks(range(len(shown)), shown)
         ax.set_ylabel("mIoU, arm - current")
-        title = "ScanNet++" if dataset == "scannetpp" else "Hypersim"
-        ax.set_title(f"{title}: bars pooled mIoU, dots scenes")
+        head = "ScanNet++" if dataset == "scannetpp" else "Hypersim"
+        ax.set_title(f"{head}: bars pooled mIoU, dots scenes")
         ax.legend()
-    fig.suptitle(
-        "E134a: object classes by vote rule and by the truth (oracle); "
-        "same objects, only their class changes"
-    )
+    fig.suptitle(title)
     fig.tight_layout()
-    path = Path("experiments/figures/e134a_naming.jpg")
     fig.savefig(path, dpi=120, bbox_inches="tight", pil_kwargs={"quality": 90})
     print(path)
 
