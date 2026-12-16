@@ -12456,3 +12456,21 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
   1. Naming has room: the oracle raises ScanNet++ val pooled mIoU by at least 0.10 over *current*. Refuted if under 0.05: then naming is not worth a classifier and the next step is the objects themselves (merges, missed).
   2. The cheap rules are no answer: none gains more than 0.01 pooled mIoU on val, as the area vote already pools the views. Refuted if one does.
 - **Decision rule:** a vote rule replaces the pipeline's if on both datasets' dev it gains at least 0.01 pooled mIoU over *current* and loses at most 0.01 PQ; val checks it before the default changes. If 1 holds and no rule closes the gap, E134b re-classifies each object from its crops in all views (CLIP / SigLIP over the evaluated classes, area-weighted vote), same arms and scenes.
+
+## E134a: result -> true names would add 0.27 pooled mIoU on ScanNet++ val; no vote rule moves it; both predictions hold (16.12.)
+
+- Run at b61e2ff on the 3080's CPU (`jobs_e134a.sh <split>`, `e134a_naming.py --out=runs/e134a_<split>`, ScanNet++ and Hypersim folders of the split in one call): dev 5:10 min, val 20:41, peak 2.0 GB. Code check holds: *current* reproduces E130h's 0.5:0.1 arm on all four splits (scene-mean mIoU ScanNet++ dev 0.378 / val 0.276, Hypersim dev 0.418 / val 0.381; PQ 0.403 / 0.281 / 0.373 / 0.336; reader strict 50.4 / 30.7 / 37.9 / 37.4). Figure: `experiments/figures/e134a_naming.jpg` (each arm minus *current*, bars pooled mIoU, dots scenes).
+- **Pooled mIoU** (objects renamed against *current* in brackets):
+
+  | | ScanNet++ dev (5) | Hypersim dev (3) | ScanNet++ val (20) | Hypersim val (11) |
+  |---|---|---|---|---|
+  | current | 0.324 | 0.347 | 0.312 | 0.404 |
+  | area | 0.324 (0) | 0.347 (0) | 0.312 (1) | 0.404 (0) |
+  | score | 0.324 (1) | 0.347 (0) | 0.314 (15) | 0.402 (5) |
+  | mask | 0.319 (16) | 0.328 (4) | 0.277 (100) | 0.386 (12) |
+  | oracle | 0.560 (151 of 338) | 0.569 (31 of 126) | 0.580 (1197 of 2713) | 0.688 (135 of 515) |
+
+- **Per scene, oracle minus current** (scene mIoU; mean, sd, up / down): ScanNet++ dev +0.219 (0.133, 5 / 0), val +0.280 (0.083, 20 / 0, lowest +0.126); Hypersim dev +0.168 (0.088, 3 / 0), val +0.232 (0.094, 11 / 0). With true names the other metrics rise too (ScanNet++ val): PQ 0.281 -> 0.440, PQ things 0.225 -> 0.396, AP 0.199 -> 0.281, reader strict 30.7 -> 48.3.
+- **Prediction 1 holds:** the oracle adds +0.268 pooled mIoU on ScanNet++ val (bar: 0.10; Hypersim val +0.284). Naming is the largest single gain measured on these labels: E130h's `absorb_parts` moved scene-mean mIoU by 0.04, the oracle by 0.28.
+- **Prediction 2 holds:** no rule gains more than 0.01 pooled mIoU on val (score +0.002 ScanNet++, -0.002 Hypersim; area 0.000; mask -0.035 / -0.018). The flat area vote renames 1 object in 3,692 across the four splits: the pipeline's nested vote already equals a flat vote over the masks, so the masks of one object rarely disagree in a way a weighting can fix. One vote per mask is worse on 12 of 20 ScanNet++ val scenes: likely small masks of a wrong class outvoting the large ones (not checked).
+- **Decision:** no rule passed the dev rule (largest dev gain 0.000); the pipeline's vote stays. The wrong names are not a vote problem: SAM 3's own classes are wrong on the masks themselves (the oracle renames 44 % of ScanNet++ val's objects). Next is E134b, as planned: re-classify each object from its crops in all views with an image-text model over the evaluated classes, same arms and scenes. Test stays unread.
