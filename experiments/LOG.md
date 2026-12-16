@@ -12487,3 +12487,21 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
   1. SigLIP 2 names better than SAM 3: the better of *crop* and *masked* raises ScanNet++ val pooled mIoU by at least 0.02 over *current* and matches the oracle on more objects. Refuted if it is below *current*: then a crop classifier names worse than SAM 3's detections, and the next step is a VLM or keeping SAM 3's class where it is sure.
   2. Context helps: *crop* is at least as good as *masked* on both datasets' dev. Refuted if *masked* wins by more than 0.01 pooled mIoU on both.
 - **Decision rule:** an arm replaces *current* if on both datasets' dev it gains at least 0.01 pooled mIoU and loses at most 0.01 PQ; val checks it before the default changes.
+
+## E134b: result -> SigLIP 2 names worse than SAM 3 on every split; both predictions refuted (16.12.)
+
+- Run at 15cca38 on the 3080 (`jobs_e134b.sh <split>`, `e134b_siglip.py --out=runs/e134b_<split>`): dev 7:56 min (SigLIP 132 s of it), val 32:12 (SigLIP 569 s; 2 min over the 30 min estimate), peak 3.3 GB GPU. Code check holds: *current* and *oracle* reproduce E134a's pooled mIoU on all four splits. Probabilities checked against SigLIP's own forward pass on two bedroom views (largest difference 0.004, bf16). Figure: `experiments/figures/e134b_siglip.jpg` (each arm minus *current*, bars pooled mIoU, dots scenes).
+- **Pooled mIoU** (objects renamed against *current*; share of objects over a true object named as the oracle):
+
+  | | ScanNet++ dev (5) | Hypersim dev (3) | ScanNet++ val (20) | Hypersim val (11) |
+  |---|---|---|---|---|
+  | current | 0.324 (0; 0.50) | 0.347 (0; 0.71) | 0.312 (0; 0.46) | 0.404 (0; 0.67) |
+  | crop | 0.195 (242; 0.25) | 0.208 (85; 0.40) | 0.184 (2050; 0.24) | 0.156 (361; 0.29) |
+  | masked | 0.207 (225; 0.30) | 0.231 (60; 0.48) | 0.221 (1801; 0.31) | 0.319 (287; 0.42) |
+  | oracle | 0.560 (151; 1) | 0.569 (31; 1) | 0.580 (1197; 1) | 0.688 (135; 1) |
+
+- **Per scene:** *crop* lowers scene mIoU on 18 of 20 ScanNet++ val scenes and 11 of 11 Hypersim val scenes, *masked* on 17 of 20 and 10 of 11; on dev both lower all 8.
+- **Where it loses** (pooled IoU, ScanNet++ val, current -> crop / masked): wall 0.84 -> 0.03 / 0.19, floor 0.69 -> 0.23 / 0.62, ceiling 0.85 -> 0.35 / 0.21; the mean over the other classes 0.295 -> 0.183 / 0.217. Hypersim val: wall 0.64 -> 0.01 / 0.55, things 0.374 -> 0.158 / 0.293. So SigLIP loses on the walls, the largest class, and on things too. The context crop of a wall mask is most of the image and likely shows the furniture in front of it (not checked); with the context greyed out small things recover (ScanNet++ dev toilet, printer, microwave keep IoU 0.84-0.96, crop 0.03-0.41).
+- **Prediction 1 refuted:** the better arm, *masked*, is 0.091 pooled mIoU below *current* on ScanNet++ val (bar: +0.02 over it; refuted below 0) and names fewer objects as the oracle does (0.31 vs 0.46).
+- **Prediction 2 refuted:** context hurts. *masked* beats *crop* on both dev splits by more than 0.01 (ScanNet++ +0.012, Hypersim +0.023), and on val by 0.037 / 0.163.
+- **Decision:** no arm passed the dev rule; SAM 3's class stays. Zero-shot SigLIP 2 over SAM 3's prompt list, one crop per mask with an area-weighted vote, names worse than SAM 3's own detections on both datasets. Scoped: one model, one template, two crops, no gate; a VLM, or a classifier that only overrides SAM 3 where it is confident, is untested. Test stays unread.
