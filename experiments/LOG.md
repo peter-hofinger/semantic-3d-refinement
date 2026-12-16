@@ -12289,3 +12289,9 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Not as predicted: poses and normals.** Pose AUC@3 drops on 18 of 20 val scenes (it rose on Hypersim, SAGE, HiRoom and NRGBD). Stage 2 and 3 do not move poses, so this is Stage 1. Not checked yet; a guess to test: Deja View's intrinsics (centred principal point, its own focal) are wrong on real DSLR images and Stage 1 bends the poses to absorb them. The edge snap lowers normal consistency (0.886 before, 0.878 after, Deja View 0.885), consistent with its plane extrapolation at ramps.
 - **Object list (true labels on both sides, E102ai's reader, unmapped ScanNet++ classes):** sizes better on 14 of 20; count is 1.0 for both by construction.
 - Test stays unread.
+
+## E131b: are Deja View's intrinsics why ResDBA's poses get worse on ScanNet++? plan (issue #131, 16.12.)
+
+- **Why:** E131a: pose AUC@3 drops on 18 of 20 val scenes. Deja View's intrinsics are off on these real DSLR images (val: focal 0.3 to 1.6 % too long, principal point 3 to 18 px off on 504 x 336, as Deja View assumes it centred). ResDBA cannot change intrinsics, so Stage 1 may bend the poses to absorb them.
+- **Change:** the same run as E131a with `--true-k`: Deja View's depth and poses with the true intrinsics, for both the Deja View baseline and ResDBA's input. Nothing else changes.
+- **Prediction:** with the true intrinsics ResDBA's pose AUC@3 is not below Deja View's on most val scenes (at least 10 of 20 not worse). **Refuted if** it is still worse on 15 or more of 20; then the intrinsics are not the cause.

@@ -8,9 +8,15 @@ pixels, then the surface scores and pose AUC against the GT cameras. The object 
 E102ai is read off each geometry with the true labels on both sides, so only the
 geometry differs.
 
-`uv run python -m experiments.scripts.e131a_scannetpp_resdba --out=<json> <folder> ...`
+E131b: `--true-k` gives Deja View's geometry the true intrinsics before anything runs,
+to test whether ResDBA's pose loss on ScanNet++ comes from Deja View's (its centred
+principal point, its focal) that ResDBA cannot change.
+
+`uv run python -m experiments.scripts.e131a_scannetpp_resdba --out=<json> [--true-k]
+<folder> ...`
 """
 
+import dataclasses
 import json
 import sys
 import time
@@ -99,6 +105,8 @@ def main() -> None:
         gt = GroundTruth.load(folder / f"gt_{STEM}.npz")
         dv = Geometry.load(folder / f"dejaview_k16_{STEM}.npz")
         assert dv.depth.shape == gt.depth.shape == views.images.shape[:3], folder
+        if "--true-k" in sys.argv:
+            dv = dataclasses.replace(dv, intrinsics=views.intrinsics)
         refined, stage2, seconds = resdba(views, dv, CACHE / folder.name)
         real = Geometry(gt.depth, gt.depth, views.intrinsics, views.cam_to_world)
         truth_list = objects(
