@@ -12652,3 +12652,19 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Arms:** *fine*: 8 neighbors, 640 px, exit at stride 4, 16 px knots with matches every 8 px, 4 exact steps, Depth Anything V2 Large. *fast*: the same with 6 neighbors and 512 px. *fine_32*: 32 px knots. *fine_small*: Depth Anything V2 Small, whose licence (Apache 2.0) allows any use, unlike Large (CC BY-NC 4.0).
 - **Prediction:** the costs add up: *fine* is at most 0.10 cm (median over the 15 scenes) worse than the 60 s method on both backbones and takes under 8 s at 20 views without the backbone, *fast* at most 0.15 cm and under 5 s. *fine_small* stays within 0.02 cm of *fine*. Latency from 10 to 40 views grows with an exponent below 1.3 and 40 views fit in memory.
 - **Selection rule:** *fine* becomes the default; *fast* only if it is within 0.03 cm of it in the mean of both backbones. 32 px knots and the small network replace theirs if they lose at most 0.01 cm in the mean of both backbones (median over scenes). Val is run once on the 60 s method, *fine* and *fast* as chosen, the fresh scenes once on the default.
+
+### E128k: the stages together, result on dev and train (17.12.)
+- Change against the 60 s method in cm, mean / median over 15 scenes, and cold latency on the living room (median of 3, images in memory, weights loaded):
+
+  | arm | Déjà View | LoopMap | ResDBA, 10 / 20 / 30 / 40 views | with Déjà View | peak, all weights loaded |
+  |---|---|---|---|---|---|
+  | *fine* | +0.083 / +0.108 | +0.140 / +0.099 | 3.7 / 8.1 / 12.3 / 16.4 s | 4.2 / 9.3 / 14.5 / 19.7 s | 5.6 GB |
+  | *fast* | +0.285 / +0.177 | +0.143 / +0.151 | 2.2 / 4.6 / 7.1 / 9.3 s | 2.7 / 5.8 / 9.3 / 12.6 s | 4.6 GB |
+  | *fine_32* | +0.111 / +0.136 | +0.133 / +0.084 | | | |
+  | *fine_small* | +0.122 / +0.154 | +0.204 / +0.134 | | | |
+
+- **Prediction:** linear growth holds (exponent 1.08 from 10 to 40 views) and 40 views fit. *fine* misses both bars narrowly: 8.1 s (bar 8) and +0.108 cm on Déjà View (bar 0.10). *fast* meets the latency (4.6 s) and misses the accuracy (+0.177, +0.151; bar 0.15). *fine_small* loses 0.04 cm against *fine*, refuted.
+- The peak excludes the backbone's own 8.2 GB at 40 views.
+- **By the rule:** *fast* is out, the large edge network stays, and 32 px knots replace 16 (+0.007 cm in the mean of both backbones' medians, bar 0.01).
+- **Next, before the run:** 6.0 of the 8.1 s are matching, 61 ms a pair, about half of it attention, whose cost falls with the fourth power of the image side. RoMa's own setting runs its attention at 800 px and refines at 1280. Arms: attention at 512, 448, 384 px before the refiner at 640 px. Prediction: 448 px loses at most 0.01 cm (mean of both backbones' medians) and saves a quarter of the matching time. The smallest size within 0.01 cm of *fine_32* is taken. *fine_s4*, matches every 4 px, is taken if it gains more than 0.02.
+

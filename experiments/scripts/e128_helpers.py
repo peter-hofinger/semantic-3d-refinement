@@ -23,6 +23,7 @@ class Arm:
     k_visual: int = 0
     baseline_min: float = 0.0  # least camera distance, in median depths, of a neighbor
     batch: int = 8
+    coarse: int = 0  # input side of the attention, 0 for `size`
     solver: str = "joint"  # joint: per-pixel residual with CG; grid: coarse, Cholesky
     iters: int = 10
     stride: int = 2

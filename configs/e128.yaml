@@ -61,3 +61,9 @@ fine: {from: exit4_640, batch: 4, k: 8, solver: grid, stride: 8, grid: 16, match
 fast: {from: fine, size: 512, k: 6}
 fine_32: {from: fine, grid: 32}
 fine_small: {from: fine, snap: anything-small}
+
+# Attention on smaller images than the refiner's, as RoMa's own two passes have it
+fine_c512: {from: fine_32, coarse: 512}
+fine_c448: {from: fine_32, coarse: 448}
+fine_c384: {from: fine_32, coarse: 384}
+fine_s4: {from: fine_32, stride: 4, match_weight: 4}

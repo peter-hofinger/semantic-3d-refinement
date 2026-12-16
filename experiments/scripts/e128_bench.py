@@ -81,7 +81,13 @@ def once(
     )
     scene = similar = None
     if arm.matcher == "scene":
-        scene = SceneMatcher(roma(), size=arm.size, stride=arm.last, batch=arm.batch)
+        scene = SceneMatcher(
+            roma(),
+            size=arm.size,
+            stride=arm.last,
+            batch=arm.batch,
+            coarse=arm.coarse,
+        )
         similar = clock("encode", lambda: similarity(scene.encode(images)))
     pairs = clock("graph", chosen_pairs, arm, depth, cameras, similar)
     found = clock("match", matched, arm, images, pairs, scene)

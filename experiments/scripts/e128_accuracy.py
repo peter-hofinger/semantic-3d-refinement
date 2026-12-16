@@ -52,7 +52,15 @@ def subset(found: Matches, pairs: list, views: int) -> Matches:
 def key(arm: Arm) -> tuple:
     """What decides an arm's matches, apart from its pairs."""
     cfg = settings(arm)
-    return (arm.matcher, arm.size, arm.last, arm.stride, cfg.cycle_max, cfg.overlap_min)
+    return (
+        arm.matcher,
+        arm.size,
+        arm.coarse,
+        arm.last,
+        arm.stride,
+        cfg.cycle_max,
+        cfg.overlap_min,
+    )
 
 
 def edges(kind: str, case: Case) -> torch.Tensor | None:
@@ -90,7 +98,11 @@ def score(case: Case, table: dict[str, Arm]) -> dict:
         if first.matcher == "scene":
             lattice(on=True)
             scene = SceneMatcher(
-                model, size=first.size, stride=first.last, batch=first.batch
+                model,
+                size=first.size,
+                stride=first.last,
+                batch=first.batch,
+                coarse=first.coarse,
             )
             similar = similarity(scene.encode(case.images))
         pairs = {
