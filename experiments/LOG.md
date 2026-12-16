@@ -12561,3 +12561,25 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
   1. The better probe names better than SAM 3: it raises Hypersim val pooled mIoU by at least 0.02 over *current* (0.404). Refuted if it is below *current*.
   2. Adding SAM 3's class does not hurt: each *+sam* arm is within 0.01 of its probe or better on dev pooled mIoU. Refuted if it is lower by more than 0.01.
 - **Decision rule:** an arm replaces *current* if on dev it gains at least 0.01 pooled mIoU and loses at most 0.01 PQ; val checks it before the default changes.
+
+## E136a: result -> a probe on pooled DINOv3 features with SAM 3's class raises Hypersim val pooled mIoU from 0.404 to 0.523; both predictions hold (16.12.)
+
+- Run at 49daf12 on the 3080 (`jobs_e136a.sh`: `e136a_pooled.py extract` on train + train_extra + val, then `score --train=<153 train scenes>` on dev and on val). Extraction 77 min for 164 scenes (21-36 s a scene, mostly E134a's labelling; DINOv3 under 1 s, SigLIP a few s), peak 3.9 GB GPU; scoring dev 5 min, val 11 min, CPU. The first try stopped at train scene ai_003_001: SAM 3 found no mask in any of its 20 views, so it has no objects and is now skipped (152 train scenes fit the probes, 8 of them cached at 42488d1 by identical extraction code). Code check holds: *current* and *oracle* reproduce E134a (dev 0.347 / 0.569, val 0.404 / 0.688). Figure: `experiments/figures/e136a_pooled.jpg` (each arm minus *current*, bars pooled mIoU, dots scenes).
+- **Ladder:** rung 1 (fit and scored on ai_006_007, lambda 1e-4): all four probes 0.622 = oracle 0.622 (current 0.377). Rung 2 (fit and scored on dev): 0.617-0.618 against the oracle's 0.569. The probes pass the oracle because they also rename objects over no true object (their main pixels have no valid ground truth), which the oracle leaves as SAM 3 named them; such objects still cover some scored points. So the oracle is not an upper bound for those objects (val ai_005_005: *dino* 0.515, oracle 0.489).
+- **Lambda** (area-weighted accuracy on every 5th train scene, fit on the others): 1e-2 for all four probes; held-out accuracy *siglip* 0.806, *siglip+sam* 0.836, *dino* 0.867, *dino+sam* 0.870. 38 classes occur as targets in train.
+- **Pooled mIoU** (PQ; objects renamed against *current*; of those over a true object, renames made right / made wrong; naming accuracy = share of objects over a true object named as it):
+
+  | | Hypersim dev (3) | Hypersim val (11) |
+  |---|---|---|
+  | current | 0.347 (PQ 0.373; 0; acc 0.708) | 0.404 (PQ 0.336; 0; acc 0.666) |
+  | siglip | 0.397 (0.371; 56; 6 / 20; 0.575) | 0.441 (0.335; 264; 45 / 75; 0.592) |
+  | siglip+sam | 0.436 (0.399; 44; 7 / 12; 0.660) | 0.490 (0.366; 221; 43 / 51; 0.646) |
+  | dino | 0.446 (0.398; 48; 19 / 7; 0.821) | 0.508 (0.390; 243; 70 / 64; 0.681) |
+  | dino+sam | **0.465** (0.410; 40; 15 / 6; 0.792) | **0.523** (0.398; 230; 68 / 60; 0.686) |
+  | oracle | 0.569 (0.543; 31; 31 / 0; 1.000) | 0.688 (0.547; 135; 135 / 0; 1.000) |
+
+- **Per scene** (*dino+sam* minus *current*, per-scene mIoU): dev +0.045 mean, 2 of 3 up (ai_044_001, the hotel lobby, -0.014); val +0.101 mean (sd 0.107), 8 of 11 up, from -0.100 (ai_031_004, the courtyard) to +0.231 (ai_050_002). *dino*: val +0.097, 8 of 11 up. The SigLIP probes are mixed per scene (val 6 and 7 of 11 up).
+- **Prediction 1 holds:** the better probe (*dino+sam*) raises val pooled mIoU by 0.119 (0.404 -> 0.523), well over the 0.02 asked; it closes 42% of the gap to the oracle. All four probes are above *current* on both splits.
+- **Prediction 2 holds:** SAM 3's class helps both probes on dev, *siglip* +0.039 and *dino* +0.019 pooled mIoU, and on val (+0.049, +0.015).
+- **Reading:** learned beats zero-shot on the same crops: the SigLIP 2 probe gains +0.037 on val where E134b's zero-shot *masked* lost 0.116 on Hypersim dev. DINOv3's patch features name better than SigLIP 2's crop embeddings (+0.067 val), and SAM 3's class adds a little to either. Naming accuracy moves much less than mIoU (val 0.666 -> 0.686, renames right / wrong 68 / 60): the probe is fit area-weighted, so it gets the large objects right and the small ones about as often wrong as before. PQ rises with mIoU (+0.037 dev, +0.062 val), and the reader's strict score with it (val 37.4 -> 49.9).
+- **Decision:** *dino+sam* passes the dev rule (+0.118 pooled mIoU, PQ +0.037) and is the best arm on dev; val confirms it. It becomes the candidate default naming for Hypersim. Not yet: the ScanNet++ check (needs train scenes there), and 3 of 11 val scenes still lose (up to -0.100). Test stays unread. Scoped: one probe (linear), one pooling (area-weighted mean), one layer (DINOv3 ViT-L/16 last), lambda from a 4-value grid.

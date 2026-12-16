@@ -286,6 +286,7 @@ def figure(
     title: str = "E134a: object classes by vote rule and by the truth (oracle); "
     "same objects, only their class changes",
     path: Path = Path("experiments/figures/e134a_naming.jpg"),
+    datasets: tuple[str, ...] = ("scannetpp", "hypersim"),
 ) -> None:
     """Each arm's change over current: pooled mIoU and per-scene mIoU, per split."""
     mpl.use("Agg")
@@ -298,8 +299,10 @@ def figure(
     }
     first = next(iter(next(iter(logs.values()))["scenes"].values()))
     shown = [k for k in first["arms"] if k != "current"]
-    fig, axes = plt.subplots(1, 2, figsize=(13, 4.6), sharey=True)
-    for ax, dataset in zip(axes, ("scannetpp", "hypersim"), strict=True):
+    fig, axes = plt.subplots(
+        1, len(datasets), figsize=(6.5 * len(datasets), 4.6), sharey=True, squeeze=False
+    )
+    for ax, dataset in zip(axes[0], datasets, strict=True):
         for j, (split, log) in enumerate(logs.items()):
             rows = [r for r in log["scenes"].values() if r["dataset"] == dataset]
             if not rows:

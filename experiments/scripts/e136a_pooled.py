@@ -23,7 +23,8 @@ Only the class changes; objects and pixels stay as E134a.
 scene's vectors in runs/e136a_features (a scene without SAM 3 masks has no objects and
 is skipped); `... score --train=<f1,f2,...>
 [--lambda=<l>] [--out=<dir>] <folder> ...` fits the probes on the train caches (lambda
-chosen on every 5th train scene unless given) and scores E134a's arms plus the probes.
+chosen on every 5th train scene unless given) and scores E134a's arms plus the probes;
+`... figure` draws runs/e136a_{dev,val}.
 """
 
 import sys
@@ -281,6 +282,15 @@ def load(folder: Path) -> dict[str, np.ndarray]:
 def main() -> None:
     """Extract the caches, or fit the probes and score E134a's arms plus theirs."""
     command, rest = sys.argv[1], sys.argv[2:]
+    if command == "figure":
+        e134a_naming.figure(
+            "e136a",
+            "E136a: object classes by a linear probe on pooled SigLIP 2 / DINOv3 "
+            "features (+sam: with SAM 3's class), trained on 152 train scenes",
+            Path("experiments/figures/e136a_pooled.jpg"),
+            ("hypersim",),
+        )
+        return
     flags = dict(a[2:].split("=", 1) for a in rest if a.startswith("--"))
     scenes = [Path(a) for a in rest if not a.startswith("--")]
     if command == "extract":
