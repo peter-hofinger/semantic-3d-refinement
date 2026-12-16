@@ -17,6 +17,7 @@ import torch
 from experiments.scripts.e128_common import (
     BACKBONES,
     Case,
+    DepthAnything,
     Matches,
     SceneMatcher,
     chosen_pairs,
@@ -29,7 +30,7 @@ from experiments.scripts.e128_common import (
     settings,
     similarity,
 )
-from experiments.scripts.e128_helpers import Arm, arms, paired
+from experiments.scripts.e128_helpers import Arm, arms, paired, sharp_prior
 
 from experiments.scripts.e102af_train import STEM  # isort: skip
 
@@ -54,13 +55,31 @@ def key(arm: Arm) -> tuple:
     return (arm.matcher, arm.size, arm.last, arm.stride, cfg.cycle_max, cfg.overlap_min)
 
 
+def edges(kind: str, case: Case) -> torch.Tensor | None:
+    """The network output behind an arm's edge prior, (V, H, W), or None without one."""
+    if kind == "depthpro":
+        far = np.load(case.folder / f"depthpro_{STEM}.npz")["depth"]
+        return torch.from_numpy(far.astype(np.float32)).cuda().clamp_min(1e-3)
+    if kind.startswith("anything-"):
+        net = DepthAnything(kind.removeprefix("anything-").title())
+        return net(case.images)
+    assert kind == "none", kind
+    return None
+
+
+def prior_of(
+    found: torch.Tensor | None, kind: str, depth: torch.Tensor
+) -> torch.Tensor | None:
+    """Depth whose edges the snap takes; inverse depth is first fitted to `depth`."""
+    if found is None or kind == "depthpro":
+        return found
+    return sharp_prior(found, depth)
+
+
 def score(case: Case, table: dict[str, Arm]) -> dict:
     """Score every arm on both backbones."""
     views = len(case.images)
-    far = torch.from_numpy(
-        np.load(case.folder / f"depthpro_{STEM}.npz")["depth"].astype(np.float32)
-    )
-    prior = far.cuda().clamp_min(1e-3)
+    far = {kind: edges(kind, case) for kind in {a.snap for a in table.values()}}
     row: dict = {"scene": case.name}
     for name in BACKBONES:
         row[f"{name}|backbone"] = case.score(case.raw[name], case.geometry[name][0])
@@ -98,7 +117,7 @@ def score(case: Case, table: dict[str, Arm]) -> dict:
                     depth,
                     cameras,
                     mine,
-                    prior if table[n].snap == "depthpro" else None,
+                    prior_of(far[table[n].snap], table[n].snap, depth),
                 )
             row[f"{b}|{n}"] = case.score(cams, out)
             row[f"{b}|{n}|pairs"] = len(chosen)

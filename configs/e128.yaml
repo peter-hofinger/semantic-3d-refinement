@@ -34,3 +34,8 @@ grid16_w1: {from: grid16, match_weight: 1}
 grid16_edges: {from: grid16, edge_matches: false}
 grid16_first: {from: grid16, snap_first: true}
 grid16_flat: {from: grid16, cfg: {sigma_image: 1000.0}}
+
+# E128h: edges from a faster network than DepthPro, or no snap at all
+anything: {from: base, snap: anything-large}
+unsnapped: {from: base, snap: none}
+grid16_anything: {from: grid16, snap: anything-large}
