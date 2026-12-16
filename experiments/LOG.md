@@ -12587,6 +12587,7 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
   | 16 px knots | 8 px | 32 / 64 / 256 | 1.859 / 1.811 / 1.809 | 1.642 / 1.655 / 1.699 |
 
 - At the same total weight the coarse residual equals the per-pixel solver, so the gain over the first row comes from the weight of the matches, not from the grid. The frozen method reads matches every 2 px with weight 1, which is the weight 16 here, so no gain over it follows from this table.
+- The living room (ai_010_007, 190 pairs; 2.498 / 2.019 before refinement) was solved after the rule below was fixed. Per pixel at 4 px with weight 1: 1.796 / 1.555. 16 px knots at 8 px with weight 4, 16, 32, 64: 1.803 / 1.575, 1.686 / 1.489, 1.657 / 1.482, 1.653 / 1.496. The same picture, except that the coarse solver loses 0.020 cm to the per-pixel one on LoopMap at equal total weight.
 - **Added arms, before the run:** weight 32 and 64 at 8 px. This is a new choice, not part of the plan, so it is made on dev and train only: the weight moves from 16 if the mean over the 15 scenes falls on both backbones, or falls on one by more than 0.05 cm and rises on the other by less than 0.02.
 
 ### E128h: the edges without DepthPro, before the run
