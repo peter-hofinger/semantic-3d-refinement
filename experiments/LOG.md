@@ -12595,3 +12595,30 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Known:** colour alone, or colour and matches, place the edges worse than DepthPro (E102ae H3, E102af H16: val 3.912 against 3.795 cm).
 - **Change:** Depth Anything V2, whose inverse depth is fitted to the backbone's per view by scale and shift, so that only its edges are used.
 - **Prediction:** within 0.05 cm of DepthPro on dev and train on both backbones, at less than a tenth of its time. Refuted otherwise.
+
+### E128c, d, e, f, g, h on dev (3 scenes), result (16.12.)
+- Run at 0e3574c on the 3080. Mean Chamfer distance in cm, Déjà View / LoopMap; the 60 s method (*base*) 3.058 / 2.766, no refinement 4.809 / 2.946. One scene, ai_044_001 (5.9 / 5.2 cm), carries most of every difference; train (12) decides, not dev.
+
+  | change (one at a time) | Déjà View | LoopMap |
+  |---|---|---|
+  | c: encode once, batches, lattice (800 px) | -0.006 | -0.007 |
+  | d: k 4 / 6 / 8 | +0.298 / +0.143 / +0.071 | +0.045 / +0.023 / +0.005 |
+  | d: k 4 / 6 / 8 and 2 visual | +0.280 / +0.131 / +0.088 | +0.032 / +0.003 / -0.006 |
+  | d: k 6, 2 visual, baseline over 5 % | +0.123 | +0.003 |
+  | e: exit at stride 4, 800 / 640 / 512 / 384 px | +0.019 / -0.003 / +0.076 / +0.458 | +0.011 / +0.025 / +0.075 / +0.300 |
+  | h: Depth Anything V2 Large / no snap | +0.037 / +0.434 | +0.021 / +0.123 |
+
+  | coarse solver on 512 px, stride 4 (+0.076 / +0.075 with the per-pixel solver) | Déjà View | LoopMap |
+  |---|---|---|
+  | f, g: 16 px knots, matches every 8 px, weight 16 | +0.156 | +0.061 |
+  | knots 32 / 8 px | +0.211 / +0.163 | +0.031 / +0.169 |
+  | matches every 4 / 16 px | +0.150 / +0.399 | +0.064 / +0.257 |
+  | weight 64 / 32 / 4 / 1 | +0.138 / +0.138 / +0.299 / +0.626 | +0.151 / +0.111 / -0.023 / -0.006 |
+  | without matches on edges / snap first / no color weight | +0.158 / +0.200 / +0.157 | +0.040 / +0.084 / +0.038 |
+
+- **Unit of the precision, checked against ground truth:** the median of r^T L r is 0.28 to 0.34 after the refiners at stride 4, 2 and 1 alike when L is read in input pixels, and 0.02 to 0.29 in grid pixels. A calibrated Gaussian has 1.386, so RoMa is underconfident by about 4 in precision here.
+- **E128c holds** in accuracy (bar 0.01).
+- **E128d:** no k up to 8 stays within 0.05 cm for Déjà View on dev; LoopMap does with every k. Visual neighbors and a minimum baseline change little.
+- **E128e:** the exit at stride 4 is free at 800 and 640 px; 512 px costs more than the predicted 0.05, 384 px far more.
+- **E128h** is within its bar of 0.05 on dev.
+- **Open:** the coarse solver is 0.08 cm behind the per-pixel one on Déjà View, although 8 px knots reach nearly the same energy. Hypothesis, tested next: the per-pixel solver's 30 CG steps stop early, which keeps slowly converging corrections near the input; then 40 instead of 10 iterations make it worse by more than 0.03 cm on Déjà View, and fewer exact steps make the coarse one better. Refuted if neither moves.

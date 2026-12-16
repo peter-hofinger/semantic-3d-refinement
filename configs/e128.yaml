@@ -38,6 +38,14 @@ grid16_edges: {from: grid16, edge_matches: false}
 grid16_first: {from: grid16, snap_first: true}
 grid16_flat: {from: grid16, cfg: {sigma_image: 1000.0}}
 
+# Why the coarse solver trails the per-pixel one: is the latter stopped early?
+exit4_512_it5: {from: exit4_512, iters: 5}
+exit4_512_it40: {from: exit4_512, iters: 40}
+grid16_it2: {from: grid16, iters: 2}
+grid16_it4: {from: grid16, iters: 4}
+grid16_it6: {from: grid16, iters: 6}
+grid8_it4: {from: grid8, iters: 4}
+
 # E128h: edges from a faster network than DepthPro, or no snap at all
 anything: {from: base, snap: anything-large}
 unsnapped: {from: base, snap: none}
