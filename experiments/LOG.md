@@ -12257,3 +12257,9 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Prediction refuted:** ResDBA + matches + jump cut 39.0 vs Déjà View + merged + all pixels 37.7 (+1.3, needed +5). With merged labels the jump cut gives +2.4 to +3.4 and ResDBA adds nothing (40.1 vs 41.1). With true labels the geometry matters (69.9 -> 81.4).
 - Filling by matches lowers distance accuracy (23.2 -> 15.0): a filled pixel from another view can bring an object far from its true place into the list, and the count rises only 1.5 points.
 - **Conclusion:** the list is limited by the labels (about 40 vs 80). Next step is the labels, not the geometry: the 20 objects per scene a VLM must name or merge.
+
+## E131a: ResDBA on ScanNet++, real captures with laser-scan GT, plan (issue #131, 16.12.)
+
+- **Why:** every ResDBA number so far is on synthetic rooms (Hypersim, SAGE, HiRoom, NRGBD). E130d (Mircea) prepared ScanNet++'s 50 nvs_sem_val scenes with Deja View K16 caches and a dev 5 / val 20 / test 25 split; none has a ResDBA output.
+- **Run:** `peter-hofinger/resdba` at 2343735 (`data/third_party/resdba`), default config, unchanged, on each scene's cached Deja View depth and pinhole cameras (`e131a_scannetpp_resdba.py`, 3080). Scored like `scene_eval`: one Sim(3) on the GT pixels, accuracy / completeness / Chamfer, precision / recall / F1 at 1, 2, 5, 10 cm, normal consistency, pose AUC@3/@30, and E102ai's object list read with the true labels on both sides, so only the geometry differs. ResDBA before the edge snap is scored too. dev decides nothing here (nothing is tuned); val is the test of the claim; test stays unread.
+- **Prediction:** on val, ResDBA's mean Chamfer is below Deja View's and lower on at least 14 of 20 scenes; F1@5cm and pose AUC@3 rise as on the synthetic sets. **Refuted if** the mean is not lower or fewer than 14 of 20 scenes improve.
