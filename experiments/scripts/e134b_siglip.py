@@ -67,15 +67,16 @@ def crop(image: np.ndarray, mask: np.ndarray, *, masked: bool) -> np.ndarray:
     return out
 
 
-def vote(
+def shares(
     probabilities: np.ndarray,
     areas: np.ndarray,
     owner: list[int],
     prompts: dict[str, str],
-) -> dict[int, str]:
-    """Each object's class with the largest area-weighted probability of its masks."""
+) -> dict[int, dict[str, float]]:
+    """Each object's area-weighted class probability over its masks; sums to 1."""
     assert probabilities.shape == (len(owner), len(prompts)), probabilities.shape
     assert areas.shape == (len(owner),), areas.shape
+    assert (areas > 0).all(), "empty mask"
     assert np.allclose(probabilities.sum(1), 1, atol=1e-3), "rows are not distributions"
     classes = sorted(set(prompts.values()))
     member = np.array([[prompts[k] == c for c in classes] for k in prompts], float)
@@ -84,8 +85,53 @@ def vote(
     out = {}
     for o in np.unique(objects).tolist():
         mass = (areas[objects == o, None] * per_class[objects == o]).sum(0)
-        out[o] = classes[int(mass.argmax())]
+        out[o] = dict(zip(classes, (mass / mass.sum()).tolist(), strict=True))
     return out
+
+
+def vote(
+    probabilities: np.ndarray,
+    areas: np.ndarray,
+    owner: list[int],
+    prompts: dict[str, str],
+) -> dict[int, str]:
+    """Each object's class with the largest area-weighted probability of its masks."""
+    return {
+        o: max(s, key=s.__getitem__)
+        for o, s in shares(probabilities, areas, owner, prompts).items()
+    }
+
+
+def classified(
+    views: Views,
+    masks: Segmentation,
+    owner: dict[int, int],
+    prompts: dict[str, str],
+    classify: Classifier,
+    arms: tuple[str, ...] = ARMS,
+) -> dict[str, dict[int, dict[str, float]]]:
+    """Each object's class shares from the crops of its masks, per arm; view by view."""
+    assert set(arms) <= set(ARMS), arms
+    ids = masks.instance_ids
+    assert ids.shape == views.images.shape[:3], (ids.shape, views.images.shape)
+    kept, areas = [], []
+    probabilities: dict[str, list[np.ndarray]] = {a: [] for a in arms}
+    for v in range(len(views)):
+        inside = [m for m in np.unique(ids[v]).tolist() if m in owner]
+        if not inside:
+            continue
+        for m in inside:
+            kept.append(owner[m])
+            areas.append(int((ids[v] == m).sum()))
+        for a in arms:
+            crops = [
+                crop(views.images[v], ids[v] == m, masked=a == "masked") for m in inside
+            ]
+            probabilities[a].append(classify(crops, prompts))
+    area = np.array(areas, float)
+    return {
+        a: shares(np.concatenate(probabilities[a]), area, kept, prompts) for a in arms
+    }
 
 
 def named(
@@ -95,26 +141,10 @@ def named(
     prompts: dict[str, str],
     classify: Classifier,
 ) -> dict[str, dict[int, str]]:
-    """Each object's class from the crops of its masks, per arm; one view at a time."""
-    ids = masks.instance_ids
-    assert ids.shape == views.images.shape[:3], (ids.shape, views.images.shape)
-    kept, areas = [], []
-    probabilities: dict[str, list[np.ndarray]] = {a: [] for a in ARMS}
-    for v in range(len(views)):
-        inside = [m for m in np.unique(ids[v]).tolist() if m in owner]
-        if not inside:
-            continue
-        for m in inside:
-            kept.append(owner[m])
-            areas.append(int((ids[v] == m).sum()))
-        for a in ARMS:
-            crops = [
-                crop(views.images[v], ids[v] == m, masked=a == "masked") for m in inside
-            ]
-            probabilities[a].append(classify(crops, prompts))
-    area = np.array(areas, float)
+    """Each object's class from the crops of its masks, per arm (E134b's arms)."""
     return {
-        a: vote(np.concatenate(probabilities[a]), area, kept, prompts) for a in ARMS
+        a: {o: max(s, key=s.__getitem__) for o, s in got.items()}
+        for a, got in classified(views, masks, owner, prompts, classify).items()
     }
 
 
@@ -184,6 +214,7 @@ def main() -> None:
         views: Views,
         masks: Segmentation,
         owner: dict[int, int],
+        _current: dict[int, str],
         prompts: dict[str, str],
     ) -> dict[str, dict[int, str]]:
         before = siglip.seconds

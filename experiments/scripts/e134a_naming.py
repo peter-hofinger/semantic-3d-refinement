@@ -66,9 +66,11 @@ ARMS = ("current", "area", "score", "mask", "oracle")
 VOTES = ("area", "score", "mask")
 METRICS = ("miou", "pq", "pq_th", "ap")
 NYU40_PROMPTS = Path("configs/prompts/nyu40.txt")
-# views, SAM 3's masks, each kept mask's object, prompt -> class: arm -> object -> class
+# views, SAM 3's masks, each kept mask's object, the objects' current classes,
+# prompt -> class: arm -> object -> class (classes in SAM 3's vocabulary)
 Rename = Callable[
-    [Views, Segmentation, dict[int, int], dict[str, str]], dict[str, dict[int, str]]
+    [Views, Segmentation, dict[int, int], dict[int, str], dict[str, str]],
+    dict[str, dict[int, str]],
 ]
 
 
@@ -133,6 +135,25 @@ def agreement(
     return [sum(classes[p] == names[main[p]] for p in over), len(over)]
 
 
+def changes(
+    classes: dict[int, str],
+    before: dict[int, str],
+    main: dict[int, int],
+    names: dict[int, str],
+) -> list[int]:
+    """[renamed objects over a true object now named as it, ones that were before]."""
+    assert set(classes) == set(before), "different objects"
+    moved = [
+        p
+        for p, t in main.items()
+        if t in names and p in classes and classes[p] != before[p]
+    ]
+    return [
+        sum(classes[p] == names[main[p]] for p in moved),
+        sum(before[p] == names[main[p]] for p in moved),
+    ]
+
+
 def scene(folder: Path, rename: Rename | None = None) -> dict:
     """Label metrics, mIoU counts and the reader of every arm on one scene."""
     views = Views.load(folder / f"{STEM}.npz")
@@ -163,7 +184,8 @@ def scene(folder: Path, rename: Rename | None = None) -> dict:
         r: name(voted(masks, owner, r)) for r in VOTES
     }
     if rename is not None:
-        named |= {k: name(v) for k, v in rename(views, masks, owner, prompts).items()}
+        renamed = rename(views, masks, owner, dict(final.classes), prompts)
+        named |= {k: name(v) for k, v in renamed.items()}
     named["oracle"] = oracle(
         final.instance_ids, named["current"], gt.instance_ids, names, valid
     )
@@ -184,6 +206,7 @@ def scene(folder: Path, rename: Rename | None = None) -> dict:
             "iou_counts": m["iou_counts"],
             "renamed": sum(classes[p] != named["current"][p] for p in classes),
             "agree": agreement(classes, main, names),
+            "fixed_broken": changes(classes, named["current"], main, names),
             "reader": {},
         }
         labels = (final.instance_ids, classes)
@@ -229,6 +252,9 @@ def summary(rows: list[dict]) -> dict[str, dict[str, float]]:
         if all("agree" in r["arms"][k] for r in rows):
             hits = np.sum([r["arms"][k]["agree"] for r in rows], axis=0)
             got["agree"] = float(hits[0] / max(hits[1], 1))
+        if all("fixed_broken" in r["arms"][k] for r in rows):
+            fixed, broken = np.sum([r["arms"][k]["fixed_broken"] for r in rows], axis=0)
+            got["fixed"], got["broken"] = float(fixed), float(broken)
         out[k] = got
     return out
 
