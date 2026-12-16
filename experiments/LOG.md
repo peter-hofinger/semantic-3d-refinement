@@ -12574,6 +12574,21 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Method:** log D = log D0 + B x, x on a knot grid (16 px), B bilinear with each knot weighted by how close its depth is to the pixel's (tau 0.05, the snap's), so corrections do not cross depth edges and constants are reproduced. A match constrains the depth of its source view only, so the depth block of the normal equations is one dense 825 x 825 matrix per view: a batched Cholesky solves each Gauss-Newton step exactly, smoothness and cameras included, where E102af needed CG and a preconditioner. Time and memory are linear in views and matches. The energy is E102af's, with samples weighted by the pixels they stand for.
 - **Prediction:** 16 px knots and matches every 8 px stay within 0.05 cm of the per-pixel solver on dev and train on both backbones at under 0.5 s for 20 views; 8 px knots gain at most 0.02 over 16; 32 px lose at most 0.05. Dropping matches that start on depth edges changes less than 0.02.
 
+**CPU check on one scene, before any GPU run** (bedroom ai_006_007, 136 pairs matched at 512 px down to stride 4, DepthPro snap; cm, Déjà View 2.510 / LoopMap 1.778 before refinement; seconds are a 6-thread CPU's and no latency):
+
+  | solver | matches every | match weight | Déjà View | LoopMap |
+  |---|---|---|---|---|
+  | per pixel (E102af) | 4 px | 1 | 2.093 | 1.667 |
+  | 16 px knots | 8 px | 4 (same total) | 2.091 | 1.665 |
+  | 16 px knots | 4 px | 4 | 1.906 | 1.638 |
+  | 16 px knots | 8 px | 16 (same total) | 1.923 | 1.642 |
+  | 32 px / 8 px knots | 8 px | 16 | 1.957 / 1.931 | 1.645 / 1.642 |
+  | 16 px knots | 16 px | 64 (same total) | 1.981 | 1.650 |
+  | 16 px knots | 8 px | 32 / 64 / 256 | 1.859 / 1.811 / 1.809 | 1.642 / 1.655 / 1.699 |
+
+- At the same total weight the coarse residual equals the per-pixel solver, so the gain over the first row comes from the weight of the matches, not from the grid. The frozen method reads matches every 2 px with weight 1, which is the weight 16 here, so no gain over it follows from this table.
+- **Added arms, before the run:** weight 32 and 64 at 8 px. This is a new choice, not part of the plan, so it is made on dev and train only: the weight moves from 16 if the mean over the 15 scenes falls on both backbones, or falls on one by more than 0.05 cm and rises on the other by less than 0.02.
+
 ### E128h: the edges without DepthPro, before the run
 - **Known:** colour alone, or colour and matches, place the edges worse than DepthPro (E102ae H3, E102af H16: val 3.912 against 3.795 cm).
 - **Change:** Depth Anything V2, whose inverse depth is fitted to the backbone's per view by scale and shift, so that only its edges are used.

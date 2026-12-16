@@ -29,6 +29,8 @@ grid32: {from: grid16, grid: 32}
 grid8: {from: grid16, grid: 8}
 grid16_s4: {from: grid16, stride: 4, match_weight: 4}
 grid16_s16: {from: grid16, stride: 16, match_weight: 64}
+grid16_w64: {from: grid16, match_weight: 64}
+grid16_w32: {from: grid16, match_weight: 32}
 grid16_w4: {from: grid16, match_weight: 4}
 grid16_w1: {from: grid16, match_weight: 1}
 grid16_edges: {from: grid16, edge_matches: false}
