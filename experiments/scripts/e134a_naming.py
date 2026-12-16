@@ -316,7 +316,7 @@ def figure(
                 ]
                 ax.scatter(np.full(len(d), x), d, s=8, color="k", zorder=3)
         ax.axhline(0, color="grey", lw=0.8)
-        ax.set_xticks(range(len(shown)), shown)
+        ax.set_xticks(range(len(shown)), shown, rotation=30, ha="right")
         ax.set_ylabel("mIoU, arm - current")
         head = "ScanNet++" if dataset == "scannetpp" else "Hypersim"
         ax.set_title(f"{head}: bars pooled mIoU, dots scenes")

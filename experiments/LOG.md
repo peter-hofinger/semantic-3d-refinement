@@ -12518,3 +12518,27 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
   1. Sure renames are right more often than not: some gate arm has fixed > broken and gains at least 0.01 pooled mIoU over *current* on both dev splits, losing at most 0.01 PQ. Refuted if every gate arm is below *current* on both dev splits: then SigLIP's confidence does not mark where it is right.
   2. SAM 3's score adds to SigLIP's: *both* is at least as good as *sure 0.7* on both dev splits. Refuted if it is lower by more than 0.01 pooled mIoU on both.
 - **Decision rule:** the gate arm with the largest gain on the worse of the two dev splits replaces *current* if it passes E134a's rule (>= 0.01 pooled mIoU on both dev splits, <= 0.01 PQ loss); val checks it before the default changes.
+
+## E134c: result -> no gate lets SigLIP 2 rename well; renames break more names than they fix at every gate (16.12.)
+
+- Run at 03f3b4a on the 3080 (`jobs_e134c.sh dev`, `e134c_gated.py --out=runs/e134c_dev`): dev 9:19 min (SigLIP 66 s of it), peak 3.3 GB GPU. Code check holds: *current*, *masked* and *oracle* reproduce E134b's pooled mIoU on both dev splits. Val not run: the decision rule sends only a chosen arm to val, and no arm was chosen. Figure: `experiments/figures/e134c_gated.jpg` (each arm minus *current*, bars pooled mIoU, dots scenes; tick labels now rotated in `e134a_naming.figure`).
+- **Pooled mIoU** (objects renamed against *current*; of those over a true object, renames made right / made wrong):
+
+  | | ScanNet++ dev (5) | Hypersim dev (3) |
+  |---|---|---|
+  | current | 0.324 (0) | 0.347 (0) |
+  | masked | 0.207 (225; 24 / 86) | 0.231 (60; 3 / 27) |
+  | things | 0.223 (191; 23 / 62) | 0.296 (49; 2 / 17) |
+  | sure 0.5 | 0.316 (28; 4 / 14) | 0.323 (10; 0 / 6) |
+  | sure 0.7 | 0.325 (9; 1 / 6) | 0.338 (4; 0 / 2) |
+  | sure 0.9 | 0.324 (0) | 0.346 (1; 0 / 1) |
+  | unsure | 0.318 (20; 3 / 3) | 0.298 (13; 0 / 7) |
+  | both | 0.324 (0) | 0.347 (0) |
+  | oracle | 0.560 (151; 151 / 0) | 0.569 (31; 31 / 0) |
+
+- **PQ** (scene mean, current 0.403 / 0.373): every arm that renames loses it, *sure 0.7* 0.379 / 0.361.
+- **Per scene:** *sure 0.7* raises 1 of 5 ScanNet++ dev scenes (7b6477cb95 +0.028) and lowers 3 (a24f64f7fb -0.049); *unsure* raises 2 of 5 and 1 of 3, lowers the rest; every other renaming arm lowers all 8 or leaves them.
+- **SigLIP's confidence does not mark where it is right.** At every gate that renames anything, more renames turn a right name wrong than a wrong one right (ScanNet++ dev: 4 / 14 at 0.5, 1 / 6 at 0.7). Its share of the top class rarely reaches 0.9 over ~100 prompts (0 / 1 objects), so high gates only switch the classifier off. SAM 3's own score is no better guide: where it is below 0.5, SigLIP's renames fix 3 and break 10 over both dev splits. Keeping SAM 3's wall / floor / ceiling recovers part of E134b's loss (+0.016 / +0.065 over *masked*) but the things themselves are still named worse (23 / 62 on ScanNet++ dev).
+- **Prediction 1 not supported:** no gate arm gains 0.01 pooled mIoU on either dev split (best *sure 0.7*: +0.001 / -0.009). Its stated refuter (every gate below *current* on both dev splits) is missed only because *sure 0.9* and *both* rename (almost) nothing; fixed < broken wherever a gate renames.
+- **Prediction 2 vacuous:** *both* (0.324 / 0.347) is not below *sure 0.7* (0.325 / 0.338), but it renames no object on dev: the two gates never open together.
+- **Decision:** no arm passed the dev rule; SAM 3's class stays and val is not run. With E134b: zero-shot SigLIP 2 over SAM 3's prompt list names worse than SAM 3, with or without context, and neither its confidence nor SAM 3's score finds the objects where it is right. Scoped: one model, one template, masked crops; a VLM is untested. Test stays unread.
