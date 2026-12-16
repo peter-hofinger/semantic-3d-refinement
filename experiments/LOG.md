@@ -12623,4 +12623,32 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **E128h** is within its bar of 0.05 on dev.
 - **Open:** the coarse solver is 0.08 cm behind the per-pixel one on Déjà View, although 8 px knots reach nearly the same energy. Hypothesis, tested next: the per-pixel solver's 30 CG steps stop early, which keeps slowly converging corrections near the input; then 40 instead of 10 iterations make it worse by more than 0.03 cm on Déjà View, and fewer exact steps make the coarse one better. Refuted if neither moves.
 - **Early stopping refuted:** 5 and 40 instead of 10 iterations move the per-pixel solver's Déjà View mean by -0.010 and -0.006 cm, and 2, 4, 6 and 10 exact steps of the coarse one end at 3.223, 3.215, 3.214 and 3.215 cm. The coarse solver has converged after 4 steps.
-- **Next, before the run:** the per-pixel solver may average the noise of 16 times more matches. Then 8 px knots improve with matches every 4 or 2 px and approach the per-pixel result (within 0.03 cm on Déjà View), and the per-pixel solver loses with matches every 8 px. If it loses nothing with matches every 4 px and 5 iterations, it is itself a candidate, being linear in views too.
+- **Next, before the run:** the per-pixel solver may average the noise of 16 times more matches. Then 8 px knots improve with matches every 4 px (every 2 px, 8 M matches, does not fit in 10 GB there) and approach the per-pixel result (within 0.03 cm on Déjà View), and the per-pixel solver loses with matches every 8 px. If it loses nothing with matches every 4 px and 5 iterations, it is itself a candidate, being linear in views too.
+
+### E128c to h on dev and train (15 scenes), result (17.12.)
+- Change against the 60 s method in cm, mean / median over the 15 scenes (train alone, the 60 s method: Déjà View 4.189, LoopMap 3.725; no refinement 4.647 / 3.811). ai_047_008 is a failure of both backbones (21 cm before and 22 cm after refinement) and moves by up to 1.2 cm, so the medians are given.
+
+  | change | Déjà View | LoopMap |
+  |---|---|---|
+  | d: 8 neighbors | +0.121 / +0.042 | +0.022 / +0.029 |
+  | d: 8 and 2 visual | +0.124 / +0.040 | +0.018 / +0.032 |
+  | d: 6 and 2 visual | +0.134 / +0.055 | +0.022 / +0.025 |
+  | e: exit at stride 4, 640 px | -0.005 / +0.016 | +0.087 / +0.024 |
+  | e: exit at stride 4, 512 px | +0.077 / +0.064 | +0.096 / +0.070 |
+  | h: Depth Anything V2 Large | +0.026 / +0.023 | +0.026 / +0.009 |
+  | 512 px, coarse solver, 16 px knots | +0.121 / +0.082 | +0.085 / +0.072 |
+  | same, 32 px knots | +0.139 / +0.112 | +0.052 / +0.055 |
+  | same, weight 32 | +0.110 / +0.064 | +0.109 / +0.133 |
+  | 512 px, per-pixel solver, matches every 4 px, 5 iterations | +0.105 / +0.106 | +0.071 / +0.049 |
+
+- **E128c holds** (train -0.001 / +0.007).
+- **E128d:** pairs per scene fall from 154 to 95 on average at k 8. Without ai_047_008 k 8 costs 0.05 cm on Déjà View and 0.02 on LoopMap; with it the prediction (within 0.05 on both) fails. Visual neighbors were meant for failed poses, but do not help on ai_047_008 (+1.185 against +1.101) or ai_006_006 enough to keep them: dropped.
+- **E128e:** 640 px stays within 0.05 but for ai_047_008, 512 px does not on either backbone.
+- **E128f, g:** against the per-pixel solver on the same 512 px matches the coarse one costs +0.044 on Déjà View and gains 0.011 on LoopMap: the prediction (0.05) holds over the 15 scenes, not on dev alone for Déjà View. That denser matches explain the dev gap is supported in part: 8 px knots gain 0.08 cm there from matches every 4 px, 16 px knots 0.01.
+- **Weight:** the rule fixed before the run keeps 16 (32 lowers Déjà View by 0.011 and raises LoopMap by 0.024).
+- **E128h holds.**
+
+### E128k: the stages together, before the run
+- **Arms:** *fine*: 8 neighbors, 640 px, exit at stride 4, 16 px knots with matches every 8 px, 4 exact steps, Depth Anything V2 Large. *fast*: the same with 6 neighbors and 512 px. *fine_32*: 32 px knots. *fine_small*: Depth Anything V2 Small, whose licence (Apache 2.0) allows any use, unlike Large (CC BY-NC 4.0).
+- **Prediction:** the costs add up: *fine* is at most 0.10 cm (median over the 15 scenes) worse than the 60 s method on both backbones and takes under 8 s at 20 views without the backbone, *fast* at most 0.15 cm and under 5 s. *fine_small* stays within 0.02 cm of *fine*. Latency from 10 to 40 views grows with an exponent below 1.3 and 40 views fit in memory.
+- **Selection rule:** *fine* becomes the default; *fast* only if it is within 0.03 cm of it in the mean of both backbones. 32 px knots and the small network replace theirs if they lose at most 0.01 cm in the mean of both backbones (median over scenes). Val is run once on the 60 s method, *fine* and *fast* as chosen, the fresh scenes once on the default.

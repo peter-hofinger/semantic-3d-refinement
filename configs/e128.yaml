@@ -47,9 +47,7 @@ grid16_it6: {from: grid16, iters: 6}
 grid8_it4: {from: grid8, iters: 4}
 
 # ... or does it average more matches? Denser ones for knots, fewer for pixels
-grid16_s2: {from: grid16, stride: 2, match_weight: 1}
 grid8_s4: {from: grid8, stride: 4, match_weight: 4}
-grid8_s2: {from: grid8, stride: 2, match_weight: 1}
 pixel_s4: {from: exit4_512, stride: 4, iters: 5, cfg: {data_weight: 4.0}}
 pixel_s8: {from: exit4_512, stride: 8, iters: 5, cfg: {data_weight: 16.0}}
 
@@ -57,3 +55,9 @@ pixel_s8: {from: exit4_512, stride: 8, iters: 5, cfg: {data_weight: 16.0}}
 anything: {from: base, snap: anything-large}
 unsnapped: {from: base, snap: none}
 grid16_anything: {from: grid16, snap: anything-large}
+
+# The stages together: candidates for the new default, and the edge network's size
+fine: {from: exit4_640, batch: 4, k: 8, solver: grid, stride: 8, grid: 16, match_weight: 16, iters: 4, snap: anything-large}
+fast: {from: fine, size: 512, k: 6}
+fine_32: {from: fine, grid: 32}
+fine_small: {from: fine, snap: anything-small}
