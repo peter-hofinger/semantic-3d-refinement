@@ -12543,6 +12543,108 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Prediction 2 vacuous:** *both* (0.324 / 0.347) is not below *sure 0.7* (0.325 / 0.338), but it renames no object on dev: the two gates never open together.
 - **Decision:** no arm passed the dev rule; SAM 3's class stays and val is not run. With E134b: zero-shot SigLIP 2 over SAM 3's prompt list names worse than SAM 3, with or without context, and neither its confidence nor SAM 3's score finds the objects where it is right. Scoped: one model, one template, masked crops; a VLM is untested. Test stays unread.
 
+## E136a: a linear probe names objects from image features pooled over all their views, plan (issue #136, 16.12.)
+
+- **Why:** E134a: true names would raise Hypersim val pooled mIoU from 0.404 to 0.688, but no vote over SAM 3's classes (E134a) and no zero-shot SigLIP 2 naming, gated or not (E134b/c), moves *current* up. Zero-shot scores a crop against a text prompt; here a classifier is trained on our own objects instead. Idea from the DescripTok 3D demo Umut shared, which pools DINOv3 features onto 3D as LUDVIG does (Marrie et al., ICCV 2025): each linked object gets one feature vector, the area-weighted mean of image features over its pixels in all views.
+- **Objects:** as E134a (SAM 3 nyu40 t0.3 masks, linked as E17, `merge_touching` 0.3, `absorb_parts` 0.5:0.1); every arm keeps each object's pixels and changes only its class. Hypersim only: ScanNet++ has no train scenes prepared.
+- **Features** (one vector per object, cached per scene):
+  - *siglip*: SigLIP 2 so400m (E134b's checkpoint, revision dd658fa) image embedding of each SAM 3 mask's masked crop (E134b's *masked* crop), unit length, area-weighted mean over the object's masks in all views. The same crops as E134b, so learned vs zero-shot is the only change.
+  - *dino*: DINOv3 ViT-L/16 (`facebook/dinov3-vitl16-pretrain-lvd1689m`, revision ea8dc28, DINOv3 License; Siméoni et al. 2025, arXiv:2508.10104), last-layer patch tokens of each whole view resized from 378 x 504 to 384 x 512 (24 x 32 patches); each pixel takes its patch's token, and the object's vector is the mean over all its pixels in all views. ViT-L as the largest that runs on the 3080 at a few seconds per scene; the 7B is out of reach.
+- **Target:** the class of the object's main true object (E134a's *oracle*). Objects over no true object do not train. The probe's classes are those that occur as a target in its training scenes, so like the oracle it may name otherprop / otherfurniture / otherstructure, which SAM 3 has no prompt for.
+- **Probe:** multinomial logistic regression on standardized features (train mean and deviation), full-batch L-BFGS on CPU, each object weighted by its pixel count (mIoU counts points, so a wrong large object costs more), weights normalized to mean 1, plus lambda ||W||^2. lambda in {1e-4, 1e-3, 1e-2, 1e-1} is chosen by area-weighted accuracy on held-out train scenes (every 5th of the 153 train + train_extra scenes), then refit on all 153. Fixed before the run, not tuned on dev.
+- **Arms:** *current* and *oracle* as E134a; *siglip*, *dino*; *siglip+sam*, *dino+sam*: the same probe with SAM 3's class of the object (E134a's *current*) appended as a one-hot.
+- **Ladder** (docs/experiments.md): rung 1, each probe trained and scored on ai_006_007 alone (lambda 1e-4) reaches the oracle's per-scene mIoU there (0.622) within 0.01; rung 2, trained and scored on dev (3 scenes) reaches dev's oracle pooled mIoU (0.569) within 0.01. Only then the 153 train scenes.
+- **Read:** pooled mIoU decides; per-scene mIoU, PQ, PQ things, AP, E130f's reader, objects renamed, naming accuracy and fixed / broken renames next to it, as E134c. Seconds per scene for each feature extractor, peak GPU memory.
+- **Splits:** train (40) + train_extra (113) fit the probe; Hypersim dev (3) decides; val (11) checks the chosen arm; test stays unread. 3080 GPU. Feature extraction of the 153 train scenes is about 2 h (labelling about 45 s a scene), asked first. `experiments/scripts/e136a_pooled.py`.
+- **Code check:** *current* and *oracle* reproduce E134a's Hypersim pooled mIoU (dev 0.347 / 0.569, val 0.404 / 0.688).
+- **Predictions:**
+  1. The better probe names better than SAM 3: it raises Hypersim val pooled mIoU by at least 0.02 over *current* (0.404). Refuted if it is below *current*.
+  2. Adding SAM 3's class does not hurt: each *+sam* arm is within 0.01 of its probe or better on dev pooled mIoU. Refuted if it is lower by more than 0.01.
+- **Decision rule:** an arm replaces *current* if on dev it gains at least 0.01 pooled mIoU and loses at most 0.01 PQ; val checks it before the default changes.
+
+## E136a: result -> a probe on pooled DINOv3 features with SAM 3's class raises Hypersim val pooled mIoU from 0.404 to 0.523; both predictions hold (16.12.)
+
+- Run at 49daf12 on the 3080 (`jobs_e136a.sh`: `e136a_pooled.py extract` on train + train_extra + val, then `score --train=<153 train scenes>` on dev and on val). Extraction 77 min for 164 scenes (21-36 s a scene, mostly E134a's labelling; DINOv3 under 1 s, SigLIP a few s), peak 3.9 GB GPU; scoring dev 5 min, val 11 min, CPU. The first try stopped at train scene ai_003_001: SAM 3 found no mask in any of its 20 views, so it has no objects and is now skipped (152 train scenes fit the probes, 8 of them cached at 42488d1 by identical extraction code). Code check holds: *current* and *oracle* reproduce E134a (dev 0.347 / 0.569, val 0.404 / 0.688). Figure: `experiments/figures/e136a_pooled.jpg` (each arm minus *current*, bars pooled mIoU, dots scenes).
+- **Ladder:** rung 1 (fit and scored on ai_006_007, lambda 1e-4): all four probes 0.622 = oracle 0.622 (current 0.377). Rung 2 (fit and scored on dev): 0.617-0.618 against the oracle's 0.569. The probes pass the oracle because they also rename objects over no true object (their main pixels have no valid ground truth), which the oracle leaves as SAM 3 named them; such objects still cover some scored points. So the oracle is not an upper bound for those objects (val ai_005_005: *dino* 0.515, oracle 0.489).
+- **Lambda** (area-weighted accuracy on every 5th train scene, fit on the others): 1e-2 for all four probes; held-out accuracy *siglip* 0.806, *siglip+sam* 0.836, *dino* 0.867, *dino+sam* 0.870. 38 classes occur as targets in train.
+- **Pooled mIoU** (PQ; objects renamed against *current*; of those over a true object, renames made right / made wrong; naming accuracy = share of objects over a true object named as it):
+
+  | | Hypersim dev (3) | Hypersim val (11) |
+  |---|---|---|
+  | current | 0.347 (PQ 0.373; 0; acc 0.708) | 0.404 (PQ 0.336; 0; acc 0.666) |
+  | siglip | 0.397 (0.371; 56; 6 / 20; 0.575) | 0.441 (0.335; 264; 45 / 75; 0.592) |
+  | siglip+sam | 0.436 (0.399; 44; 7 / 12; 0.660) | 0.490 (0.366; 221; 43 / 51; 0.646) |
+  | dino | 0.446 (0.398; 48; 19 / 7; 0.821) | 0.508 (0.390; 243; 70 / 64; 0.681) |
+  | dino+sam | **0.465** (0.410; 40; 15 / 6; 0.792) | **0.523** (0.398; 230; 68 / 60; 0.686) |
+  | oracle | 0.569 (0.543; 31; 31 / 0; 1.000) | 0.688 (0.547; 135; 135 / 0; 1.000) |
+
+- **Per scene** (*dino+sam* minus *current*, per-scene mIoU): dev +0.045 mean, 2 of 3 up (ai_044_001, the hotel lobby, -0.014); val +0.101 mean (sd 0.107), 8 of 11 up, from -0.100 (ai_031_004, the courtyard) to +0.231 (ai_050_002). *dino*: val +0.097, 8 of 11 up. The SigLIP probes are mixed per scene (val 6 and 7 of 11 up).
+- **Prediction 1 holds:** the better probe (*dino+sam*) raises val pooled mIoU by 0.119 (0.404 -> 0.523), well over the 0.02 asked; it closes 42% of the gap to the oracle. All four probes are above *current* on both splits.
+- **Prediction 2 holds:** SAM 3's class helps both probes on dev, *siglip* +0.039 and *dino* +0.019 pooled mIoU, and on val (+0.049, +0.015).
+- **Reading:** learned beats zero-shot on the same crops: the SigLIP 2 probe gains +0.037 on val where E134b's zero-shot *masked* lost 0.116 on Hypersim dev. DINOv3's patch features name better than SigLIP 2's crop embeddings (+0.067 val), and SAM 3's class adds a little to either. Naming accuracy moves much less than mIoU (val 0.666 -> 0.686, renames right / wrong 68 / 60): the probe is fit area-weighted, so it gets the large objects right and the small ones about as often wrong as before. PQ rises with mIoU (+0.037 dev, +0.062 val), and the reader's strict score with it (val 37.4 -> 49.9).
+- **Decision:** *dino+sam* passes the dev rule (+0.118 pooled mIoU, PQ +0.037) and is the best arm on dev; val confirms it. It becomes the candidate default naming for Hypersim. Not yet: the ScanNet++ check (needs train scenes there), and 3 of 11 val scenes still lose (up to -0.100). Test stays unread. Scoped: one probe (linear), one pooling (area-weighted mean), one layer (DINOv3 ViT-L/16 last), lambda from a 4-value grid.
+
+## E131a: ResDBA on ScanNet++, real captures with laser-scan GT, plan (issue #131, 16.12.)
+
+- **Why:** every ResDBA number so far is on synthetic rooms (Hypersim, SAGE, HiRoom, NRGBD). E130d (Mircea) prepared ScanNet++'s 50 nvs_sem_val scenes with Deja View K16 caches and a dev 5 / val 20 / test 25 split; none has a ResDBA output.
+- **Run:** `peter-hofinger/resdba` at 2343735 (`data/third_party/resdba`), default config, unchanged, on each scene's cached Deja View depth and pinhole cameras (`e131a_scannetpp_resdba.py`, 3080). Scored like `scene_eval`: one Sim(3) on the GT pixels, accuracy / completeness / Chamfer, precision / recall / F1 at 1, 2, 5, 10 cm, normal consistency, pose AUC@3/@30, and E102ai's object list read with the true labels on both sides, so only the geometry differs. ResDBA before the edge snap is scored too. dev decides nothing here (nothing is tuned); val is the test of the claim; test stays unread.
+- **Prediction:** on val, ResDBA's mean Chamfer is below Deja View's and lower on at least 14 of 20 scenes; F1@5cm and pose AUC@3 rise as on the synthetic sets. **Refuted if** the mean is not lower or fewer than 14 of 20 scenes improve.
+
+## E131a: result -> ResDBA's surface gain holds on real captures, its poses get worse; the prediction holds (16.12.)
+
+- Run at f56c2f4 on the 3080 (`~/pouya/jobs_e131a.sh`, dev then val): 52 min, 106 s per dev scene and 128 s per val scene for ResDBA, peak 11.6 GB RAM. Pre-flight on 7b6477cb95 first (Chamfer 1.42 -> 1.14). Per scene in `runs/e131a_{dev,val}.json`.
+- **Val, 20 scenes, Deja View -> ResDBA (better / worse scenes, two-sided sign test):**
+
+  | metric | Deja View | ResDBA | before edge snap | better / worse | p |
+  |---|---|---|---|---|---|
+  | Chamfer, cm | 2.094 | 1.871 | 1.881 | 16 / 4 | 0.012 |
+  | Chamfer median, cm | 1.410 | 1.249 | 1.238 | 15 / 5 | 0.041 |
+  | accuracy, cm | 2.748 | 2.299 | 2.319 | 18 / 2 | 0.0004 |
+  | completeness, cm | 1.439 | 1.442 | 1.444 | 11 / 9 | 0.82 |
+  | precision @5cm | 0.870 | 0.906 | 0.906 | 18 / 2 | 0.0004 |
+  | recall @5cm | 0.966 | 0.962 | 0.962 | 10 / 10 | 1 |
+  | F1 @5cm | 0.914 | 0.933 | 0.933 | 15 / 5 | 0.041 |
+  | normal consistency | 0.885 | 0.878 | 0.886 | 3 / 17 | 0.003 |
+  | pose AUC@3 | 0.826 | 0.696 | 0.696 | 2 / 18 | 0.0004 |
+  | pose AUC@30 | 0.979 | 0.961 | 0.961 | 2 / 18 | 0.0004 |
+  | object list, size | 0.657 | 0.697 | 0.705 | 14 / 3 | 0.013 |
+  | object list, distance | 0.649 | 0.656 | 0.664 | 14 / 6 | 0.12 |
+
+- Dev (5) agrees: Chamfer 1.460 -> 1.288 (5 / 0), F1 0.958 -> 0.971 (5 / 0), pose AUC@3 0.816 -> 0.600 (1 / 4).
+- **Prediction holds for the surface:** mean Chamfer lower, on 16 of 20 val scenes (bar 14). As on the synthetic sets the gain is accuracy and precision, recall and completeness stay. Largest loss: 99fa5c25e1, 4.10 -> 4.53 cm.
+- **Not as predicted: poses and normals.** Pose AUC@3 drops on 18 of 20 val scenes (it rose on Hypersim, SAGE, HiRoom and NRGBD). Stage 2 and 3 do not move poses, so this is Stage 1. Not checked yet; a guess to test: Deja View's intrinsics (centred principal point, its own focal) are wrong on real DSLR images and Stage 1 bends the poses to absorb them. The edge snap lowers normal consistency (0.886 before, 0.878 after, Deja View 0.885), consistent with its plane extrapolation at ramps.
+- **Object list (true labels on both sides, E102ai's reader, unmapped ScanNet++ classes):** sizes better on 14 of 20; count is 1.0 for both by construction.
+- Test stays unread.
+
+## E131b: are Deja View's intrinsics why ResDBA's poses get worse on ScanNet++? plan (issue #131, 16.12.)
+
+- **Why:** E131a: pose AUC@3 drops on 18 of 20 val scenes. Deja View's intrinsics are off on these real DSLR images (val: focal 0.3 to 1.6 % too long, principal point 3 to 18 px off on 504 x 336, as Deja View assumes it centred). ResDBA cannot change intrinsics, so Stage 1 may bend the poses to absorb them.
+- **Change:** the same run as E131a with `--true-k`: Deja View's depth and poses with the true intrinsics, for both the Deja View baseline and ResDBA's input. Nothing else changes.
+- **Prediction:** with the true intrinsics ResDBA's pose AUC@3 is not below Deja View's on most val scenes (at least 10 of 20 not worse). **Refuted if** it is still worse on 15 or more of 20; then the intrinsics are not the cause.
+
+## E131b: result -> the intrinsics are the cause; with the true ones ResDBA improves poses on 19 of 20 val scenes; the prediction holds (16.12.)
+
+- Run at d4389c1 on the 3080 (`~/pouya/jobs_e131b.sh`, dev then val, `--true-k`), 125 s per dev scene and 79 s per val scene (RoMa matches partly cached from E131a). Per scene in `runs/e131b_{dev,val}.json`.
+- **Val, 20 scenes, Deja View with true intrinsics -> ResDBA on it (better / worse scenes, two-sided sign test); E131a for comparison:**
+
+  | metric | E131a (Deja View's intrinsics) | E131b (true intrinsics) |
+  |---|---|---|
+  | Chamfer, cm | 2.094 -> 1.871, 16 / 4 | 1.903 -> 1.574, 16 / 4 (p 0.012) |
+  | accuracy, cm | 2.748 -> 2.299, 18 / 2 | 2.406 -> 1.900, 18 / 2 |
+  | completeness, cm | 1.439 -> 1.442, 11 / 9 | 1.401 -> 1.249, 15 / 5 (p 0.041) |
+  | precision @5cm | 0.870 -> 0.906, 18 / 2 | 0.898 -> 0.932, 17 / 3 |
+  | recall @5cm | 0.966 -> 0.962, 10 / 10 | 0.962 -> 0.970, 15 / 5 |
+  | F1 @5cm | 0.914 -> 0.933, 15 / 5 | 0.928 -> 0.950, 17 / 3 (p 0.003) |
+  | normal consistency | 0.885 -> 0.878, 3 / 17 | 0.888 -> 0.887, 10 / 10 |
+  | pose AUC@3 | 0.826 -> 0.696, 2 / 18 | 0.826 -> 0.957, 19 / 1 (p 4e-5) |
+  | pose AUC@30 | 0.979 -> 0.961, 2 / 18 | 0.979 -> 0.994, 19 / 1 |
+  | object list, size | 0.657 -> 0.697, 14 / 3 | 0.675 -> 0.711, 16 / 4 |
+
+- Dev agrees: pose AUC@3 0.816 -> 0.981 (5 / 0), Chamfer 1.231 -> 0.926 (5 / 0).
+- **Prediction holds:** with the true intrinsics ResDBA's poses are better than Deja View's on 19 of 20 val scenes (bar: at least 10 not worse). E131a's pose loss came from Deja View's intrinsics (centred principal point, focal 0.3 to 1.6 % long), which Stage 1 absorbed into the poses. The pose AUC of Deja View itself does not depend on its intrinsics (0.826 in both), as AUC uses the poses only.
+- **Correct intrinsics also turn recall and completeness into gains** (15 / 5 each, flat in E131a) and remove the normal-consistency loss (10 / 10). Chamfer of the full chain against plain Deja View: 2.094 -> 1.574 (18 / 2).
+- **Consequence:** on real captures ResDBA needs correct intrinsics. With the true ones every surface and pose metric improves; with Deja View's, poses get worse. Next: estimate the intrinsics inside ResDBA (focal and principal point per camera or shared, Stage 1), so it does not need the true ones; Peter's newer version already fits one shared focal (#128). Test stays unread.
+
 ## E128: ResDBA in linear time, cold (issue #128, 16.12.)
 
 - **Why:** E102af took ResDBA from 195 to 60 s on the living room (20 views, RTX 3080), but every stage grows with the square of the views, the solvers run out of 10 GB at 40, and DepthPro's 8.7 s are unavoidable without a cache. Goal: linear growth, at most 1 to 2 s cold, under 2 to 4 GB.
