@@ -105,3 +105,24 @@ v2_yield: {from: f16_both, iters: 6, cfg: {c_start: 27.0, c_anchor: 0.5}}
 v2_gnc: {from: f16_both, iters: 6, cfg: {c_start: 27.0}}
 # Frozen 17.12., 09:12
 v2: {from: v2_yield}
+# E128w: one weight at a time; c_anchor * sigma_anchor, the cutoff in log depth, stays 0.02
+anchor_0: {from: v2, cfg: {sigma_anchor: 40.0, c_anchor: 0.0005}}
+anchor_001: {from: v2, cfg: {sigma_anchor: 0.4, c_anchor: 0.05}}
+anchor_01: {from: v2, cfg: {sigma_anchor: 0.12649, c_anchor: 0.15811}}
+anchor_10: {from: v2, cfg: {sigma_anchor: 0.012649, c_anchor: 1.5811}}
+anchor_100: {from: v2, cfg: {sigma_anchor: 0.004, c_anchor: 5.0}}
+match_0: {from: v2, match_weight: 1.6e-5}
+match_001: {from: v2, match_weight: 0.16}
+match_01: {from: v2, match_weight: 1.6}
+match_10: {from: v2, match_weight: 160}
+match_100: {from: v2, match_weight: 1600}
+free: {from: anchor_0, cfg: {sigma_pose: 100.0}}
+clean: {from: v2, oracle: clean}
+exact: {from: v2, oracle: exact}
+clean_anchor_001: {from: anchor_001, oracle: clean}
+exact_anchor_001: {from: anchor_001, oracle: exact}
+exact_steps: {from: exact, iters: 20}
+exact_soft: {from: exact, cfg: {sigma_smooth: 0.02}}
+exact_knots8: {from: exact, grid: 8}
+exact_pose: {from: exact, cfg: {sigma_pose: 0.1}}
+exact_loose: {from: exact_anchor_001, cfg: {sigma_smooth: 0.02}}

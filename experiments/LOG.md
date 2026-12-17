@@ -12813,3 +12813,91 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Falling cutoff:** refuted as an accuracy gain, as predicted (+0.00 alone). **Yielding anchor:** brings the backbones 10.5 % closer than *fine_32*, as predicted, at 0.03 cm on LoopMap.
 - **Frozen: *v2*.** It has the lowest mean over both backbones (-0.061 cm; *v2_stiff*, which hurts neither, -0.031). 8.5 s at 20 views and 47.7 s at 100 without the backbone, 8.1 GB at 100 (the stored features); pose AUC@3 1.000 at both, so the sparse graph does not drift.
 - **Prediction for the one reading of val, fresh and ScanNet++ val:** on Hypersim *v2* is better than *fine_32* on Déjà View by 0.05 to 0.30 cm on val, but stays worse than the 60 s method there; on LoopMap within 0.10 cm of *fine_32*; the backbones end 10 % closer. On ScanNet++ val, pose AUC@3 at least 0.90, above Déjà View on at least 15 of 20, and a Chamfer distance below the first version's 1.871 cm.
+
+### E128w: what holds ResDBA back, the anchor or the matches? Before the runs (17.12., 09:20)
+- **Question (Peter):** neither the backbone nor the matches can be trusted alone; is the depth anchor the limit?
+- **Runs:** *v2* on Hypersim dev and train and on ScanNet++ dev, changing one weight at a time. The anchor's weight is multiplied by 1e-6, 0.01, 0.1, 10 and 100 at an unchanged cutoff of 2 % of depth, the matches' by 1e-6, 0.01, 0.1, 10 and 100; *free* removes the anchor and the pose prior together. Two oracles that read the ground truth, for diagnosis only: *clean* drops matches more than 2 px off or onto an occluded point, *exact* also moves the kept ones to the true pixel. Each oracle runs with the anchor at 1 and at 0.01. *v2* itself stays frozen, whatever comes out.
+- **Hypotheses:** (1) both extremes lose to *v2* on the mean over both backbones. Refuted if either is better by 0.02 cm. (2) The optimum over the anchor's weight is flat: 0.1 to 10 stays within 0.10 cm. (3) The limit is the wrong matches, not the weights: *clean* gains more than the best weight does. Refuted otherwise; then the anchor or the 16 px knots are the limit.
+
+### E128m: is LoopMap's failure on ai_005_005 a mirror? (17.12., 09:20)
+- **Hypothesis:** LoopMap puts the glossy back wall up to 2.4 m too deep (median, 11 % of view 13) because matches follow the reflected room, so no energy over matches could repair it. Refuted if the matches triangulate nearer to the wall than to its mirror image.
+- **Test:** the wall is the plane x = -2.592 m, which holds 96 % of LoopMap's pixels more than 1 m too deep; Hypersim gives it no label. The true room is reflected across the plane and rendered into each view; RoMa's matches on the wall are triangulated with the true cameras (parallax over 2 degrees).
+- **Result: refuted.** 8,698 matches on the failing pixels: wall 6.30 m, triangulated 6.58 m, mirror image 8.95 m (medians); 5 % lie nearer to the mirror image. View 13 alone: 5.28, 5.49 and 7.33 m. The depth error is LoopMap's own. The matches are noisy there (median 33 cm off the wall, 1.6 cm elsewhere; predicted sigma 1.8 against 1.2 px) but point the right way. Scope: the mirror image exists only where the 20 views saw the reflected room.
+
+### E128v2: val, fresh and ScanNet++ val, read once (17.12., 09:30)
+- **Hypersim, Chamfer distance in cm, mean / median over scenes (full protocol, 20 views):**
+
+  | scenes | backbone | no refinement | 60 s method | *fine_32* | ***v2*** | *v2* better than: none, 60 s, *fine_32* |
+  |---|---|---|---|---|---|---|
+  | val, 11 | Déjà View | 5.10 / 3.97 | **3.80 / 3.09** | 4.17 / 3.60 | 3.94 / 3.46 | 9, 3, 7 |
+  | val, 11 | LoopMap | 6.19 / 3.91 | 5.89 / **3.47** | 6.07 / 3.60 | **4.05** / 3.51 | 8, 6, 5 |
+  | fresh, 25 | Déjà View | 3.94 / 2.64 | **3.55** / 2.35 | 3.59 / **2.30** | 3.65 / 2.36 | 22, 10, 9 |
+  | fresh, 26 | LoopMap | 3.61 / 1.94 | **3.46** / 1.89 | 3.51 / **1.83** | 3.62 / 2.07 | 13, 7, 5 |
+  | fresh, all 27 | Déjà View | 10.35 / 2.74 | 9.38 / 2.61 | 9.98 / **2.51** | **7.89** / 2.65 | 23, 12, 9 |
+  | fresh, all 27 | LoopMap | **6.54** / 2.04 | 6.66 / 2.07 | 6.70 / **2.01** | 6.73 / 2.08 | 13, 8, 6 |
+
+- **ScanNet++ val, 20 rooms, Déjà View, means:**
+
+  | | Chamfer (cm) | F1@5cm | normal consistency | AUC@3 | AUC@30 |
+  |---|---|---|---|---|---|
+  | no refinement (E131a) | 2.094 | 0.914 | **0.885** | 0.826 | 0.979 |
+  | first version, 128 s, camera fixed (E131a) | 1.871 | 0.933 | 0.878 | 0.696 | 0.961 |
+  | *fine_32*, median focal length | 1.736 | **0.942** | 0.884 | 0.886 | 0.986 |
+  | ***v2*** | **1.729** | 0.938 | 0.881 | **0.951** | **0.994** |
+
+- **Predictions:** Déjà View on val -0.24 (predicted -0.05 to -0.30), still behind the 60 s method: hold. The backbones end 50 % closer on val (4.69 to 2.35 cm) and on fresh (4.59 to 2.32; median 1.39 to 1.25): hold. ScanNet++: AUC 0.951, above Déjà View in 19 of 20 rooms, Chamfer distance below 1.871: hold. **LoopMap within 0.10 cm: refuted on val, in our favour (-2.02, one scene), and on fresh without the failures it is 0.11 worse.**
+- **The yielding anchor is a trade, not a gain.** It repairs predictions that are far off: ai_005_005 on LoopMap 28.5 to 7.5 cm, ai_024_017 on Déjà View 86.9 to 29.5, ai_009_009 on Déjà View 10.1 to 7.9. It damages good ones: ai_011_004 on LoopMap 0.64 to 2.08, ai_029_005 4.15 to 5.83 (Déjà View 4.71 to 6.30). On 26 fresh scenes LoopMap gains nothing over no refinement. The 12 tuning scenes of train showed the same sign (+0.03 on LoopMap), and choosing by the mean over both backbones accepted it. *v2* stays the frozen choice; no setting changes after this reading.
+
+### E128w: results of the weights and the oracles (17.12., 09:45)
+- **15 tuning scenes of Hypersim (dev and train), mean / median Chamfer distance in cm, *v2* with one change:**
+
+  | change | Déjà View | LoopMap | mean of both |
+  |---|---|---|---|
+  | no refinement | 3.72 / 1.95 | **2.83** / 1.46 | 3.27 |
+  | matches off (snap only) | 3.69 / 1.90 | 2.91 / 1.37 | 3.30 |
+  | matches x 0.01 | 3.63 / 1.78 | 2.91 / 1.32 | 3.27 |
+  | matches x 0.1 | 3.43 / 1.67 | 2.93 / **1.23** | 3.18 |
+  | ***v2*** | **3.11** / 1.69 | 3.00 / 1.33 | **3.05** |
+  | anchor x 0.1 | 3.15 / 1.73 | 3.00 / 1.40 | 3.07 |
+  | anchor x 0.01 | 3.14 / 1.74 | 3.01 / 1.43 | 3.07 |
+  | anchor off | 3.34 / 1.74 | 3.41 / 1.44 | 3.37 |
+  | anchor and pose prior off | 6.18 / 1.74 | 4.79 / 1.44 | 5.48 |
+  | anchor x 10; x 100 | 3.41; 3.66 | 2.99; 3.05 | 3.20; 3.36 |
+  | matches x 10; x 100 | 3.87; 5.78 | 3.68; 5.51 | 3.78; 5.64 |
+  | oracle: wrong matches removed | 3.19 / 1.64 | 2.79 / 1.25 | 2.99 |
+  | oracle: and exact positions | 3.06 / 1.45 | 2.65 / 1.13 | 2.85 |
+  | ... with anchor x 0.01 | 3.01 / 1.45 | 2.55 / 1.12 | 2.78 |
+
+- **(1) holds:** on the mean over both backbones either extreme loses, by 0.25 (matches off) and 0.32 cm (anchor off). By backbone it is not symmetric: Déjà View needs the matches (3.69 without), LoopMap is better without any refinement on the mean (2.83 against 3.00), not on the median.
+- **(2) refuted on one side:** a weaker anchor changes 0.02 cm down to a hundredth, a ten times stronger one costs 0.15. With its low cutoff the anchor is already nearly off wherever the matches object, so a still weaker one cannot help: the anchor does not hold the method back. Without any, pixels nobody matched drift.
+- **(3) holds, but the gain is small:** removing every wrong match gains 0.07 cm, no other weight gains anything. Moving the remaining ones to their true pixels as well gains 0.20 cm and leaves 2.85. Neither weight nor match quality is the main limit.
+- **ScanNet++ dev (5), Déjà View:** the same picture: 0.957 cm, 1.204 with the matches off, 1.003 with the anchor off, 0.928 without wrong matches, 0.806 with exact ones, 0.665 with exact ones and the weak anchor. On real images the matches' precision matters more.
+
+### E128v2: 10 to 100 views (17.12., 09:53)
+- Living room ai_010_007, Déjà View, RTX 3080 (10 GB), weights loaded, nothing cached, median of 3:
+
+  | views | 10 | 20 | 40 | 60 | 80 | 100 |
+  |---|---|---|---|---|---|---|
+  | ResDBA (s) | 3.8 | 8.5 | 17.4 | 26.8 | 37.2 | 47.9 |
+  | with Déjà View (s) | 4.3 | 9.7 | 20.3 | 32.2 | 45.7 | 60.1 |
+  | peak (GB) | 4.7 | 5.0 | 5.6 | 6.3 | 7.0 | 8.1 |
+  | Chamfer before (cm) | 2.05 | 1.60 | 1.43 | 1.27 | 1.30 | 1.23 |
+  | Chamfer after (cm) | 1.66 | 1.13 | 1.08 | 1.01 | 1.02 | 1.00 |
+  | pose AUC@3 before | 1.000 | 0.988 | 0.991 | 0.987 | 0.988 | 0.987 |
+  | pose AUC@3 after | 1.000 | 1.000 | 1.000 | 0.999 | 1.000 | 1.000 |
+
+- 11 % slower than *fine_32* at 100 views, and better at every count (1.18 to 1.13 cm at 20 views, 1.03 to 1.00 at 100).
+
+### E128w: what remains with perfect matches? Before the run (17.12., 10:06)
+- 2.85 cm remain on the tuning scenes with perfect matches (*exact*), and most of it on pixels that have a match nearby. So something else in the method must hold it. One change each on top of *exact*: 20 steps instead of 6; smoothness sigma 0.02 instead of 0.005; knots every 8 px; pose prior sigma 0.1 instead of 0.003; and smoothness and anchor x 0.01 together. The largest gain names the limit. Expected: the smooth correction on knots. If none gains 0.2 cm, the remaining error is finer than any knot can correct, or sits in a few scenes whose start is too far off.
+
+- **Results (10:17):** no setting of the solver is the limit. With *exact* (2.85 cm on the mean of both): 20 steps 2.85, softer correction 2.77, knots every 8 px 2.83, loose poses 2.85, soft correction and weak anchor 2.84. None gains 0.2 cm.
+- **One hall is 46 % of the mean.** ai_047_008 (16 views, rows of identical chairs, seen in two opposite directions) is about 20 cm off before and after, with RoMa's matches and with exact ones. Without it the means of both backbones over 14 scenes are 2.12 (none), 2.07 (matches off), 2.22 (anchor off), 1.77 (*v2*), 1.73 (*clean*), 1.58 (*exact*); *v2* then also wins on every weight tried, and on LoopMap stays level with no refinement (1.64).
+- **Not missing matches either:** 90 % of the pixels have a match within 8 px that is within 2 px of the truth, and they carry 84 % of *v2*'s error (2.57 of 3.11 cm on Déjà View, 2.57 of 3.00 on LoopMap; every 8th pixel queried). Of all matches 87 to 98 % a scene are within 2 px.
+- **Not misplaced views:** one free Sim(3) per view lowers the point error by more than 0.3 cm on one of 14 scenes only (the hall was not measured): ai_006_006 on Déjà View, 10.5 to 6.6 cm, whose views fall into two groups without a correct match between them. What remains is the depth's shape inside each view.
+- **A hint only:** *v2*'s error rises with the depth error that one pixel of disparity causes, 1 to 8 cm by scene (Spearman 0.58, 15 scenes, p = 0.02). That would make low parallax the physical limit; not tested further.
+- **For the talk:** the anchor is not what holds ResDBA back; it already yields where matches object. Its cost shows elsewhere: on val and the fresh scenes the low cutoff lets noisy matches damage good LoopMap predictions. What is missing is a measure of which source to trust where, not a better global weight.
+- *v2* was motivated by failures seen on val (E128's audit of ai_005_005 and ai_009_009), though every setting was chosen on the tuning scenes. Val is therefore not blind to the idea; the fresh scenes and ScanNet++ val are the cleaner evidence, and there LoopMap gains nothing.
+
+### E128v2: release (17.12., 10:20)
+- `resdba_release` carries *v2* as its default. Its `refine()` reproduces the development tree at 20 views to the last digit shown (1.1338 cm, 8.49 s, 4.99 GB).

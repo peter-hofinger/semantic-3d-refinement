@@ -59,6 +59,7 @@ CONFIG = Path("configs/e128.yaml")
 OUT = Path("runs/e128/upgrade")
 REAL = Path("data/processed/scannetpp")  # a link to E130d's prepared scenes
 EVERY = 8
+ORACLE_PX = 2.0
 FINAL = ("val", "fresh", "real-val")
 BOTH = ("dejaview_k16", "loopmap768")
 
@@ -143,15 +144,43 @@ def load(folder: Path) -> Scene:
     )  # fmt: skip
 
 
+def corrected(scene: Scene, matches: Matches, *, exact: bool) -> Matches:
+    """Keep the matches within 2 px of the truth; with `exact`, move them onto it."""
+    valid = torch.from_numpy(scene.pixels).cuda()
+    points = torch.zeros((*valid.shape, 3), dtype=torch.float64, device="cuda")
+    points[valid] = torch.from_numpy(scene.truth).cuda().double()
+    to_cam = torch.linalg.inv(torch.from_numpy(scene.world).cuda().double())
+    i, j, (u, v) = matches.view_i, matches.view_j, matches.uv_i.unbind(-1)
+    pose = to_cam[j]
+    seen = (pose[:, :3, :3] @ points[i, v, u][..., None])[..., 0] + pose[:, :3, 3]
+    pixel = (scene.true_k[j] @ seen[..., None])[..., 0]
+    pixel = pixel[:, :2] / pixel[:, 2:]
+    near = (pixel - matches.uv_j).norm(dim=-1) < ORACLE_PX
+    ok = near & valid[i, v, u] & (seen[:, 2] > 0)
+    height, width = valid.shape[1:]
+    x, y = pixel.nan_to_num(-1).clamp(-1, 1e6).round().long().unbind(-1)
+    ok &= (x >= 0) & (x < width) & (y >= 0) & (y < height)
+    x, y = x.clamp(0, width - 1), y.clamp(0, height - 1)
+    hit = (pose[:, :3, :3] @ points[j, y, x][..., None])[..., 0] + pose[:, :3, 3]
+    ok &= valid[j, y, x] & (hit[:, 2] > 0.95 * seen[:, 2])
+    target = pixel.to(matches.uv_j) if exact else matches.uv_j
+    inside = (target >= 0).all(-1) & (target[:, 0] <= width - 1)
+    ok &= inside & (target[:, 1] <= height - 1)
+    return Matches(i[ok], j[ok], matches.uv_i[ok], target[ok], matches.precision[ok])
+
+
 def solved(
     scene: Scene, name: str, arm: Arm, *, true_k: bool
 ) -> tuple[Cameras, torch.Tensor]:
     """Refine one backbone's output with one variant."""
     depth, rig = scene.starts[name]
+    matches = scene.matches[name]
+    if arm.oracle != "none":
+        matches = corrected(scene, matches, exact=arm.oracle == "exact")
     given = replace(rig, k=scene.true_k.to(rig.k))
     start = given if true_k else start_cameras(arm, rig, depth.shape[1:])
     prior = sharp_prior(scene.inverse, depth)
-    return refined(arm, scene.images, depth, start, scene.matches[name], prior)[:2]
+    return refined(arm, scene.images, depth, start, matches, prior)[:2]
 
 
 def aligned(scene: Scene, cameras: Cameras, depth: torch.Tensor) -> np.ndarray:

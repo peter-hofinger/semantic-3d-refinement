@@ -45,6 +45,7 @@ class Arm:
     snap_last: bool = True
     edge_matches: bool = True  # keep matches that start on a depth ramp
     camera: str = "focal"  # shared by all views: the focal length, or center as well
+    oracle: str = "none"  # or clean, exact: matches corrected with the truth
     cfg: tuple = ()  # further (name, value) pairs of the solver's settings
 
     @classmethod
