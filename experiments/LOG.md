@@ -12759,3 +12759,29 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Prediction for *fine_32* on the living room at 100 views**, extrapolated from 20 to 40: about 500 pairs at 61 ms, 4 s of encoding, 4 s of edges, 2 s of solving: 36 to 45 s without the backbone, an exponent from 20 to 100 views of at most 1.1, and a peak below 8.5 GB. Déjà View attends across all views, so its time grows faster than linear: 10 to 20 s.
 - **Refuted** if 100 views run out of memory, the exponent exceeds 1.1, or the time leaves the range. The solver is not strictly linear: its knot-camera coupling takes memory quadratic in the views, and the reduced camera system cubic time, both expected to be small at 100.
 - The Chamfer distance is reported with and without refinement to show that the long runs work, on three dev scenes; it is no accuracy claim.
+
+### E128: does the solver converge from both backbones? Before the run (17.12., 07:45)
+- **Why:** Peter asks whether the losses on val, and the gap between Déjà View and LoopMap, come from a solve that did not converge. Only dev and train were checked so far: 4 steps end at most 0.14 % above 10 steps in energy.
+- **A bug found in the stored energies:** on the fresh scene ai_011_004 (both backbones) *fine_32* took no step. More than 1 % of its matches start behind their target camera, the solver then called the starting energy infinite, and no step can lower that: the output was the input with one focal length and snapped edges. A step may now leave as many matches behind as the start has. Every other scene starts below the limit, so nothing changes there. The scene is re-scored after its result was seen; it was not chosen.
+- **Runs (`e128_convergence.py`, val and fresh, a diagnosis: no setting is chosen from it):** the same energy minimized with 4 steps, with up to 60, and with up to 60 from the true cameras and depth. The anchor ties each solution to its own backbone's depth, so the two backbones minimize different energies and need not agree even when both converge.
+- **Prediction:** 60 steps lower the energy by less than 0.5 % and move the error by less than 0.03 cm in the median, on both backbones. From the truth the energy ends within 1 % of the normal one on at least 80 % of the scenes: one minimum, so what limits the result is the energy (matches and anchor), not the solver. The bad starts (ai_009_009, ai_024_017 on Déjà View) are the exception: a lower energy from the truth, so they are stuck.
+- **Refuted** by a larger change from more steps, or by lower energies from the truth on more than 20 % of the scenes.
+
+### E128: fresh scenes, scaling to 100 views and convergence, results (17.12., 08:05)
+- **Fresh scenes (mean / median cm, all pixels; scenes whose backbone is above 50 cm left out as fixed before):**
+
+  | | Déjà View, 25 scenes | LoopMap, 26 scenes |
+  |---|---|---|
+  | no refinement | 3.94 / 2.64 | 3.61 / 1.94 |
+  | 60 s method | 3.55 / 2.35 | 3.46 / 1.89 |
+  | *fine_32* | 3.59 / 2.30 | 3.51 / 1.83 |
+  | change, mean ± SE | +0.04 ± 0.03 | +0.05 ± 0.04 |
+
+  **Below 0.10 on both backbones**, so by the rule *fine_32* may replace the 60 s method. The prediction for Déjà View (+0.05 to +0.35) was too pessimistic, the one for LoopMap holds; 24 of 27 scenes beat no refinement on Déjà View (23 before the fix below).
+- **But val's loss is not only bad luck:** over all 27 scenes Déjà View loses 0.60 ± 0.56 cm, from ai_024_017 alone (95 cm without refinement, 72 with the 60 s method, 87 with *fine_32*). Grouped after the fact over val and fresh, the loss is 0.08 cm on the 33 scenes where Déjà View is below 10 cm and 0.87 on the 3 between 10 and 50. *fine_32* corrects bad starts less.
+- **Harness check:** the registered comparison with H21 was wrong, H21 scored sampled points. With H21's scorer, six scenes reproduce it within 0.005 cm, except ai_024_017 on Déjà View (0.43 of 80).
+- **Scaling (cold, median of 3, ResDBA / with Déjà View; peak):** living room 8.0 / 9.2 s at 20 views, 24.6 / 30.0 at 60, 43.1 / 55.4 at 100; bedroom 40.4 / 52.5 and lobby 43.3 / 55.4 at 99. Exponent from 20 views on 1.04 to 1.05, Déjà View 1.47. Peak 5.0, 6.3 and 8.1 GB. All predictions hold. 100 views are about the limit of 10 GB: PyTorch had to empty its cache once a run. Refinement lowers the error at the full path on all three (1.23 to 1.03, 1.31 to 0.93, 5.48 to 3.66 cm).
+- **The release ran out of memory at 80 views:** its encoder joined the batches, holding every feature twice. It now fills them in place: 43.1 s and 7.7 GB at 100 views, same error.
+- **Convergence, cut to 10 scenes at Peter's request (8 of val, ai_011_004 and ai_024_017; the largest losses among them):** 60 steps lower the energy by 0.12 % (Déjà View) and 0.002 % (LoopMap) in the median and change the error by less than 0.001 cm. Started from the truth, the energy ends within 1 % on 17 of 20, never more than 1 % lower, and higher on the other 3. **So the solver converges, and no better minimum was found: the energy (matches, anchor, coarse correction) is what limits the result.** ai_009_009 is converged too (9.95 cm against 10.09, and 7.82 for the 60 s method): my prediction that it is stuck is refuted.
+  - The exception is ai_024_017 on Déjà View, where 4 steps stop 3.6 % too high: 60 steps reach 78 cm instead of 87, and from the truth 54 at nearly the same energy. The energy barely tells these apart.
+- **The skipped scene ai_011_004, fixed:** 4.67 instead of 4.74 cm on Déjà View, 0.64 as before on LoopMap. The table contains the fixed scores; no rounded change moves.

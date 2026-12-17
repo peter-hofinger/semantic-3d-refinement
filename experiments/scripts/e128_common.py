@@ -21,7 +21,7 @@ import resdba  # noqa: F401 - binds the development tree before the older script
 from resdba.cameras import Cameras, covisibility
 from resdba.edge_snap import snap_edges
 from resdba.graph import covisible_fractions, sparse_pairs
-from resdba.grid_ba import grid_bundle_adjust
+from resdba.grid_ba import GridProblem, grid_bundle_adjust  # noqa: F401 - for e128_convergence
 from resdba.matches import Matches
 from resdba.priors import DepthProPredictor  # noqa: F401 - for the latency script
 from resdba.roma import (

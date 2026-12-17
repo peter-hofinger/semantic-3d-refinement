@@ -18,6 +18,8 @@ mpl.use("Agg")
 from matplotlib import pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 
+from experiments.scripts.e128_common import folders
+
 RUNS = Path("runs/e128")
 OUT = Path("experiments/figures")
 ERRORS = RUNS / "bedroom_errors.npz"
@@ -34,7 +36,9 @@ BLUES = LinearSegmentedColormap.from_list(
     "blues", ["#ffffff", "#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"]
 )
 LIMIT_CM = 5.0
-COUNTS = (10, 20, 30, 40)
+FAILED_CM = 50.0  # fixed before the fresh scenes were read
+TIMES = {"base": "base", "fine_32": "fine_32_ai_010_007"}  # files of e128_bench
+COUNTS = (10, 20, 30, 40, 60, 80, 100)
 
 
 def solve() -> None:
@@ -113,17 +117,49 @@ def plain(axis: plt.Axes, title: str) -> None:
     axis.set_axisbelow(True)
 
 
+def draw_bars(axis: plt.Axes, split: str) -> None:
+    """Mean Chamfer distance of a split, without the scenes where the backbone fails."""
+    names = {f.name for f in folders(split)}
+    every = [
+        json.loads(p.read_text()) for p in sorted((RUNS / "chamfer").glob("*.json"))
+    ]
+    every = [r for r in every if r["scene"] in names]
+    assert len(every) == len(names), len(every)
+    for group, backbone in enumerate((NAME, "loopmap768")):
+        rows = [r for r in every if r[f"{backbone}|backbone"] < FAILED_CM]
+        for at, arm in enumerate(LABELS):
+            value = statistics.mean(r[f"{backbone}|{arm}"] for r in rows)
+            y = 3.6 * group + at
+            axis.barh(y, value, 0.92, color=COLORS[arm])
+            axis.annotate(
+                f"{value:.2f}",
+                (value, y),
+                (5, 0),
+                textcoords="offset points",
+                va="center",
+            )
+            axis.annotate(
+                LABELS[arm], (0, y), (-8, 0), textcoords="offset points", va="center",
+                ha="right", color=MUTED,
+            )  # fmt: skip
+        title = f"{('Déjà View', 'LoopMap')[group]}, {len(rows)} scenes"
+        axis.annotate(title, (0, 3.6 * group - 0.72), color=INK, va="center")
+    plain(axis, f"Mean Chamfer distance, {split} (cm)")
+    axis.set(ylim=(6.3, -1.1), yticks=[], xlim=(0, 7), xticks=[])
+
+
 def draw_tradeoff() -> None:
-    """Cold seconds against the number of views, and the Chamfer distance on val."""
-    figure, (time, error) = plt.subplots(
-        1, 2, figsize=(12, 4.4), layout="constrained", width_ratios=(1.15, 1)
+    """Cold seconds against the number of views, and the error on unseen scenes."""
+    figure, (time, val, fresh) = plt.subplots(
+        1, 3, figsize=(15, 4.4), layout="constrained", width_ratios=(1.5, 1, 1)
     )
-    for arm in ("base", "fine_32"):
-        log = json.loads((RUNS / f"bench/{arm}.json").read_text())
-        done = [n for n in COUNTS if "ResDBA s" in log[str(n)]]
-        seconds = [log[str(n)]["ResDBA s"] for n in done]
-        time.plot(done, seconds, color=COLORS[arm], lw=2, marker="o", ms=8)
-        for n, s in zip(done, seconds, strict=True):
+    for arm, name in TIMES.items():
+        log = json.loads((RUNS / f"bench/{name}.json").read_text())
+        done = [n for n in log if n.isdigit() and "ResDBA s" in log[n]]
+        x = [int(n) for n in done]
+        seconds = [log[n]["ResDBA s"] for n in done]
+        time.plot(x, seconds, color=COLORS[arm], lw=2, marker="o", ms=8)
+        for n, s in zip(x, seconds, strict=True):
             time.annotate(
                 f"{s:.1f}",
                 (n, s),
@@ -131,50 +167,22 @@ def draw_tradeoff() -> None:
                 textcoords="offset points",
                 ha="right",
             )
-        end = ", out of memory\nfrom 30 views" if len(done) < len(COUNTS) else ""
+        full = x[-1] == max(COUNTS)
         time.annotate(
-            LABELS[arm] + end,
-            (done[-1], seconds[-1]),
-            (12, -4),
+            LABELS[arm] + ("" if full else ", out of memory\nfrom 30 views"),
+            (x[-1], seconds[-1]),
+            (0, -60) if full else (12, -4),
             textcoords="offset points",
+            ha="right" if full else "left",
             color=INK,
         )
     plain(time, "Refinement time, living room (s)")
     time.grid(axis="y", color=GRID, lw=0.8)
-    time.set(xlim=(7, 50), ylim=(0, 68), xticks=COUNTS)
+    time.set(xlim=(-2, 106), ylim=(0, 68), xticks=COUNTS)
     time.set_xlabel("Views", color=MUTED)
 
-    rows = [
-        json.loads(p.read_text()) for p in sorted((RUNS / "chamfer").glob("*.json"))
-    ]
-    val = {p.name for p in Path("data/processed/hypersim_val").iterdir()}
-    rows = [r for r in rows if r["scene"] in val]
-    assert len(rows) == 11, len(rows)
-    for group, backbone in enumerate((NAME, "loopmap768")):
-        for at, arm in enumerate(LABELS):
-            value = statistics.mean(r[f"{backbone}|{arm}"] for r in rows)
-            y = 3.6 * group + at
-            error.barh(y, value, 0.92, color=COLORS[arm])
-            error.annotate(
-                f"{value:.2f}",
-                (value, y),
-                (5, 0),
-                textcoords="offset points",
-                va="center",
-            )
-            error.annotate(
-                LABELS[arm], (0, y), (-8, 0), textcoords="offset points", va="center",
-                ha="right", color=MUTED,
-            )  # fmt: skip
-        error.annotate(
-            ("Déjà View", "LoopMap")[group],
-            (0, 3.6 * group - 0.72),
-            color=INK,
-            va="center",
-        )
-    plain(error, "Mean Chamfer distance, 11 val scenes (cm)")
-    error.set(ylim=(6.3, -1.1), yticks=[], xlim=(0, 7))
-    error.set_xticks([])
+    draw_bars(val, "val")
+    draw_bars(fresh, "fresh")
     figure.savefig(OUT / "e128_tradeoff.png", dpi=130)
 
 
