@@ -13,6 +13,7 @@ from src.segmentation import Segmentation
 from src.segmentation.associate import (
     Associator,
     absorb_parts,
+    absorbed_pairs,
     claim_unclaimed,
     merge_touching,
 )
@@ -305,3 +306,20 @@ def test_an_unlabelled_region_becomes_one_object_and_rims_stay_free() -> None:
     assert out.instance_ids[0, 5, 10] == NO_INSTANCE  # too small and inside a mask
     assert (out.instance_ids[0, :, :20][ids[0, :, :20] == 0] == 0).all()
     assert claim_unclaimed(seg, geometry, 2.0 / 20, (2, 10**6)).classes == seg.classes
+
+
+def test_absorbed_pairs_name_the_joins_absorb_parts_makes() -> None:
+    h, w = 8, 40
+    k = np.array([[[20.0, 0, w / 2], [0, 20.0, h / 2], [0, 0, 1]]])
+    geometry = Geometry(np.full((1, h, w), 2.0), np.ones((1, h, w)), k, np.eye(4)[None])
+    ids = np.zeros((1, h, w), dtype=np.int32)  # sofa
+    ids[0, :2, 30:32] = 1  # small "pillow" part inside it
+    ids[0, :, :8] = 2  # large "chair" next to it
+    seg = Segmentation(ids, {0: "sofa", 1: "pillow", 2: "chair"})
+    side = 2.0 / 20
+    pairs = absorbed_pairs(seg, geometry, side, (0.5, 0.05))
+    assert set(pairs) == {1}
+    host, share, ratio = pairs[1]
+    assert host == 0
+    assert 0.5 <= share <= 1
+    assert 0 < ratio <= 0.05

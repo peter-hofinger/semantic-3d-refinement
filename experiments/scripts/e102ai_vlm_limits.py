@@ -10,21 +10,20 @@ for ground truth in turn. A class that occurs once names an object; a missing on
 """
 
 import json
-from itertools import combinations
 from pathlib import Path
 
 import numpy as np
 import torch
-from scipy.spatial import cKDTree
 
 from experiments.scripts.e102af_selfcal import shared
 from experiments.scripts.e102af_train import STEM, rig_of
 from experiments.scripts.e102ah_combinations import solved
 from src.analysis.filters import pixel_footprint
 from src.evaluation.labeled import umeyama
+from src.evaluation.reader import answers, objects
 from src.geometry import Geometry
 from src.loaders import Views
-from src.loaders.ground_truth import STUFF_BASE, GroundTruth
+from src.loaders.ground_truth import GroundTruth
 from src.refinement.cameras import Cameras as RepoCameras
 from src.refinement.cameras import lift
 from src.segmentation.associate import absorb_parts, gt_geometry, merge_touching
@@ -35,73 +34,6 @@ from resdba.edge_snap import snap_edges  # isort: skip
 from resdba.matches import Matches  # isort: skip
 
 OUT = Path("runs/e102ai_vlm_limits.json")
-LEAST = 500  # pixels over all views below which nothing counts as an object
-VAGUE = {
-    "otherstructure",
-    "otherfurniture",
-    "otherprop",
-    "unknown",
-    "wall",
-    "floor",
-    "ceiling",
-}
-LEVELS = np.arange(0.5, 0.96, 0.05)
-
-
-def accuracy(guess: float, real: float) -> float:
-    """VSI-Bench's mean relative accuracy of one number."""
-    return float(np.mean(abs(guess - real) / real < 1 - LEVELS))
-
-
-def objects(
-    ids: np.ndarray, classes: dict, points: np.ndarray, valid: np.ndarray
-) -> dict[str, list[np.ndarray]]:
-    """Point sets per class, largest object first."""
-    out: dict = {}
-    kept = ids[valid]
-    cloud = points[valid]
-    for i, n in zip(*np.unique(kept[kept >= 0], return_counts=True), strict=True):
-        if n >= LEAST and i < STUFF_BASE and classes[int(i)] not in VAGUE:
-            out.setdefault(classes[int(i)], []).append(cloud[kept == i])
-    return {c: sorted(v, key=len, reverse=True) for c, v in out.items()}
-
-
-def size(cloud: np.ndarray) -> float:
-    """Longest principal extent between the 2nd and 98th percentile."""
-    cloud = cloud - cloud.mean(0)
-    across = (
-        cloud
-        @ np.linalg.svd(cloud[:: max(1, len(cloud) // 5000)], full_matrices=False)[2].T
-    )
-    return float((np.percentile(across, 98, 0) - np.percentile(across, 2, 0)).max())
-
-
-def apart(a: np.ndarray, b: np.ndarray) -> float:
-    """Distance of the closest points, robust to a few flying ones."""
-    d = cKDTree(b[:: max(1, len(b) // 5000)]).query(a[:: max(1, len(a) // 5000)])[0]
-    return float(np.percentile(d, 1))
-
-
-def answers(real: dict, guess: dict) -> dict[str, list[float]]:
-    """Scores of every question of one scene."""
-    once = sorted(c for c, v in real.items() if len(v) == 1)
-    out: dict = {
-        "count": [accuracy(len(guess.get(c, [])), len(v)) for c, v in real.items()]
-    }
-    out["size"] = [
-        accuracy(size(guess[c][0]), size(real[c][0])) if c in guess else 0.0
-        for c in once
-    ]
-    out["distance"] = []
-    for a, b in combinations(once, 2):
-        truth = apart(real[a][0], real[b][0])
-        if truth > 0.2:
-            out["distance"].append(
-                accuracy(apart(guess[a][0], guess[b][0]), truth)
-                if a in guess and b in guess
-                else 0.0
-            )
-    return out
 
 
 def main() -> None:

@@ -265,6 +265,18 @@ def absorb_parts(
     after `merge_touching`, so sizes are those of whole objects. The joined object
     takes the class covering most of its pixels.
     """
+    parts = absorbed_pairs(seg, geometry, side, absorb, hosts)
+    return joined(seg, [(b, a) for a, (b, _, _) in parts.items()])
+
+
+def absorbed_pairs(
+    seg: Segmentation,
+    geometry: Geometry,
+    side: float,
+    absorb: tuple[float, float],
+    hosts: set[str] | None = None,
+) -> dict[int, tuple[int, float, float]]:
+    """`absorb_parts`'s choice: absorbed object -> (host, contact share, size ratio)."""
     need, ratio = absorb
     assert 0 < need <= 1, need  # noqa: S101
     assert 0 < ratio < 1, ratio  # noqa: S101
@@ -275,7 +287,7 @@ def absorb_parts(
         host = hosts is None or seg.classes[b] in hosts
         if other and host and share >= need and cubes[a] <= ratio * cubes[b]:
             best[a] = max(best.get(a, (0.0, b)), (share, b))
-    return joined(seg, [(b, a) for a, (_, b) in best.items()])
+    return {a: (b, s, cubes[a] / cubes[b]) for a, (s, b) in best.items()}
 
 
 def claim_unclaimed(

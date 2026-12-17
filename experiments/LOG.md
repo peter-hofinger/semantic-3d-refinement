@@ -12258,6 +12258,332 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - Filling by matches lowers distance accuracy (23.2 -> 15.0): a filled pixel from another view can bring an object far from its true place into the list, and the count rises only 1.5 points.
 - **Conclusion:** the list is limited by the labels (about 40 vs 80). Next step is the labels, not the geometry: the 20 objects per scene a VLM must name or merge.
 
+## E130a: which label errors cost the object list the most (dev and val, 13.12.)
+
+- **Why (#130):** E102ai / E102an: the object list read off our output scores about 40 (mean of count, size and distance accuracy) with SAM 3's linked and merged labels, 70-100 with true labels, whatever the geometry. Before changing the labelling: which error costs the most?
+- **Test:** true geometry, so only labels differ; start from E59c/d's merged labels; repair one kind of error at a time from the ground truth and read the result with E102ai's reader (moved unchanged to `src/evaluation/reader.py`). Fixes: class, extras, merged, bleed, split across views, split (within a view too), missed, incomplete, and all together (definitions in `experiments/scripts/e130a_label_errors.py`). Also each true object's first error and the class confusions. CPU, 3 dev + 11 val scenes.
+- **Prediction:** wrong class is the largest single fix on dev; refuted if another fix gains more. All fixes together land within 5 points of true labels; if not, this list of errors misses something.
+- **Decision rule:** the largest fix on dev is what we work on next; val only checks the ranking holds.
+- **Known limit of the reader, unchanged:** it never asks about classes absent from the room, so an invented object costs only through the count of a class the room has.
+
+## E130a: result -> class names and missed objects cost the most, about equally; the prediction holds only on the mean (13.12.)
+
+- Reader mean of count / size / distance accuracy (`src/evaluation/reader.py`, true geometry, `runs/e130a_label_errors/e130a.json`, run at a506f7f on the 3080's CPU, 5:39 min, 2 GB). Without fixes dev 33.9, val 38.7; all fixes together 100 on both (by construction: together they rebuild the true labels, so this checks the code, not the list of errors).
+
+  | single fix | dev gain (3 scenes) | val gain (11 scenes) |
+  |---|---|---|
+  | class | +15.3 | +11.4 |
+  | missed | +14.4 | +6.8 |
+  | bleed | +2.6 | +9.1 |
+  | extras | -3.2 | +8.2 |
+  | incomplete | +0.6 | +2.9 |
+  | split | +0.5 | -0.2 |
+  | split across views | +0.0 | -1.2 |
+  | merged | -0.8 | -0.9 |
+
+- **Prediction holds on the mean only:** class is the largest single fix on dev (+15.3), but missed is +14.4 and larger in 2 of the 3 dev scenes; on val class is largest on the mean (+11.4) and in 4 of 11 scenes. Per-scene gains span -21 to +50 (`experiments/figures/e130a_label_errors.jpg`): with 3 dev scenes the ranking of class vs missed is not beyond the scene spread.
+- **Single fixes interact:** cutting merged objects apart alone loses 0.8-0.9, because the cut-out piece keeps the merger's class (a second "bed") and overshoots the count; its cost shows only together with the class fix. Dropping extras loses 3.2 on dev (13.8 in ai_010_007): an extra object sometimes stands in by chance for a missed or misnamed one of its class.
+- **First error per true object** (dev / val): merged into another 23 / 28, wrong class 7 / 14, missed 6 / 18, split in a view 7 / 4, split across views 0 / 5, right 46 / 125; extra objects the reader counts 19 / 123. Splits across views, the linking's own error, are rare.
+- **Class confusions** (25 over 14 scenes, of 17 kinds): mostly near-synonyms in NYU40: blinds -> curtain 5, table -> desk 3, cabinet <-> dresser 3, chair -> sofa 2.
+- **Decision (rule from the plan):** class names next. Caveat: missed objects are about as costly, and much of the class error is synonym choice inside NYU40, which a real VLM may not be penalized for; the reader matches names exactly.
+
+## E130b: are E130a's extra objects label errors or holes in Hypersim's labels? (dev and val, 13.12.)
+
+- **Why:** E130a counts 19 (dev) and 123 (val) extra objects against 186 counted true objects on val. If most lie where Hypersim gives no label or a vague class (otherprop, otherfurniture), SAM 3 found real objects the dataset never named, and Hypersim undercounts what a VLM would be asked about. That decides how far E130a's "extras" and "missed" can be trusted, and whether to move the labels work to ScanNet++.
+- **Test:** each extra's main true id put in one bin: no label, vague class, wall / floor / ceiling, small named object (`experiments/scripts/e130b_extras.py`), plus SAM 3's class for the first two. Same labels and scenes as E130a, CPU.
+- **Prediction:** more than half of the extras lie on no label or a vague class. Refuted if under half: then they are mostly SAM 3 naming parts of the room's shell or small objects, real label errors.
+
+## E130b: result -> most extras lie on Hypersim's label holes, but by eye only about half of those are real unnamed objects (13.12.)
+
+- Extras by their main true id (`runs/e130b_extras/e130b.json`, run at 3c8e85a on the 3080's CPU, 4:21 min): dev 19 = no label 12, vague class 3, wall / floor / ceiling 3, small object 1; val 123 = no label 62, vague class 41, wall / floor / ceiling 20, small object 0. **Prediction holds by the bins:** 79 % (dev) and 84 % (val) lie on no label or a vague class (`experiments/figures/e130b_extras.jpg`).
+- SAM 3's classes there (dev + val): window 34, shelves 13, chair 11, clothes 9, lamp 7. The 14 scenes leave 0-79 % of their valid pixels unlabelled (ai_003_010 79 %, ai_005_005 38 %).
+- **Eye check** (`experiments/figures/e130b_extras_crops.jpg`, 24 random of the 118 on no label / vague class, seed 0, judged by me from the crops): about 12 are real objects named plausibly (windows 7, sofas 2, a wine rack as shelves, a side table, a lattice window), about 3 real objects misnamed (a tray as table, decorative grass as lamp, a small dark box as television), about 9 not objects (sofa arm as chair, door edge as mirror, fragments as clothes, dark patches as chairs, a sliver as refrigerator). So roughly half of the extras on label holes, about 40 % of all extras, are objects Hypersim never named, windows first; the rest are SAM 3's errors.
+- **Consequence:** E130a's class and missed numbers concern true objects and stand; its extras mix both kinds, and Hypersim cannot ask about windows or the other unnamed objects at all. A dataset with complete instance labels (ScanNet++) is needed to score extras; not decided here.
+
+## E130c: E130a and E130b on the two local ScanNet++ scenes, a pipeline check (14.12.)
+
+- **Why:** E130b: 79-84 % of E130a's extra objects lie on Hypersim's label holes, so extras and missed objects cannot be scored there; we move the labels work to ScanNet++ (real scans, dense instance labels). The 50 nvs_sem_val scenes are not here yet; the two from Pouya's earlier zip (7b6477cb95 office, 5ee7c22ba0 kitchen, both in nvs_sem_val, so both go to dev) already have views, true depth and labels, Déjà View K16 and SAM 3 top100 t0.3 caches.
+- **Test:** E130a's fixes and E130b's bins, unchanged, on SAM 3 top100 labels linked and merged as in E59c/d, read by the same reader (`src/evaluation/reader.py`, unchanged). Vocabulary is ScanNet++'s semantic benchmark: each raw label goes through `map_benchmark.csv`; an object counts if it lands in `top100_instance` (84 classes); wall / floor / ceiling keep their names; every other label, true or predicted, becomes `otherprop`, which the reader ignores as vague. For each extra on a vague class the raw true label is kept, to tell named objects outside the vocabulary from ScanNet++'s own catch-alls (object, split). `experiments/scripts/e130c_scannetpp.py`, CPU on the 3080.
+- **Prediction:** ScanNet++ leaves 2-4 % of these scenes' valid pixels unlabelled (Hypersim 0-79 %), so under a quarter of the extras lie on no label (Hypersim: 63 % dev, 50 % val); refuted if a quarter or more. All fixes together reach 100 (code check).
+- **What this cannot decide:** two scenes are below the scene spread E130a found on 3 Hypersim dev scenes (per-scene gains -21 to +50), so no ranking of fixes is read from them; it checks the pipeline and gives a first look at the extras before the 50 scenes arrive.
+
+## E130c: result -> on ScanNet++ few extras lie on label holes; most lie on objects named outside the benchmark vocabulary (14.12.)
+
+- Run at 9c53450 on the 3080's CPU, 1:02 min, 1.8 GB (`runs/e130c_scannetpp/e130c.json`, laptop caches of both scenes copied to the 3080; the 3080's own Déjà View and SAM 3 caches of 5ee7c22ba0 differ from the laptop's, bf16). Valid pixels without a true label: 2.1 % (office), 3.8 % (kitchen).
+- **Prediction holds, on 11 extras:** 2 of 11 extras (18 %) lie on no label (Hypersim: 63 % dev, 50 % val); 8 lie on a class outside the benchmark, 1 on a small object, none on the room's shell (`experiments/figures/e130c_scannetpp.jpg`, right).
+- **What lies under the 8 'vague' extras** (raw true labels): pedestal fan, buket, coat rack, object (office); electric box, copy machine, bottle crate x2 (kitchen). Eye check of all 10 on no label or a vague class (`experiments/figures/e130c_scannetpp_crops.jpg`, judged by me from the crops): 7 are real objects ScanNet++ names outside the 84 classes, 6 of them with a fitting SAM 3 name (copy machine as printer, bottle crates as crate and container, coat rack as rack, electric box as cabinet, bucket as trash can); 1 is SAM 3's error (a fan's base as office chair); 2 are unclear (a board on 'object', a screen edge as window). `map_benchmark.csv` maps none of these raw labels to the class SAM 3 chose (e.g. bottle crate stays out while crate is in), so here the extras are a vocabulary gap, not label holes.
+- **Reader without fixes:** office 14.3, kitchen 83.2; all fixes 100 in both (code check). First errors of the 47 + 21 counted true objects: office merged into another 24, wrong class 7, split in a view 2, missed 1, split across views 1, right 12; kitchen merged 4, split in a view 1, right 16. Class confusions are near-synonyms inside the benchmark (office chair -> chair 2, monitor -> tv, storage cabinet -> cabinet, blinds -> curtain). Single-fix gains (`experiments/figures/e130c_scannetpp.jpg`, left) are not ranked: two scenes, signs differ between them.
+- **Consequence:** ScanNet++'s truth leaves too few holes to hide extras; the reader's exact-name vocabulary is now the limit. Before E130a on the 50 nvs_sem_val scenes the vocabulary rule needs a decision (benchmark classes as here, raw labels, or synonym groups; an evaluation change -> team). The office's 24 of 47 objects merged into another is the largest single kind of error seen and is worth a look at the merge step on the full set.
+
+## E130d: E130c's readout on the ScanNet++ dev and val scenes, plan (14.12.)
+
+- **Why:** E130c ran on two scenes, below the scene spread, so it ranks nothing. ScanNet++'s nvs_sem_val has 50 scenes with public labels (sem_test's are hidden); Pouya is downloading them (dslr + scans) to the 3080.
+- **Split, drawn before any result on these scenes** (`configs/scannetpp.yaml`, `splits:`): the two scenes we already had go to dev; the other 48, sorted, are permuted by `numpy.random.default_rng(130)`: first 3 to dev, next 20 to val, last 25 to test. dev 5 for quick decisions, val 20 to check them, test 25 only reported at the end. `scannetpp-prepare` and `scannetpp-download` now take `--splits` (default dev); prepare keeps views that exist and logs a scene that is not downloaded.
+- **Prep:** `experiments/scripts/e130d_prepare.sh dev val` (views, true depth and labels from the scan, Déjà View K16, SAM 3 top100 t0.3), each step skipping what exists, so the two dev scenes keep the caches E130c read. Dry run on the laptop with only the two local scenes: both kept, the 3 missing dev scenes logged, no GPU step started.
+- **Test:** `experiments/scripts/e130c_scannetpp.py`, unchanged, on dev, then val.
+- **Prediction:** under a quarter of the extras lie on no label on val, as on the two scenes (E130c 18 %); refuted if a quarter or more. Objects merged into another are the largest kind of first error on val (E130c office 24 / 47); refuted if another kind is larger.
+- **Open before the run:** the reader's vocabulary rule on ScanNet++ (benchmark classes as in E130c, raw labels, or synonym groups) is an evaluation change and goes to the team first; E130d runs with E130c's rule unless the team chooses otherwise, and says which.
+
+## E130d: result -> on ScanNet++ val the vocabulary, not the merge step, limits the reader; both predictions hold (14.12.)
+
+- **Prep** (`e130d_prepare.sh dev val test` at 2326ac0 on the 3080, 16:33-17:13): all 50 nvs_sem_val scenes have views, true depth and labels, Déjà View K16 and SAM 3 top100 t0.3; dev 2:02 min, val 18:07, test 19:31, SAM 3 peak 2.97 GB GPU. Valid pixels without a true label: 0.1-5.5 %. SAM 3 ran with `HF_HUB_OFFLINE=1` (the 3080's Hugging Face token has no access to the gated facebook/sam3 repo; the weights were cached), which changes nothing in the model. 5ee7c22ba0 keeps the 3080's own caches (made before E130c; E130c read the laptop's, bf16 differ). Test is prepared and not read.
+- **Readout** at a290e6d (`e130c_scannetpp.py --out=runs/e130d_<split>`, logic unchanged; E130c's vocabulary rule, as the plan said, since the team has not chosen another), 3080 CPU: dev 2:37 min, val 11:55, peak 2.1 GB. Figure: `experiments/figures/e130d_scannetpp.jpg` (`e130d_figure.py`).
+- **Reader without fixes:** val 30.7 (scene sd 14.7, 9.3 to 61.6), dev 50.4 (sd 25.2, 12.8 to 85.4); all fixes 100 on every scene (code check).
+- **Prediction 1 holds:** 40 of val's 430 extras (9.3 %) lie on no label (dev 16 / 82, 19.5 %; Hypersim val 50 %). 326 (75.8 %) lie on a class outside the benchmark, 61 (14.2 %) on wall / floor / ceiling, 3 on a small object. Under the 326, ScanNet++'s own catch-alls account for 76 (object 50, split / SPLIT 19, structure 7); the rest are named objects outside the 84 classes (milling machine 12, laboratory equipment 10, bench 8, laboratory bench 8, stool 7, window frame 7, ...).
+- **Prediction 2 holds:** of val's 887 counted true objects, the first error is merged into another for 25.3 %, wrong class 14.8 %, split in a view 9.6 %, missed 3.7 %, split across views 2.8 %; 43.9 % right (dev 157 objects: merged 32.5 %, wrong class 12.1 %).
+- **But fixing the merges alone does not raise the reader:** val -0.9 points (up on 4 / 20 scenes), dev -3.1. The largest single fix is the class: val +15.1 points (sd 12.1, up on 18 / 20 scenes), dev +5.5; then bleed +3.6 (15 / 20), missed +3.4 (10 / 20); extras +1.0 (8 / 20), the rest within ±1. Why the merge fix does not help when read alone is not explained yet.
+- **Class errors are mostly near-synonyms inside the benchmark** (val): office chair -> chair 14, monitor -> tv 10, picture -> painting 9, picture -> poster 6, storage cabinet -> cabinet 6, shelf -> cabinet 6, bookshelf -> cabinet 5, backpack -> bag 4. Also true objects read as otherprop (window 9, towel 6, ceiling lamp 5): a SAM 3 name that `map_benchmark.csv` does not send to the true class; not checked yet.
+- **Consequence:** on ScanNet++ the reader's exact-name vocabulary costs the most twice: as wrong classes between synonyms (the class fix) and as extras on objects named outside the 84 classes. Choosing the vocabulary rule (benchmark classes, raw labels or synonym groups) is an evaluation change and stays with the team; until then, no fix is ranked above the class. Test stays unread.
+
+## E130e: the reader with synonym groups and out-of-vocabulary extras left out, plan (14.12.)
+
+- **Why:** E130d: on ScanNet++ val the reader's exact names cost the most twice, as wrong classes between near-synonyms (class fix +15.1 points, 18 / 20 scenes) and as extras on objects named outside the 84 benchmark classes (326 of 430 extras). Decided (#130, user): keep the 84 benchmark classes as the truth, group near-synonyms by an outside table, leave out extras on true objects outside the vocabulary, and report the strict reading next to the new one.
+- **Groups, written from the 84 class names only, before any run:** ScanNet v2's label map (`scannetv2-labels.combined.tsv`, Dai et al. 2017; ScanNet's own repo does not host it, so it is taken from facebookresearch/votenet at 2f6d6d3, `scannet/meta_data/`, into the git-ignored `data/third_party/scannet/`). Each of the 84 names is looked up as a raw category; two classes share a group when both map to the same NYU40 class and that class is not a catch-all (otherprop, otherfurniture, otherstructure). Result: chair + office chair, cabinet + kitchen cabinet, picture + poster + painting, pillow + cushion, bag + paper bag, ceiling lamp + table lamp (as lamp); the other 71 classes stay alone (8 are not in the map, e.g. storage cabinet; monitor is otherprop there, so monitor / tv stay apart). Truth and prediction are renamed alike, so the reader asks about groups.
+- **Extras left out:** a predicted object whose main true object is an instance the reader ignores as vague (a raw label outside the 84, named or ScanNet++'s catch-alls such as object) is ignored too, as the reader already ignores that true object. Extras on no label, on wall / floor / ceiling, on small objects or on another counted object still count. This is simpler than "named objects only" (no list of catch-alls to write); how many of the left-out extras lie on catch-alls is reported.
+- **Test:** `experiments/scripts/e130e_vocabulary.py`: E130c's inputs and E130a's fixes, read three ways per scene: strict (E130c's rule), grouped, grouped + extras left out. dev first (code check, figure), then val on the 3080's CPU. The rule is fixed by this plan, not chosen by its scores; test stays unread.
+- **Prediction:** grouping raises the reader without fixes on val (refuted if it rises by less than 1 point), and the class fix stays the largest single fix on val, since the table leaves monitor / tv and storage cabinet / cabinet apart (refuted if another fix gains more). Leaving out the extras adds at most 2 points on val (E130d's whole extras fix: +1.0; refuted if more).
+- **What this cannot decide:** whether the groups match what a person asking means beyond the six the table gives; NYU40 is coarse and leaves near-synonyms such as monitor / tv apart. It measures how much of E130d's gap is naming under one outside rule, nothing more.
+
+## E130e: result -> synonym groups add 2 points on val, leaving out extras 1.4 more within the scene spread; the class fix stays the largest; all three predictions hold (14.12.)
+
+- Run at 2732257 on the 3080's CPU (`jobs_e130e.sh`, `e130e_vocabulary.py --out=runs/e130e_<split>`): dev 5:08 min, val 20:20, peak 2.1 GB. The six groups the json records are the six the plan named. Strict reproduces E130d exactly (dev 50.4, val 30.7, same fix gains): code check. Figure: `experiments/figures/e130e_vocabulary.jpg` (dev and val fix panels on one scale).
+- **Reader without fixes, val 20 scenes (dev 5):** strict 30.7 (50.4), grouped 32.7 (50.3), grouped + extras 34.0 (54.5). Per scene on val, grouped - strict +2.0 (sd 4.6, up 12 / down 3 / same 5); grouped + extras - grouped +1.4 (sd 7.0, up 9 / down 10); both together +3.4 (sd 7.2, up 13 / down 5). Dev's 5 scenes go both ways (grouped -0.1, sd 7.4).
+- **Prediction 1 holds:** grouping raises val by 2.0 points (bar: 1). It changes the first error of 27 of val's 887 counted true objects from wrong class to right (wrong class 14.8 % -> 11.7 %). The class fix stays the largest single fix on val under every rule: +15.1 strict, +14.7 grouped, +15.5 grouped + extras; the next is bleed (+3.6 / +4.4 / +4.9) and missed (+3.4 / +3.3 / +5.2). The naming gap the table leaves (monitor / tv, storage cabinet / cabinet, shelf / cabinet, ...) is still the largest cost.
+- **Prediction 2 holds:** leaving out the extras adds 1.4 points on val (bar: at most 2). Counted extras on val fall from 430 to 104 (dev 82 -> 32). 174 of the 765 left-out objects on val lie on ScanNet++'s catch-alls (object 76, objects 3, split / SPLIT 73, structure 21, remove 1), the rest on named objects outside the 84 (milling machine 70, shower wall 50, doorframe 41, plastic case 22, ...). The rule lowers 10 of 20 val scenes (286b55a2bf -11.5, cc5237fd77 -7.1): an extra under a counted class can stand in for an object of that class the labels merged or missed, so dropping it can worsen a count. Not checked per object.
+- **Grouping can also lower a scene:** dev 5942004064 49.2 -> 38.8, val 99fa5c25e1 14.9 -> 8.2, with the same questions asked (5942004064: 25 count, 11 size, 53 distance under both). Likely cause, not checked: extras with a synonym name (e.g. a poster on a photo frame) join a true group and become its largest predicted object, off which size and distance are read; both scenes recover with the extras rule (47.5, 23.8).
+- **Merges:** with both changes the merged fix turns from -0.9 to +0.6 on val (dev still -2.8); still small, so naming noise does not explain why fixing merges alone barely helps.
+- **Consequence:** the outside table removes about a fifth of the wrong classes and 2 points; the gap to true labels is still mostly naming within the 84 classes that NYU40 does not group. Both readings are reported from here on, strict next to grouped + extras. Test stays unread. Open: (a) the merged fix (above); (b) true window / towel / ceiling lamp read as otherprop (E130d), not looked at.
+
+## E130f: why cutting merged objects apart barely raises the reader, plan (15.12.)
+
+- **Why:** on ScanNet++ val, "merged into another" is the most common first error (25.3 % of 887 counted true objects, dev 32.5 %). Yet E130a's merged fix alone moves the reader by -0.9 points strict and +0.6 grouped + extras (E130d / E130e; dev -3.1 / -2.8; Hypersim val -0.9). Before anyone works on the merge step (`merge_touching`, `absorb_parts`), we need to know whether the merges cost little or whether the fix measures them badly.
+- **What the fix does now** (`fix_merged`, `e130a_label_errors.py`): for each predicted object, every other counted true object it covers with at least 500 pixels becomes a new object. That new object keeps the predicted object's class, and it is cut off whether or not another predicted object already has that true object as its main one.
+- **Hypothesis:** the fix measures badly, for two reasons. (1) Each piece keeps the merger's class, which is usually wrong for its true object, so it adds to a class count that is already right instead of filling the missing one. (2) Many pieces lie on true objects that another predicted object already covers (bleed of 500 px or more), so they add duplicates.
+- **Test:** the same inputs, the same reader and the same two rules (strict, grouped + extras) as E130e. Four versions of the merged fix, in a 2 x 2 design: the piece gets the merger's class or its true object's class; pieces are cut from every counted true object, or only from true objects that no predicted object has as its main one ("lost"). Next to them: class alone, merged then class, bleed, missed, all, and all minus merged. Also per scene: merged true objects, how many get a piece, and each piece's kind (lost or found x class right or wrong) and size; gains are split by question (count, size, distance). `experiments/scripts/e130f_merges.py`: dev first, then val, on the 3080's CPU. Test stays unread.
+- **Predictions:**
+  1. More than half of the pieces on val carry a class other than their true object's, under both rules; refuted if half or fewer.
+  2. The clean fix (lost only, true class) gains at least 3 points on val under both rules, about as much as the next-largest single fixes in E130d / E130e (bleed +3.6 / +4.9, missed +3.4 / +5.2); refuted if under 3 under either rule. Then merges cost little even when cut apart cleanly.
+- **Expected by construction, not a test:** all minus merged should stay near 100, because bleed then missed also rebuild a merged object (bleed unlabels its pixels and missed fills them with its true class). Leave-one-out therefore cannot measure merges, and is reported only as a code check.
+- **Decision rule:** if prediction 2 holds, E130a's merged fix becomes the clean one in later tables and the merge step is a candidate for work next to the class names; if it is refuted, merges are not worked on.
+
+## E130f: result -> merges cost about as much as wrong class names; E130a's fix hid it because each piece kept the merger's class; both predictions hold (15.12.)
+
+- Run at 7889e67 on the 3080's CPU (`jobs_e130f.sh dev val`, `e130f_merges.py --out=runs/e130f_<split>`): dev 4:18 min, val 17:28, peak 2.1 GB. Code checks: the unchanged merged fix and the class fix match E130d / E130e (val -0.9 / +0.6 and +15.1 / +15.5); all, all but merged and true labels are equal on every scene, as expected by construction. Figure: `experiments/figures/e130f_merges.jpg` (dev and val on one scale, pieces by kind).
+- **Prediction 1 holds:** 71.3 % of val's 478 pieces carry a class other than their true object's (strict; grouped + extras 73.2 %, dev 70.3 %). Half of the pieces (243) lie on true objects that another predicted object already has as its main one. These are bleed of 500 px or more (median 979 px; pieces of lost objects 2622 px), and 87 % of them have the wrong class.
+- **Prediction 2 holds:** the clean fix (lost only, true class) gains, on val, +10.9 points strict (sd 9.8, up 18 / down 1 of 20 scenes) and +15.8 grouped + extras (sd 12.3, up 19 / down 0); on dev +13.6 / +15.2. Under grouped + extras that is as large as the class fix (+15.5); strict it is 4.2 below (+15.1), within the scene spread.
+
+  | merged fix, val (dev) | strict | grouped + extras |
+  |---|---|---|
+  | as in E130a (merger's class, every piece) | -0.9 (-3.1) | +0.6 (-2.8) |
+  | true class, every piece | +14.1 (+9.9) | +18.5 (+9.7) |
+  | merger's class, lost only | -0.6 (-2.0) | +1.1 (-1.2) |
+  | true class, lost only (clean) | +10.9 (+13.6) | +15.8 (+15.2) |
+  | for scale: class / merged then class | +15.1 / +27.2 | +15.5 / +30.8 |
+
+- **What hid the cost is the piece's class:** giving it its true class turns -0.9 into +14.1 (strict, val); keeping it on lost objects only changes nothing by itself (-0.6). Restricting the true-class fix to lost objects trades size and distance for count (strict, val: count +4.9 -> +9.8, size +16.6 -> +10.6, distance +20.8 -> +12.2). A piece cut from a found object makes the merger smaller, which helps size and distance, but also adds a duplicate to the count.
+- **Small pieces are not the reason:** 204 of val's 224 merged true objects get a piece (91 %; dev 47 / 51).
+- **Merges and class names add up:** merged then class +27.2 strict on val, about clean + class (10.9 + 15.1).
+- **Decision (rule from the plan):** from now on the clean fix stands for merges in the tables, and the merge step is a candidate for work next to the class names. Caveat: the clean fix is an oracle that also names each piece. Cutting a piece out without naming it (merger's class, lost only) gains nothing, so work on merges has to separate the objects and name the pieces. Test stays unread.
+
+## E130g: at which labelling step a merged true object is lost, plan (15.12.)
+
+- **Why:** E130f: merges cost the reader about as much as wrong class names (clean fix val +10.9 strict / +15.8 grouped + extras), but only when each piece is cut out *and* named. Before changing anything, find which step makes the merges, and whether the merged object had its own, rightly named object before that step (then turning the step off or changing it would give the name back for free).
+- **Stages** (E59c/d, the labels of E130c-f, now `e130c_scannetpp.stages`): SAM 3 top100 t0.3 per-view masks -> linked across views (`working_associator`) -> same-class touching objects joined (`merge_touching`, contact 0.3) -> small objects joined to the other-class object they touch most (`absorb_parts`, 0.5 / 0.1). A true object is found at a stage if some object (at the first stage a per-view mask) has it as its main true object.
+- **Test:** `experiments/scripts/e130g_merge_stages.py`. For each counted true object merged into another at the end (E130f's definition), the first stage it is not found at, the class of its own largest object one stage before, the class and main true object of the object that then holds most of its pixels. Also the reader (and the first errors) on the labels after linking, after `merge_touching` and at the end: a first look at turning a step off. Strict and grouped + extras rules, inputs and reader as E130f. Dev (5 scenes) decides; val only checks the shares hold; test stays unread. 3080 CPU.
+- **Code check:** the number of traced objects equals E130f's merged count (dev 51 strict, val 224).
+- **Predictions (dev, strict):**
+  1. More than half of the merged true objects are first lost in `merge_touching` or `absorb_parts`, not in SAM 3's masks or the linking. Refuted if half or fewer.
+  2. Of those lost in these two steps, more than half had their own object with the right class just before. Refuted if half or fewer.
+- **Decision rule:** if both hold, the next step is to change or drop the losing step and check the change against the reader *and* the object / geometry metrics E59c/d chose these steps for. If 1 is refuted, the merges are made by SAM 3's masks or by the linking (whichever loses more) and that is where to look next. If only 2 is refuted, turning the step off would split the objects but not name them; it then needs the per-piece naming that E130f's oracle supplied.
+
+## E130g: result -> merges are made by the merge steps, mostly `absorb_parts`; both predictions hold; turning it off is the next test (15.12.)
+
+- Run at 78cb90c on the 3080's CPU (`jobs_e130g.sh dev val`, `e130g_merge_stages.py --out=runs/e130g_<split>`): dev 2:26 min, val 10:44, peak 2.0 GB. Code checks: dev 51 and val 224 merged objects traced, as in E130f; the reader at the last stage equals E130f's "none" on every scene. Figure: `experiments/figures/e130g_merge_stages.jpg` (bars: stage each merged object is first lost; lines: reader after each step).
+- **Prediction 1 holds:** on dev, 47 of 51 merged true objects (92 %) are first lost in the merge steps: `absorb_parts` 34, `merge_touching` 13. SAM 3's masks lose 4 and the linking none. Val checks: 197 of 224 (88 %), `absorb_parts` 149, `merge_touching` 48, masks 15, linking 12. Both rules give the same stages (they only rename classes). No object is found again at a later stage.
+- **Prediction 2 holds:** 31 of those 47 on dev (66 %) had their own object with the right class just before the step. That is 13 / 13 for `merge_touching` and 18 / 34 for `absorb_parts`. Val (strict): 121 / 197 (61 %), `merge_touching` 43 / 48, `absorb_parts` 78 / 149 (grouped + extras 89 / 149).
+- **What each step merges.** `merge_touching` joins touching objects of one class, so the lost one is a separate object of the same class (val: tables 13, shoes 7, chairs 6, bottles 5). `absorb_parts` joins a small object to the larger object of another class it touches: val's most common pairs (own class -> taker's class) are office chair -> chair 11, keyboard -> table 10, book -> bookshelf 9, box -> cabinet 5, otherprop -> table 5. Most of these are real objects that rest on or stand next to a larger one, not parts of it, which is the case the step was written for (E59d: a "desk" mask on a table).
+- **Reader after each step** (true geometry, mean of the scene means; difference = with the step minus without, sd over scenes, scenes up / down):
+
+  | | after linking | after `merge_touching` | after `absorb_parts` (E59c/d, used so far) | `absorb_parts` off (touching - absorbed) |
+  |---|---|---|---|---|
+  | dev, strict | 55.7 | 59.0 | 50.4 | +8.6 (sd 16.3, 2 up / 3 down of 5) |
+  | dev, grouped + extras | 62.0 | 64.7 | 54.5 | +10.1 (sd 15.7, 3 / 2) |
+  | val, strict | 33.5 | 34.9 | 30.7 | +4.3 (sd 7.9, 12 / 6 of 20) |
+  | val, grouped + extras | 39.1 | 39.8 | 34.0 | +5.8 (sd 7.5, 15 / 4) |
+
+  `merge_touching` helps the reader despite its merges (val +1.4 strict, +0.7 grouped + extras over linking; it joins splits: "split across views" 115 -> 28 on val). `absorb_parts` costs it. On dev that cost is within the scene spread (one scene drives the mean). On val it is about half a standard deviation, up in 12 to 15 of 20 scenes. `absorb_parts` also removes errors: val's extra objects drop 533 -> 430 and its splits within a view 125 -> 85.
+- **Decision (rule from the plan):** both predictions hold, so the next step is to change or drop `absorb_parts`. Each variant gets checked against the reader *and* against the object / geometry metrics that E59d chose the step for. Turning it off gives back a rightly named object for about half of its merges (78 / 149 on val); the other half needs per-piece names. `merge_touching` stays: it gains more through joined splits than its merges cost. Test stays unread.
+
+## E130h: `absorb_parts` off or stricter, read by the reader and by PQ on both datasets, plan (15.12.)
+
+- **Why:** E130g: on ScanNet++ `absorb_parts` makes 149 of val's 224 merges, and turning it off raises the reader (val +4.3 strict, +5.8 grouped + extras; dev within the scene spread). E59d chose the step on Hypersim by PQ (val 0.286 -> 0.336, PQ things +0.05, mIoU +0.03). The two readings differ in both dataset and metric, so before the default changes, every arm is read with both metrics on both datasets.
+- **Arms** (labels only; all after SAM 3 top100 (ScanNet++) or NYU40 (Hypersim) t0.3 masks, linking and `merge_touching` 0.3, as in E59c/d and E130c-g): `absorb_parts` off; 0.5:0.1 into things (current); 0.5:0.03 and 0.5:0.01 into things (stricter size ratio, the one knob; E59d's dev sweep has them on Hypersim's PQ only).
+- **Read:** E130f's reader (true geometry, strict and grouped + extras; on Hypersim the classes are NYU40 already, so grouped changes nothing there) and E59a's label metrics (PQ, PQ things, AP, mIoU via `label_metrics`; Hypersim on its vocabulary as E59d, ScanNet++ on the benchmark's 84 instance classes plus wall / floor / ceiling, its catch-all `otherprop` not evaluated, as the reader ignores it). Also every absorbed object of the current arm: its size ratio and contact share, and whether its main true object is the host's (a piece joined right) or another counted object (an object lost). These say whether a restriction could keep the pieces and drop the objects.
+- **Splits:** ScanNet++ dev (5) and Hypersim dev (3) decide; ScanNet++ val (20) and Hypersim val (11) check; test stays unread. 3080 CPU. `experiments/scripts/e130h_absorb.py`.
+- **Code checks:** Hypersim's PQ for off and 0.5:0.1 equals E59d's dev table (0.321, 0.373); ScanNet++'s reader for off and 0.5:0.1 equals E130g's "touching" and "absorbed" readings.
+- **Predictions (dev):**
+  1. The conflict is the metric, not the dataset: on ScanNet++ dev, PQ things with 0.5:0.1 is above off, as on Hypersim. Refuted if it is not above off.
+  2. On Hypersim dev, the reader (strict) with 0.5:0.1 is below off, as on ScanNet++. Refuted if it is not below off.
+- **Decision rule:** a stricter arm replaces 0.5:0.1 if on both datasets' dev it is within 0.01 PQ of 0.5:0.1 and above it on the reader (strict); val checks. If no arm does and both predictions hold, the metrics disagree on what a merge is worth (PQ pays for a piece joined to its object, the reader charges for an object lost), so the default stays and the next step is a restriction chosen from the absorbed objects' sizes and shares. If 1 is refuted, `absorb_parts` pays on ScanNet++ by neither metric and is turned off there. If only 2 is refuted, the readings disagree by dataset (Hypersim's label holes hide resting objects, ScanNet++ labels them).
+
+## E130h: result -> `absorb_parts` trades the reader for PQ; no stricter ratio wins on dev, the default stays (15.12.)
+
+- Run at 186b4f8 on the 3080's CPU (`jobs_e130h.sh <split>`, `e130h_absorb.py --out=runs/e130h_<split>`, ScanNet++ and Hypersim folders of the split in one call): dev 7:10 min, val 31:38 min, peak 2.0 GB. Code checks hold: Hypersim PQ off / 0.5:0.1 / 0.03 / 0.01 on dev = 0.321 / 0.373 / 0.357 / 0.353 (E59d's sweep), on val off / 0.5:0.1 = 0.286 / 0.336 (E59d); ScanNet++ reader strict on dev off / 0.5:0.1 = 59.0 / 50.4 (E130g). Figure: `experiments/figures/e130h_absorb.jpg` (each arm minus off, bars mean, dots scenes; right: size ratios of absorbed objects).
+- **Means** (PQ / PQ things / AP / mIoU, reader strict / grouped + extras):
+
+  | | ScanNet++ dev (5) | Hypersim dev (3) | ScanNet++ val (20) | Hypersim val (11) |
+  |---|---|---|---|---|
+  | off | .291 / .242 / .353 / .307, 59.0 / 64.7 | .321 / .193 / .239 / .405, 35.5 | .204 / .158 / .215 / .234, 34.9 / 39.8 | .286 / .198 / .347 / .349, 42.0 / 47.4 |
+  | 0.5:0.1 (current) | .403 / .352 / .301 / .378, 50.4 / 54.5 | .373 / .244 / .230 / .418, 37.9 | .281 / .225 / .199 / .276, 30.7 / 34.0 | .336 / .252 / .325 / .381, 37.4 / 41.9 |
+  | 0.5:0.03 | .401 / .349 / .319 / .370, 52.8 / 57.9 | .357 / .233 / .242 / .414, 35.5 | .267 / .214 / .202 / .272, 32.8 / 37.2 | .343 / .262 / .349 / .389, 41.4 / 45.9 |
+  | 0.5:0.01 | .360 / .308 / .343 / .356, 56.7 / 61.7 | .353 / .227 / .240 / .416, 35.1 | .252 / .201 / .214 / .263, 34.1 / 38.8 | .326 / .244 / .349 / .376, 41.2 / 45.9 |
+
+- **0.5:0.1 minus off, per scene** (mean, sd, scenes up / down): ScanNet++ dev PQ things +0.110 (sd 0.204, 3 / 2), reader strict -8.6 (sd 16.3, 3 / 2); Hypersim dev PQ things +0.051 (sd 0.023, 3 / 0), reader +2.4 (sd 2.4, 2 / 1); ScanNet++ val PQ things +0.067 (sd 0.044, 19 / 1), reader -4.3 (sd 7.9, 6 / 12); Hypersim val PQ things +0.054 (sd 0.066, 10 / 1), reader -4.5 (sd 8.1, 2 / 4, five unchanged, one scene -24).
+- **Prediction 1 holds:** on ScanNet++ dev PQ things with 0.5:0.1 is above off (+0.110), as on Hypersim; val agrees (19 of 20 scenes up). The step pays by PQ on both datasets.
+- **Prediction 2 is refuted on dev:** Hypersim's reader is *above* off with 0.5:0.1 (+2.4, 3 scenes). Val does not repeat this: -4.5 on Hypersim val, driven by a few scenes (2 up, 4 down, one at -24). With 3 dev scenes and val's spread, the dataset question stays open. The plain statement: absorbing raises PQ almost everywhere and lowers the reader on average on three of the four splits, in fewer scenes and with a wide spread.
+- **No stricter arm wins on dev** (rule: within 0.01 PQ of 0.5:0.1 and above it on the reader, both datasets). 0.5:0.03 holds ScanNet++'s PQ (-0.002) and reads +2.3 better, but on Hypersim dev loses 0.016 PQ and 2.4 reader. On val it would have passed on Hypersim (PQ +0.007, reader +4.0) and failed on ScanNet++ (PQ -0.014). It is not chosen from val. The default stays at 0.5:0.1.
+- **Absorbed objects cannot be told apart by size or contact** (0.5:0.1; piece = its main true object is the host's, object = another counted true object): ScanNet++ dev + val 1865 pieces and 677 objects, size ratio quartiles 0.0021 / 0.0069 / 0.0206 (pieces, val) vs 0.0008 / 0.0045 / 0.017 (objects, val), contact share median 1.0 in both. The class pairs mix too: val's lost objects are mostly office chair -> chair 80, monitor -> tv 18, chair -> table 17, tv -> monitor 16, while pieces are near-synonyms of the same kind (storage cabinet -> cabinet, rack -> shelf, chair -> office chair). A size or class-pair rule would cut pieces and objects alike.
+- **Decision:** `absorb_parts` stays at 0.5:0.1 (no arm passed the dev rule). What separates pieces from separate objects is not size, contact or class pair, so no restriction of the step is planned. The remaining question is which metric decides when PQ and the reader disagree (as #32 for accuracy against completeness); that is a team decision, not one this experiment makes. Test stays unread.
+
+## E134a: how much better object names would gain in per-point mIoU, and cheap vote rules, plan (16.12.)
+
+- **Why:** #130 (E130a-h) found wrong class names the largest error fixable from the truth, read by the simulated object list (ScanNet++ val: class fix +15.1 reader points). The main label metric is now per-point mIoU (issue #134; Umut, 16.12: the target is the class of each point), which #130 never used to size the class fix. E130h also showed that keeping absorbed pieces' own classes lowers mIoU (absorb off: ScanNet++ val 0.276 -> 0.234, scene means), so the naming work starts from the objects as they are and changes only their class.
+- **Arms** (objects of the working labels: SAM 3 top100 (ScanNet++) or NYU40 (Hypersim) t0.3 masks, E17 linking, `merge_touching` 0.3 and `absorb_parts` 0.5:0.1 as E59c/d; every arm keeps each object's pixels): *current*, the pipeline's class, a nested pixel vote (each step names a joined object by its parts' classes, so a linked object votes once with its whole area); *area*, the same vote flat over the object's SAM 3 masks; *score*, the flat vote with pixels weighted by the mask's SAM 3 score; *mask*, one vote per mask, ties to the larger area; *oracle*, the class of the object's main true object (under most of its valid pixels), the own class over no true object: the upper bound for any rule that names these objects.
+- **Read:** mIoU pooled over the split (intersections and unions summed per class, as `split_scores`) decides; per-scene mIoU, PQ, PQ things, AP and E130f's reader (true geometry, strict and grouped + extras) next to it. ScanNet++ on the benchmark's 84 instance classes plus wall / floor / ceiling (`otherprop` not evaluated), Hypersim on its vocabulary, as E130h. Also how many objects each arm renames.
+- **Splits:** ScanNet++ dev (5) and Hypersim dev (3) decide; ScanNet++ val (20) and Hypersim val (11) check; test stays unread. 3080 CPU. `experiments/scripts/e134a_naming.py`.
+- **Code checks:** *current* reproduces E130h's 0.5:0.1 arm (scene-mean mIoU ScanNet++ dev 0.378 / val 0.276, Hypersim dev 0.418 / val 0.381; same PQ and reader).
+- **Predictions:**
+  1. Naming has room: the oracle raises ScanNet++ val pooled mIoU by at least 0.10 over *current*. Refuted if under 0.05: then naming is not worth a classifier and the next step is the objects themselves (merges, missed).
+  2. The cheap rules are no answer: none gains more than 0.01 pooled mIoU on val, as the area vote already pools the views. Refuted if one does.
+- **Decision rule:** a vote rule replaces the pipeline's if on both datasets' dev it gains at least 0.01 pooled mIoU over *current* and loses at most 0.01 PQ; val checks it before the default changes. If 1 holds and no rule closes the gap, E134b re-classifies each object from its crops in all views (CLIP / SigLIP over the evaluated classes, area-weighted vote), same arms and scenes.
+
+## E134a: result -> true names would add 0.27 pooled mIoU on ScanNet++ val; no vote rule moves it; both predictions hold (16.12.)
+
+- Run at b61e2ff on the 3080's CPU (`jobs_e134a.sh <split>`, `e134a_naming.py --out=runs/e134a_<split>`, ScanNet++ and Hypersim folders of the split in one call): dev 5:10 min, val 20:41, peak 2.0 GB. Code check holds: *current* reproduces E130h's 0.5:0.1 arm on all four splits (scene-mean mIoU ScanNet++ dev 0.378 / val 0.276, Hypersim dev 0.418 / val 0.381; PQ 0.403 / 0.281 / 0.373 / 0.336; reader strict 50.4 / 30.7 / 37.9 / 37.4). Figure: `experiments/figures/e134a_naming.jpg` (each arm minus *current*, bars pooled mIoU, dots scenes).
+- **Pooled mIoU** (objects renamed against *current* in brackets):
+
+  | | ScanNet++ dev (5) | Hypersim dev (3) | ScanNet++ val (20) | Hypersim val (11) |
+  |---|---|---|---|---|
+  | current | 0.324 | 0.347 | 0.312 | 0.404 |
+  | area | 0.324 (0) | 0.347 (0) | 0.312 (1) | 0.404 (0) |
+  | score | 0.324 (1) | 0.347 (0) | 0.314 (15) | 0.402 (5) |
+  | mask | 0.319 (16) | 0.328 (4) | 0.277 (100) | 0.386 (12) |
+  | oracle | 0.560 (151 of 338) | 0.569 (31 of 126) | 0.580 (1197 of 2713) | 0.688 (135 of 515) |
+
+- **Per scene, oracle minus current** (scene mIoU; mean, sd, up / down): ScanNet++ dev +0.219 (0.133, 5 / 0), val +0.280 (0.083, 20 / 0, lowest +0.126); Hypersim dev +0.168 (0.088, 3 / 0), val +0.232 (0.094, 11 / 0). With true names the other metrics rise too (ScanNet++ val): PQ 0.281 -> 0.440, PQ things 0.225 -> 0.396, AP 0.199 -> 0.281, reader strict 30.7 -> 48.3.
+- **Prediction 1 holds:** the oracle adds +0.268 pooled mIoU on ScanNet++ val (bar: 0.10; Hypersim val +0.284). Naming is the largest single gain measured on these labels: E130h's `absorb_parts` moved scene-mean mIoU by 0.04, the oracle by 0.28.
+- **Prediction 2 holds:** no rule gains more than 0.01 pooled mIoU on val (score +0.002 ScanNet++, -0.002 Hypersim; area 0.000; mask -0.035 / -0.018). The flat area vote renames 1 object in 3,692 across the four splits: the pipeline's nested vote already equals a flat vote over the masks, so the masks of one object rarely disagree in a way a weighting can fix. One vote per mask is worse on 12 of 20 ScanNet++ val scenes: likely small masks of a wrong class outvoting the large ones (not checked).
+- **Decision:** no rule passed the dev rule (largest dev gain 0.000); the pipeline's vote stays. The wrong names are not a vote problem: SAM 3's own classes are wrong on the masks themselves (the oracle renames 44 % of ScanNet++ val's objects). Next is E134b, as planned: re-classify each object from its crops in all views with an image-text model over the evaluated classes, same arms and scenes. Test stays unread.
+
+## E134b: SigLIP 2 names each object from its crops in all views, plan (16.12.)
+
+- **Why:** E134a: true names would add 0.27 pooled mIoU on ScanNet++ val (0.312 -> 0.580), and no vote over SAM 3's own mask classes moves it (largest val gain +0.002). The masks' classes are wrong themselves, so the class has to come from somewhere else: here an image-text model looks at each mask's pixels. SigLIP 2 first (user, 16.12): it runs at milliseconds per crop; a VLM names better but costs about 100x more.
+- **Classifier:** SigLIP 2 so400m, patch 16, 384 px (`google/siglip2-so400m-patch16-384`, revision dd658fa, Apache-2.0; Tschannen et al. 2025), bf16. Each SAM 3 mask inside an object gives a crop; its class probabilities are a softmax over the prompts of SigLIP's logits for "a photo of a {prompt}." (prompts of one class summed). The prompts are the ones SAM 3 was given (ScanNet++ top100, Hypersim NYU40), so both name into the same vocabulary and the benchmark map treats them alike. Each object takes the class with the largest area-weighted probability over its masks in all views: c(o) = argmax_c sum_m |m| p_m(c).
+- **Arms** (objects and their pixels as E134a; only the class changes): *current* and *oracle* as E134a; *crop*, a square around the mask's box, side 1.5x its longer side (at least 32 px), grey outside the image, context kept; *masked*, the same crop with every pixel outside the mask grey. Prompt template and crop margin are fixed before the run and not tuned.
+- **Read:** pooled mIoU decides; per-scene mIoU, PQ, PQ things, AP, E130f's reader and objects renamed next to it, as E134a. New: the share of objects on a true object whose class equals the oracle's (naming accuracy), for every arm. Seconds per scene for the classifier.
+- **Splits:** ScanNet++ dev (5) and Hypersim dev (3) decide; ScanNet++ val (20) and Hypersim val (11) check; test stays unread. 3080 GPU (2 GB expected), asked first if a split runs over 30 min. `experiments/scripts/e134b_siglip.py`.
+- **Code check:** *current* and *oracle* reproduce E134a's pooled mIoU on every split (ScanNet++ dev 0.324 / 0.560, Hypersim dev 0.347 / 0.569).
+- **Predictions:**
+  1. SigLIP 2 names better than SAM 3: the better of *crop* and *masked* raises ScanNet++ val pooled mIoU by at least 0.02 over *current* and matches the oracle on more objects. Refuted if it is below *current*: then a crop classifier names worse than SAM 3's detections, and the next step is a VLM or keeping SAM 3's class where it is sure.
+  2. Context helps: *crop* is at least as good as *masked* on both datasets' dev. Refuted if *masked* wins by more than 0.01 pooled mIoU on both.
+- **Decision rule:** an arm replaces *current* if on both datasets' dev it gains at least 0.01 pooled mIoU and loses at most 0.01 PQ; val checks it before the default changes.
+
+## E134b: result -> SigLIP 2 names worse than SAM 3 on every split; both predictions refuted (16.12.)
+
+- Run at 15cca38 on the 3080 (`jobs_e134b.sh <split>`, `e134b_siglip.py --out=runs/e134b_<split>`): dev 7:56 min (SigLIP 132 s of it), val 32:12 (SigLIP 569 s; 2 min over the 30 min estimate), peak 3.3 GB GPU. Code check holds: *current* and *oracle* reproduce E134a's pooled mIoU on all four splits. Probabilities checked against SigLIP's own forward pass on two bedroom views (largest difference 0.004, bf16). Figure: `experiments/figures/e134b_siglip.jpg` (each arm minus *current*, bars pooled mIoU, dots scenes).
+- **Pooled mIoU** (objects renamed against *current*; share of objects over a true object named as the oracle):
+
+  | | ScanNet++ dev (5) | Hypersim dev (3) | ScanNet++ val (20) | Hypersim val (11) |
+  |---|---|---|---|---|
+  | current | 0.324 (0; 0.50) | 0.347 (0; 0.71) | 0.312 (0; 0.46) | 0.404 (0; 0.67) |
+  | crop | 0.195 (242; 0.25) | 0.208 (85; 0.40) | 0.184 (2050; 0.24) | 0.156 (361; 0.29) |
+  | masked | 0.207 (225; 0.30) | 0.231 (60; 0.48) | 0.221 (1801; 0.31) | 0.319 (287; 0.42) |
+  | oracle | 0.560 (151; 1) | 0.569 (31; 1) | 0.580 (1197; 1) | 0.688 (135; 1) |
+
+- **Per scene:** *crop* lowers scene mIoU on 18 of 20 ScanNet++ val scenes and 11 of 11 Hypersim val scenes, *masked* on 17 of 20 and 10 of 11; on dev both lower all 8.
+- **Where it loses** (pooled IoU, ScanNet++ val, current -> crop / masked): wall 0.84 -> 0.03 / 0.19, floor 0.69 -> 0.23 / 0.62, ceiling 0.85 -> 0.35 / 0.21; the mean over the other classes 0.295 -> 0.183 / 0.217. Hypersim val: wall 0.64 -> 0.01 / 0.55, things 0.374 -> 0.158 / 0.293. So SigLIP loses on the walls, the largest class, and on things too. The context crop of a wall mask is most of the image and likely shows the furniture in front of it (not checked); with the context greyed out small things recover (ScanNet++ dev toilet, printer, microwave keep IoU 0.84-0.96, crop 0.03-0.41).
+- **Prediction 1 refuted:** the better arm, *masked*, is 0.091 pooled mIoU below *current* on ScanNet++ val (bar: +0.02 over it; refuted below 0) and names fewer objects as the oracle does (0.31 vs 0.46).
+- **Prediction 2 refuted:** context hurts. *masked* beats *crop* on both dev splits by more than 0.01 (ScanNet++ +0.012, Hypersim +0.023), and on val by 0.037 / 0.163.
+- **Decision:** no arm passed the dev rule; SAM 3's class stays. Zero-shot SigLIP 2 over SAM 3's prompt list, one crop per mask with an area-weighted vote, names worse than SAM 3's own detections on both datasets. Scoped: one model, one template, two crops, no gate; a VLM, or a classifier that only overrides SAM 3 where it is confident, is untested. Test stays unread.
+
+## E134c: SigLIP 2 renames an object only where it is sure, plan (16.12.)
+
+- **Why:** E134b: SigLIP 2 on masked crops names worse than SAM 3 on every split (ScanNet++ val pooled mIoU 0.312 -> 0.221; objects named as the oracle 0.46 -> 0.31), and loses most on walls (IoU 0.84 -> 0.19). It may still be right where it is sure and SAM 3 is not; a gate that lets it rename only there could keep SAM 3's good names and fix some bad ones (user, 16.12: "we'll try gated").
+- **Classifier:** E134b's *masked* crops and SigLIP 2 unchanged (same checkpoint, template, prompts); the *crop* arm is dropped (worse on all splits). Per object, SigLIP's share of its top class q(o) = max_c sum_m |m| p_m(c) / sum_m |m| (in [0, 1]), and SAM 3's score s(o) = the area-weighted mean SAM 3 score of its masks.
+- **Arms** (objects and pixels as E134a, only the class changes; each gate one change from *masked*): *current*, *area*, *score*, *mask*, *oracle* as E134a; *masked* as E134b (every object takes SigLIP's class); *things*: objects SAM 3 names wall / floor / ceiling keep that class; *sure 0.5 / 0.7 / 0.9*: SigLIP renames only where q(o) >= 0.5 / 0.7 / 0.9; *unsure*: only where SAM 3 is unsure, s(o) < 0.5; *both*: q(o) >= 0.7 and s(o) < 0.5. The values 0.5 / 0.7 / 0.9 and 0.5 are fixed before the run (SAM 3 keeps masks from 0.3; its per-mask median on two ScanNet++ and one Hypersim dev scene is 0.61-0.79), not tuned further.
+- **Read:** pooled mIoU decides; PQ, PQ things, AP, the reader, objects renamed and naming accuracy (*agree*) as E134b. New: of the renamed objects over a true object, how many the rename made right (*fixed*) and how many it made wrong (*broken*): a gate helps where fixed > broken.
+- **Splits:** ScanNet++ dev (5) and Hypersim dev (3) decide; ScanNet++ val (20) and Hypersim val (11) check the chosen arm; test stays unread. 3080 GPU, `experiments/scripts/e134c_gated.py`; val is expected at about 33 min (E134a's 21 min, SigLIP on one arm 5 min, 7 more arms about 1 min each), said before it starts.
+- **Code check:** *current*, *masked* and *oracle* reproduce E134b's pooled mIoU on every split (ScanNet++ dev 0.324 / 0.207 / 0.560, Hypersim dev 0.347 / 0.231 / 0.569).
+- **Predictions:**
+  1. Sure renames are right more often than not: some gate arm has fixed > broken and gains at least 0.01 pooled mIoU over *current* on both dev splits, losing at most 0.01 PQ. Refuted if every gate arm is below *current* on both dev splits: then SigLIP's confidence does not mark where it is right.
+  2. SAM 3's score adds to SigLIP's: *both* is at least as good as *sure 0.7* on both dev splits. Refuted if it is lower by more than 0.01 pooled mIoU on both.
+- **Decision rule:** the gate arm with the largest gain on the worse of the two dev splits replaces *current* if it passes E134a's rule (>= 0.01 pooled mIoU on both dev splits, <= 0.01 PQ loss); val checks it before the default changes.
+
+## E134c: result -> no gate lets SigLIP 2 rename well; renames break more names than they fix at every gate (16.12.)
+
+- Run at 03f3b4a on the 3080 (`jobs_e134c.sh dev`, `e134c_gated.py --out=runs/e134c_dev`): dev 9:19 min (SigLIP 66 s of it), peak 3.3 GB GPU. Code check holds: *current*, *masked* and *oracle* reproduce E134b's pooled mIoU on both dev splits. Val not run: the decision rule sends only a chosen arm to val, and no arm was chosen. Figure: `experiments/figures/e134c_gated.jpg` (each arm minus *current*, bars pooled mIoU, dots scenes; tick labels now rotated in `e134a_naming.figure`).
+- **Pooled mIoU** (objects renamed against *current*; of those over a true object, renames made right / made wrong):
+
+  | | ScanNet++ dev (5) | Hypersim dev (3) |
+  |---|---|---|
+  | current | 0.324 (0) | 0.347 (0) |
+  | masked | 0.207 (225; 24 / 86) | 0.231 (60; 3 / 27) |
+  | things | 0.223 (191; 23 / 62) | 0.296 (49; 2 / 17) |
+  | sure 0.5 | 0.316 (28; 4 / 14) | 0.323 (10; 0 / 6) |
+  | sure 0.7 | 0.325 (9; 1 / 6) | 0.338 (4; 0 / 2) |
+  | sure 0.9 | 0.324 (0) | 0.346 (1; 0 / 1) |
+  | unsure | 0.318 (20; 3 / 3) | 0.298 (13; 0 / 7) |
+  | both | 0.324 (0) | 0.347 (0) |
+  | oracle | 0.560 (151; 151 / 0) | 0.569 (31; 31 / 0) |
+
+- **PQ** (scene mean, current 0.403 / 0.373): every arm that renames loses it, *sure 0.7* 0.379 / 0.361.
+- **Per scene:** *sure 0.7* raises 1 of 5 ScanNet++ dev scenes (7b6477cb95 +0.028) and lowers 3 (a24f64f7fb -0.049); *unsure* raises 2 of 5 and 1 of 3, lowers the rest; every other renaming arm lowers all 8 or leaves them.
+- **SigLIP's confidence does not mark where it is right.** At every gate that renames anything, more renames turn a right name wrong than a wrong one right (ScanNet++ dev: 4 / 14 at 0.5, 1 / 6 at 0.7). Its share of the top class rarely reaches 0.9 over ~100 prompts (0 / 1 objects), so high gates only switch the classifier off. SAM 3's own score is no better guide: where it is below 0.5, SigLIP's renames fix 3 and break 10 over both dev splits. Keeping SAM 3's wall / floor / ceiling recovers part of E134b's loss (+0.016 / +0.065 over *masked*) but the things themselves are still named worse (23 / 62 on ScanNet++ dev).
+- **Prediction 1 not supported:** no gate arm gains 0.01 pooled mIoU on either dev split (best *sure 0.7*: +0.001 / -0.009). Its stated refuter (every gate below *current* on both dev splits) is missed only because *sure 0.9* and *both* rename (almost) nothing; fixed < broken wherever a gate renames.
+- **Prediction 2 vacuous:** *both* (0.324 / 0.347) is not below *sure 0.7* (0.325 / 0.338), but it renames no object on dev: the two gates never open together.
+- **Decision:** no arm passed the dev rule; SAM 3's class stays and val is not run. With E134b: zero-shot SigLIP 2 over SAM 3's prompt list names worse than SAM 3, with or without context, and neither its confidence nor SAM 3's score finds the objects where it is right. Scoped: one model, one template, masked crops; a VLM is untested. Test stays unread.
+
+## E136a: a linear probe names objects from image features pooled over all their views, plan (issue #136, 16.12.)
+
+- **Why:** E134a: true names would raise Hypersim val pooled mIoU from 0.404 to 0.688, but no vote over SAM 3's classes (E134a) and no zero-shot SigLIP 2 naming, gated or not (E134b/c), moves *current* up. Zero-shot scores a crop against a text prompt; here a classifier is trained on our own objects instead. Idea from the DescripTok 3D demo Umut shared, which pools DINOv3 features onto 3D as LUDVIG does (Marrie et al., ICCV 2025): each linked object gets one feature vector, the area-weighted mean of image features over its pixels in all views.
+- **Objects:** as E134a (SAM 3 nyu40 t0.3 masks, linked as E17, `merge_touching` 0.3, `absorb_parts` 0.5:0.1); every arm keeps each object's pixels and changes only its class. Hypersim only: ScanNet++ has no train scenes prepared.
+- **Features** (one vector per object, cached per scene):
+  - *siglip*: SigLIP 2 so400m (E134b's checkpoint, revision dd658fa) image embedding of each SAM 3 mask's masked crop (E134b's *masked* crop), unit length, area-weighted mean over the object's masks in all views. The same crops as E134b, so learned vs zero-shot is the only change.
+  - *dino*: DINOv3 ViT-L/16 (`facebook/dinov3-vitl16-pretrain-lvd1689m`, revision ea8dc28, DINOv3 License; Siméoni et al. 2025, arXiv:2508.10104), last-layer patch tokens of each whole view resized from 378 x 504 to 384 x 512 (24 x 32 patches); each pixel takes its patch's token, and the object's vector is the mean over all its pixels in all views. ViT-L as the largest that runs on the 3080 at a few seconds per scene; the 7B is out of reach.
+- **Target:** the class of the object's main true object (E134a's *oracle*). Objects over no true object do not train. The probe's classes are those that occur as a target in its training scenes, so like the oracle it may name otherprop / otherfurniture / otherstructure, which SAM 3 has no prompt for.
+- **Probe:** multinomial logistic regression on standardized features (train mean and deviation), full-batch L-BFGS on CPU, each object weighted by its pixel count (mIoU counts points, so a wrong large object costs more), weights normalized to mean 1, plus lambda ||W||^2. lambda in {1e-4, 1e-3, 1e-2, 1e-1} is chosen by area-weighted accuracy on held-out train scenes (every 5th of the 153 train + train_extra scenes), then refit on all 153. Fixed before the run, not tuned on dev.
+- **Arms:** *current* and *oracle* as E134a; *siglip*, *dino*; *siglip+sam*, *dino+sam*: the same probe with SAM 3's class of the object (E134a's *current*) appended as a one-hot.
+- **Ladder** (docs/experiments.md): rung 1, each probe trained and scored on ai_006_007 alone (lambda 1e-4) reaches the oracle's per-scene mIoU there (0.622) within 0.01; rung 2, trained and scored on dev (3 scenes) reaches dev's oracle pooled mIoU (0.569) within 0.01. Only then the 153 train scenes.
+- **Read:** pooled mIoU decides; per-scene mIoU, PQ, PQ things, AP, E130f's reader, objects renamed, naming accuracy and fixed / broken renames next to it, as E134c. Seconds per scene for each feature extractor, peak GPU memory.
+- **Splits:** train (40) + train_extra (113) fit the probe; Hypersim dev (3) decides; val (11) checks the chosen arm; test stays unread. 3080 GPU. Feature extraction of the 153 train scenes is about 2 h (labelling about 45 s a scene), asked first. `experiments/scripts/e136a_pooled.py`.
+- **Code check:** *current* and *oracle* reproduce E134a's Hypersim pooled mIoU (dev 0.347 / 0.569, val 0.404 / 0.688).
+- **Predictions:**
+  1. The better probe names better than SAM 3: it raises Hypersim val pooled mIoU by at least 0.02 over *current* (0.404). Refuted if it is below *current*.
+  2. Adding SAM 3's class does not hurt: each *+sam* arm is within 0.01 of its probe or better on dev pooled mIoU. Refuted if it is lower by more than 0.01.
+- **Decision rule:** an arm replaces *current* if on dev it gains at least 0.01 pooled mIoU and loses at most 0.01 PQ; val checks it before the default changes.
+
+## E136a: result -> a probe on pooled DINOv3 features with SAM 3's class raises Hypersim val pooled mIoU from 0.404 to 0.523; both predictions hold (16.12.)
+
+- Run at 49daf12 on the 3080 (`jobs_e136a.sh`: `e136a_pooled.py extract` on train + train_extra + val, then `score --train=<153 train scenes>` on dev and on val). Extraction 77 min for 164 scenes (21-36 s a scene, mostly E134a's labelling; DINOv3 under 1 s, SigLIP a few s), peak 3.9 GB GPU; scoring dev 5 min, val 11 min, CPU. The first try stopped at train scene ai_003_001: SAM 3 found no mask in any of its 20 views, so it has no objects and is now skipped (152 train scenes fit the probes, 8 of them cached at 42488d1 by identical extraction code). Code check holds: *current* and *oracle* reproduce E134a (dev 0.347 / 0.569, val 0.404 / 0.688). Figure: `experiments/figures/e136a_pooled.jpg` (each arm minus *current*, bars pooled mIoU, dots scenes).
+- **Ladder:** rung 1 (fit and scored on ai_006_007, lambda 1e-4): all four probes 0.622 = oracle 0.622 (current 0.377). Rung 2 (fit and scored on dev): 0.617-0.618 against the oracle's 0.569. The probes pass the oracle because they also rename objects over no true object (their main pixels have no valid ground truth), which the oracle leaves as SAM 3 named them; such objects still cover some scored points. So the oracle is not an upper bound for those objects (val ai_005_005: *dino* 0.515, oracle 0.489).
+- **Lambda** (area-weighted accuracy on every 5th train scene, fit on the others): 1e-2 for all four probes; held-out accuracy *siglip* 0.806, *siglip+sam* 0.836, *dino* 0.867, *dino+sam* 0.870. 38 classes occur as targets in train.
+- **Pooled mIoU** (PQ; objects renamed against *current*; of those over a true object, renames made right / made wrong; naming accuracy = share of objects over a true object named as it):
+
+  | | Hypersim dev (3) | Hypersim val (11) |
+  |---|---|---|
+  | current | 0.347 (PQ 0.373; 0; acc 0.708) | 0.404 (PQ 0.336; 0; acc 0.666) |
+  | siglip | 0.397 (0.371; 56; 6 / 20; 0.575) | 0.441 (0.335; 264; 45 / 75; 0.592) |
+  | siglip+sam | 0.436 (0.399; 44; 7 / 12; 0.660) | 0.490 (0.366; 221; 43 / 51; 0.646) |
+  | dino | 0.446 (0.398; 48; 19 / 7; 0.821) | 0.508 (0.390; 243; 70 / 64; 0.681) |
+  | dino+sam | **0.465** (0.410; 40; 15 / 6; 0.792) | **0.523** (0.398; 230; 68 / 60; 0.686) |
+  | oracle | 0.569 (0.543; 31; 31 / 0; 1.000) | 0.688 (0.547; 135; 135 / 0; 1.000) |
+
+- **Per scene** (*dino+sam* minus *current*, per-scene mIoU): dev +0.045 mean, 2 of 3 up (ai_044_001, the hotel lobby, -0.014); val +0.101 mean (sd 0.107), 8 of 11 up, from -0.100 (ai_031_004, the courtyard) to +0.231 (ai_050_002). *dino*: val +0.097, 8 of 11 up. The SigLIP probes are mixed per scene (val 6 and 7 of 11 up).
+- **Prediction 1 holds:** the better probe (*dino+sam*) raises val pooled mIoU by 0.119 (0.404 -> 0.523), well over the 0.02 asked; it closes 42% of the gap to the oracle. All four probes are above *current* on both splits.
+- **Prediction 2 holds:** SAM 3's class helps both probes on dev, *siglip* +0.039 and *dino* +0.019 pooled mIoU, and on val (+0.049, +0.015).
+- **Reading:** learned beats zero-shot on the same crops: the SigLIP 2 probe gains +0.037 on val where E134b's zero-shot *masked* lost 0.116 on Hypersim dev. DINOv3's patch features name better than SigLIP 2's crop embeddings (+0.067 val), and SAM 3's class adds a little to either. Naming accuracy moves much less than mIoU (val 0.666 -> 0.686, renames right / wrong 68 / 60): the probe is fit area-weighted, so it gets the large objects right and the small ones about as often wrong as before. PQ rises with mIoU (+0.037 dev, +0.062 val), and the reader's strict score with it (val 37.4 -> 49.9).
+- **Decision:** *dino+sam* passes the dev rule (+0.118 pooled mIoU, PQ +0.037) and is the best arm on dev; val confirms it. It becomes the candidate default naming for Hypersim. Not yet: the ScanNet++ check (needs train scenes there), and 3 of 11 val scenes still lose (up to -0.100). Test stays unread. Scoped: one probe (linear), one pooling (area-weighted mean), one layer (DINOv3 ViT-L/16 last), lambda from a 4-value grid.
+
 ## E131a: ResDBA on ScanNet++, real captures with laser-scan GT, plan (issue #131, 16.12.)
 
 - **Why:** every ResDBA number so far is on synthetic rooms (Hypersim, SAGE, HiRoom, NRGBD). E130d (Mircea) prepared ScanNet++'s 50 nvs_sem_val scenes with Deja View K16 caches and a dev 5 / val 20 / test 25 split; none has a ResDBA output.
