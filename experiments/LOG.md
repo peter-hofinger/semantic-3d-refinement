@@ -12745,3 +12745,10 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **`low_vram` is the one to use:** 2.6 times faster at 20 views, within 0.05 cm on dev and val. It was an arm, but not the predicted winner. `src/backbone/loopmap.py` stays on the old release: it runs at 512 x 384, which was not measured.
 - The new release holds 1.9 GB of weights instead of 4.6 GB.
 - `off` was not scored on all pixels: the job gave way to another GPU user at 03:47; the sampled scores of dev match the old release's within 0.03 cm.
+
+### E128: the 27 fresh scenes, before the run (17.12., 06:35)
+- **Why now:** Peter decided to read them before the method is released. Two arms, the 60 s method and the frozen *fine_32*, all pixels, 20 views, both backbones. Nothing is chosen between or tuned afterwards.
+- **What is already known of them:** E102af's H21 scored the backbones and the 60 s method there (Déjà View 11.880 / 3.838 and 10.850 / 3.478 cm, LoopMap 7.931 / 2.713 and 7.912 / 2.793). Déjà View fails on ai_024_017 (99 cm) and ai_046_004 (97 cm), which dominate any mean. So the change is reported on all 27 scenes and, fixed here in advance, on the scenes where the backbone alone is below 50 cm. *fine_32* was never run there.
+- **Prediction, from the 26 scenes of dev, train and val** (change +0.208 ± 0.093 cm on Déjà View, +0.145 ± 0.056 on LoopMap; paired log gap +7.4 ± 1.7 % and +3.9 ± 1.3 %): below 50 cm, *fine_32* is worse than the 60 s method by 0.05 to 0.35 cm in the mean on Déjà View and by 0.03 to 0.25 on LoopMap, and it beats no refinement on at least 20 of 27 scenes on Déjà View.
+- **What would refute it:** a change outside these ranges, or fewer than 20 scenes better than no refinement. If the mean change is at most 0.10 cm on both backbones, val's loss was bad luck and *fine_32* may replace the 60 s method; if not, val's loss is confirmed and *fine_32* is a faster trade-off, not a successor.
+- **Check of the harness:** the 60 s method must reproduce H21 within 0.02 cm in the median.
