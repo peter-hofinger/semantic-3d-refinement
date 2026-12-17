@@ -92,17 +92,18 @@ def frames(views: Views, scene: str) -> np.ndarray:
     return np.stack(out)
 
 
-def living_room(count: int) -> Views:
-    """`count` views spread evenly over the living room's 100 frames."""
-    path = Path(f"runs/e128/views/ai_010_007_{count}.npz")
+def trajectory(count: int, scene: str = "ai_010_007") -> tuple[Views, GroundTruth]:
+    """`count` views spread evenly over a scene's camera path, by default all 100."""
+    path = Path(f"runs/e128/views/{scene}_{count}.npz")
+    truth_path = path.with_name(f"gt_{path.name}")
     if not path.is_file():
         cfg = load_config(Path("configs/hypersim.yaml"))
-        raw = HypersimScene(cfg.data_root, cfg.metadata_root, "ai_010_007", "cam_00")
+        raw = HypersimScene(cfg.data_root, cfg.metadata_root, scene, "cam_00")
         views, truth = build(raw, replace(cfg.prepare, num_frames=count))
         path.parent.mkdir(parents=True, exist_ok=True)
         views.save(path)
-        truth.save(path.with_name(f"gt_{path.name}"))
-    return Views.load(path)
+        truth.save(truth_path)
+    return Views.load(path), GroundTruth.load(truth_path)
 
 
 def folders(split: str) -> list[Path]:

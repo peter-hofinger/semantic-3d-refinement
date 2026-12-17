@@ -20,7 +20,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F  # noqa: N812 - the usual name
 
-from experiments.scripts.e128_common import STEM, folders, frames, living_room
+from experiments.scripts.e128_common import STEM, folders, frames, trajectory
 from experiments.scripts.e128_helpers import scorer
 
 from experiments.scripts.e102af_train import rig_of  # isort: skip
@@ -70,7 +70,7 @@ def bench(arm: str) -> dict:
     torch.cuda.synchronize()
     log["first call s"] = time.perf_counter() - begin
     for count in COUNTS:
-        images = frames(living_room(count), "ai_010_007")
+        images = frames(trajectory(count)[0], "ai_010_007")
         seconds = []
         torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()

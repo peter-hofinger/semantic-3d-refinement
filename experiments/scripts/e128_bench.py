@@ -1,11 +1,13 @@
 """E128a and the latency of every later arm: cold, on-the-fly seconds and peak memory.
 
-The living room's 100-frame trajectory, 10 to 40 views. Images are uint8 arrays in memory,
-weights are on the GPU, kernels are warm from another scene (the bedroom); nothing is read
-from disk and nothing survives between repeats. Every stage ends in a GPU synchronization.
-Two totals: `ResDBA` (everything after the backbone) and `Backbone + ResDBA`.
+Views spread over a scene's camera path, up to all of its 100 frames. Images are uint8
+arrays in memory, weights are on the GPU, kernels are warm from four views of the bedroom;
+nothing is read from disk and nothing survives between repeats. Every stage ends in a GPU
+synchronization. Two totals: `ResDBA` (everything after the backbone) and `Backbone +
+ResDBA`. Deja View decodes `DECODE` views at a time, or 100 do not fit in 10 GB. The last
+repeat's depth is scored, so that a fast run is known to be a working one.
 
-`uv run python -m experiments.scripts.e128_bench <arm> [views ...]`
+`uv run python -m experiments.scripts.e128_bench <arm> <scene> [views ...]`
 """
 
 import json
@@ -25,22 +27,22 @@ from experiments.scripts.e128_common import (
     SceneMatcher,
     chosen_pairs,
     lattice,
-    living_room,
     matched,
     refined,
     roma,
     shared,
     similarity,
+    trajectory,
 )
 
 from experiments.scripts.e102af_train import rig_of  # isort: skip
-from experiments.scripts.e128_helpers import Arm, arms, fast_rig, sharp_prior
+from experiments.scripts.e128_helpers import Arm, arms, fast_rig, scorer, sharp_prior
 from src.backbone.dejaview import DejaViewBackbone
 from src.loaders import Views
 
 OUT = Path("runs/e128/bench")
 T = TypeVar("T")
-COUNTS, REPEATS = (10, 20, 30, 40), 3
+COUNTS, REPEATS, DECODE = (10, 20, 30, 40, 60, 80, 100), 3, 8
 WARM = Path("data/processed/hypersim/ai_006_007_cam_00/views_n4of20_uniform_504.npz")
 
 
@@ -66,8 +68,8 @@ class Clock:
 
 def once(
     arm: Arm, views: Views, backbone: DejaViewBackbone, prior: Callable | None
-) -> Clock:
-    """One cold run from images in memory to refined depth in memory."""
+) -> tuple[Clock, dict[str, tuple[Cameras, torch.Tensor]]]:
+    """One cold run from images to refined depth in memory, and what there is to score."""
     clock = Clock()
     geometry = clock("backbone", backbone.predict, views)
     if arm.matcher == "pairwise":
@@ -75,6 +77,7 @@ def once(
     else:
         depth, k, pose = clock("backbone cameras", fast_rig, geometry)
         cameras = Cameras(k, pose)
+    out = {"backbone": (cameras, depth)}
     cameras, depth = shared(cameras), depth.float()
     images = clock(
         "upload", lambda: torch.from_numpy(views.images).cuda().float() / 255
@@ -99,17 +102,20 @@ def once(
         far = far.clamp_min(1e-3)
     elif arm.snap.startswith("anything"):
         far = clock("edge prior", lambda: sharp_prior(prior(images), depth))
-    clock("solve and snap", refined, arm, images, depth, cameras, found, far)
+    out["refined"] = clock(
+        "solve and snap", refined, arm, images, depth, cameras, found, far
+    )[:2]
     clock.seconds["pairs"], clock.seconds["matches"] = len(pairs), len(found)
-    return clock
+    return clock, out
 
 
 def main() -> None:
-    """Time one arm at every view count and print the medians."""
-    name, *counts = sys.argv[1:]
+    """Time one arm on one scene at every view count and print the medians."""
+    name, scene, *counts = sys.argv[1:]
+    path = OUT / f"{name}_{scene}.json"
     arm = arms(Path("configs/e128.yaml"), [name])[name]
     OUT.mkdir(parents=True, exist_ok=True)
-    backbone = DejaViewBackbone()
+    backbone = DejaViewBackbone(decode_views=DECODE)
     lattice_on = arm.matcher == "scene"
     roma()
     lattice(on=lattice_on)
@@ -126,15 +132,18 @@ def main() -> None:
         "weights GB": torch.cuda.memory_allocated() / 1e9,
     }
     for count in [int(c) for c in counts] or COUNTS:
-        views, runs = living_room(count), []
+        (views, truth), runs = trajectory(count, scene), []
         torch.cuda.empty_cache()
         try:
-            runs = [once(arm, views, backbone, prior) for _ in range(REPEATS)]
+            for _ in range(REPEATS):
+                clock, out = once(arm, views, backbone, prior)
+                runs.append(clock)
         except torch.OutOfMemoryError as error:
             log[count] = {"out of memory": str(error)[:120]}
             torch.cuda.empty_cache()
             print(name, count, log[count], flush=True)
             continue
+        score = scorer(views, truth)
         stages = {
             s: float(np.median([r.seconds[s] for r in runs])) for s in runs[0].seconds
         }
@@ -150,10 +159,11 @@ def main() -> None:
             "ResDBA s": float(np.median(totals[0])),
             "Backbone + ResDBA s": float(np.median(totals[1])),
             "runs s": totals,
+            "chamfer cm": {k: score(*v) for k, v in out.items()},
         }
         print(name, count, json.dumps(log[count]), flush=True)
-        (OUT / f"{name}.json").write_text(json.dumps(log, indent=1))
-    (OUT / f"{name}.json").write_text(json.dumps(log, indent=1))
+        path.write_text(json.dumps(log, indent=1))
+    path.write_text(json.dumps(log, indent=1))
 
 
 if __name__ == "__main__":
