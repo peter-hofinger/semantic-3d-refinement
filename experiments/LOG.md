@@ -12744,3 +12744,4 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **`auto` fails its speed clause** (1.25 times faster at 20 views, predicted 1.5; 3.6 times at 40 against `off`, the old release has no memory there) and holds the accuracy one, so by the rule it does not become the default. **`sparse` changes the means by more than 0.05, as predicted.**
 - **`low_vram` is the one to use:** 2.6 times faster at 20 views, within 0.05 cm on dev and val. It was an arm, but not the predicted winner. `src/backbone/loopmap.py` stays on the old release: it runs at 512 x 384, which was not measured.
 - The new release holds 1.9 GB of weights instead of 4.6 GB.
+- `off` was not scored on all pixels: the job gave way to another GPU user at 03:47; the sampled scores of dev match the old release's within 0.03 cm.
