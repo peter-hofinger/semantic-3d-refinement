@@ -12716,3 +12716,16 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Each stage alone breaks the bar of 0.05 cm on one backbone, and the sum breaks 0.10.** My prediction that the neighbors cost the most is refuted: on Déjà View the three single changes add up to +0.209, the remaining +0.167 is the coarse solver with its sparser matches, or an interaction. ai_009_009 alone gives 2.27 of the summed 4.13.
 - **Hypothesis, before the run, on dev and train only:** the coarse solver is what fails when the start is bad. The closest scene there is ai_044_001, where it also loses the most (+0.51). *fine_pixel* (per-pixel solver, matches every 2 px, 10 x 30) should win back at least 0.10 cm there on Déjà View; *fine_it10* (10 exact steps instead of 4) and *fine_k12* (12 neighbors) test whether steps or pairs do.
 - **Rule:** an arm replaces *fine_32* if it lowers the change by at least 0.03 cm in the mean of both backbones, both in the mean and in the median over the 15 scenes, and stays under 15 s at 20 views. Otherwise *fine_32* stays. Only a replacement is scored on val again.
+- **Result (dev and train, 15 scenes, change against the 60 s method, mean / median cm; ai_044_001 on Déjà View; cold seconds for ResDBA at 20 views):**
+
+  | arm | Déjà View | LoopMap | ai_044_001 | s |
+  |---|---|---|---|---|
+  | *fine_32* | +0.084 / +0.075 | +0.124 / +0.046 | +0.51 | 8.0 |
+  | *fine_pixel* | +0.041 / +0.047 | +0.120 / +0.063 | +0.35 | 13.3, no memory for 30 views |
+  | *fine_it10* | +0.081 / +0.074 | +0.166 / +0.046 | +0.50 | |
+  | *fine_k12* | +0.072 / +0.077 | +0.112 / +0.049 | +0.47 | 10.7 |
+  | *fine_s4* | +0.092 / +0.096 | +0.107 / +0.045 | +0.52 | |
+
+  **The hypothesis holds on its scene** (the per-pixel solver wins back 0.16 cm, bar 0.10): a coarse correction is too stiff where the start is bad. More steps and more pairs do not help. **By the rule nothing replaces *fine_32*:** *fine_pixel* gains 0.024 cm in the mean of both backbones and 0.006 in the median (bar 0.03 in both).
+- **Pareto point, paused here as the plan asks:** 7.3 times faster at 20 views, beyond the bar of 0.10 cm on val. The 27 fresh scenes stay unread until the trade-off is decided.
+- **E128a, cold baseline on the living room (median of 3, images in memory, weights loaded; ResDBA / with Déjà View):** the 60 s method takes 16.6 / 17.4 s at 10 views and 58.4 / 60.2 s at 20, and runs out of memory at 30 and 40. *fine_32* takes 3.6 / 4.1, 8.0 / 9.3, 12.2 / 14.3 and 16.2 / 19.5 s at 10, 20, 30 and 40 views. Exponent from 10 to 20 views 1.81 against 1.15; from 10 to 40 views *fine_32* has 1.08. Peak of ResDBA's stages 4.6, 4.9, 5.3 and 5.6 GB, of which 2.3 GB are weights: the plan's 2 to 4 GB are missed.
