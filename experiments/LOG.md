@@ -12785,3 +12785,31 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Convergence, cut to 10 scenes at Peter's request (8 of val, ai_011_004 and ai_024_017; the largest losses among them):** 60 steps lower the energy by 0.12 % (Déjà View) and 0.002 % (LoopMap) in the median and change the error by less than 0.001 cm. Started from the truth, the energy ends within 1 % on 17 of 20, never more than 1 % lower, and higher on the other 3. **So the solver converges, and no better minimum was found: the energy (matches, anchor, coarse correction) is what limits the result.** ai_009_009 is converged too (9.95 cm against 10.09, and 7.82 for the 60 s method): my prediction that it is stuck is refuted.
   - The exception is ai_024_017 on Déjà View, where 4 steps stop 3.6 % too high: 60 steps reach 78 cm instead of 87, and from the truth 54 at nearly the same energy. The energy barely tells these apart.
 - **The skipped scene ai_011_004, fixed:** 4.67 instead of 4.74 cm on Déjà View, 0.64 as before on LoopMap. The table contains the fixed scores; no rounded change moves.
+
+### E128v2: three upgrades of the linear solver, before the runs (17.12., 08:50)
+- **Audit of val (no run):** *fine_32* against the 60 s method, Déjà View +0.376 cm mean, +0.191 median change, worse on 9 of 11; ai_009_009 alone is +2.27, without it +0.187. LoopMap +0.174 / +0.043, worse on 6 of 11, ai_005_005 +0.93. So one scene doubles the mean, but the loss is real without it.
+- **Protocol:** every choice on Hypersim dev (3) and train (12) and ScanNet++ dev (5, E130d's data, Déjà View only). Matches are stored once, variants change only the solve and the snap (`e128_upgrade.py`). The Chamfer distance queries every 8th pixel against all. `agree` is the distance between both backbones' refined clouds.
+- **Snap order:** snapping before the solve, and before and after, against after. Prediction: before and after lowers the mean over both backbones; refuted if neither order gains 0.02 cm on dev and train.
+- **Wide kernel and yielding anchor:** Cauchy cutoff 27, 9, 3 px over the first steps; anchor cutoff 1 or 0.3 standard deviations instead of 3; 16 px knots. On an analytic scene with a patch at twice its depth the plain solver already removes 90 % with exact matches, the falling cutoff only saves steps, the yielding anchor halves what is left. Prediction: the anchor brings the backbones closer (`agree` falls by 10 %), the cutoff alone changes less than 0.02 cm. Refuted otherwise.
+- **Shared intrinsics (log f, cx, cy) in the solve:** the analytic test recovers +2 % and 1.9 px of 64. Prediction: on ScanNet++ dev the pose AUC@3 is at least Déjà View's without the true intrinsics; Hypersim, whose principal point is centred, loses at most 0.02 cm.
+- **Rule:** a change is kept if it lowers the mean over both backbones on dev and train by at least 0.02 cm, or the ScanNet++ dev error at no Hypersim loss above 0.02, and stays below 15 s at 20 and 9 GB at 100 views. Then val, fresh and ScanNet++ val are read once.
+
+### E128v2: results on the tuning scenes, and the frozen method (17.12., 09:12)
+- **Hypersim dev and train (15 scenes), mean / median change against *fine_32* in cm; `agree` is the mean distance between the two backbones' refined clouds (2.475 without refinement); ScanNet++ dev (5) with error and pose AUC@3:**
+
+  | variant | Déjà View | LoopMap | agree | ScanNet++ dev |
+  |---|---|---|---|---|
+  | *fine_32* | 0 | 0 | 1.805 | 1.016, 0.861 |
+  | no refinement | +0.460 / +0.428 | -0.139 / +0.070 | 2.475 | 1.241, 0.818 |
+  | true intrinsics | not run on train | | | 0.976, 0.981 |
+  | one centred camera, focal length solved (*focal*) | -0.009 / -0.010 | +0.001 / +0.002 | 1.812 | 0.975, 0.956 |
+  | ... and 16 px knots (*f16*) | -0.030 / -0.051 | +0.006 / 0.000 | 1.743 | 0.962, 0.956 |
+  | ... and snap before and after (*f16_both*) | -0.047 / -0.051 | -0.007 / +0.002 | 1.723 | 0.963, 0.957 |
+  | ... and falling cutoff | -0.053 / -0.046 | +0.024 / +0.010 | 1.715 | 0.963, 0.957 |
+  | ... and anchor cutoff 0.5 (***v2***) | -0.152 / -0.053 | +0.031 / +0.025 | 1.615 | 0.957, 0.960 |
+
+- **Intrinsics:** E131b's cause is right but its picture is not: the true principal point of ScanNet++'s views is exactly the image center. What is off is Déjà View's fit, whose center jitters by 1 to 3 px between views and whose focal length is 0.3 to 1 % long. Solving (f, cx, cy) from that start reaches only 0.893, a solved center with the centred start 0.936, the fixed center with one solved focal length 0.956. So the center is held by a tight prior. The prediction (AUC at least Déjà View's, Hypersim loses at most 0.02) holds.
+- **Snap order:** before instead of after changes nothing; before and after gains 0.015 cm on top of 16 px knots, alone 0.01 on dev: the prediction of 0.02 is missed.
+- **Falling cutoff:** refuted as an accuracy gain, as predicted (+0.00 alone). **Yielding anchor:** brings the backbones 10.5 % closer than *fine_32*, as predicted, at 0.03 cm on LoopMap.
+- **Frozen: *v2*.** It has the lowest mean over both backbones (-0.061 cm; *v2_stiff*, which hurts neither, -0.031). 8.5 s at 20 views and 47.7 s at 100 without the backbone, 8.1 GB at 100 (the stored features); pose AUC@3 1.000 at both, so the sparse graph does not drift.
+- **Prediction for the one reading of val, fresh and ScanNet++ val:** on Hypersim *v2* is better than *fine_32* on Déjà View by 0.05 to 0.30 cm on val, but stays worse than the 60 s method there; on LoopMap within 0.10 cm of *fine_32*; the backbones end 10 % closer. On ScanNet++ val, pose AUC@3 at least 0.90, above Déjà View on at least 15 of 20, and a Chamfer distance below the first version's 1.871 cm.

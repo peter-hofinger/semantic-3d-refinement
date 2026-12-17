@@ -30,14 +30,15 @@ from experiments.scripts.e128_common import (
     matched,
     refined,
     roma,
-    shared,
     similarity,
+    start_cameras,
     trajectory,
 )
 
 from experiments.scripts.e102af_train import rig_of  # isort: skip
 from experiments.scripts.e128_helpers import Arm, arms, fast_rig, scorer, sharp_prior
 from src.backbone.dejaview import DejaViewBackbone
+from src.evaluation.labeled import pose_auc
 from src.loaders import Views
 
 OUT = Path("runs/e128/bench")
@@ -78,7 +79,7 @@ def once(
         depth, k, pose = clock("backbone cameras", fast_rig, geometry)
         cameras = Cameras(k, pose)
     out = {"backbone": (cameras, depth)}
-    cameras, depth = shared(cameras), depth.float()
+    cameras, depth = start_cameras(arm, cameras, depth.shape[1:]), depth.float()
     images = clock(
         "upload", lambda: torch.from_numpy(views.images).cuda().float() / 255
     )
@@ -107,6 +108,12 @@ def once(
     )[:2]
     clock.seconds["pairs"], clock.seconds["matches"] = len(pairs), len(found)
     return clock, out
+
+
+def auc(cameras: Cameras, views: Views) -> float:
+    """Pose AUC at 3 degrees."""
+    poses = torch.linalg.inv(cameras.world_to_cam.double()).cpu().numpy()
+    return pose_auc(poses, views.cam_to_world)["pose_auc_3"]
 
 
 def main() -> None:
@@ -160,6 +167,7 @@ def main() -> None:
             "Backbone + ResDBA s": float(np.median(totals[1])),
             "runs s": totals,
             "chamfer cm": {k: score(*v) for k, v in out.items()},
+            "pose AUC@3": {k: auc(c, views) for k, (c, _) in out.items()},
         }
         print(name, count, json.dumps(log[count]), flush=True)
         path.write_text(json.dumps(log, indent=1))

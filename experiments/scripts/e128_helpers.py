@@ -41,8 +41,10 @@ class Arm:
     grid: int = 16
     match_weight: float = 1.0
     snap: str = "depthpro"
-    snap_first: bool = False
+    snap_first: bool = False  # snap the input too
+    snap_last: bool = True
     edge_matches: bool = True  # keep matches that start on a depth ramp
+    camera: str = "focal"  # shared by all views: the focal length, or center as well
     cfg: tuple = ()  # further (name, value) pairs of the solver's settings
 
     @classmethod
@@ -50,6 +52,14 @@ class Arm:
         """Build an arm from its YAML mapping."""
         extra = tuple(sorted(values.get("cfg", {}).items()))
         return cls(**{**values, "cfg": extra})
+
+
+def one_camera(k: torch.Tensor, height: int, width: int) -> torch.Tensor:
+    """Median focal lengths of `(V, 3, 3)` and the image center, for every view."""
+    out = k.clone()
+    out[:, 0, 0], out[:, 1, 1] = k[:, 0, 0].median(), k[:, 1, 1].median()
+    out[:, 0, 2], out[:, 1, 2] = (width - 1) / 2, (height - 1) / 2
+    return out
 
 
 def arms(path: Path, names: list[str]) -> dict[str, Arm]:

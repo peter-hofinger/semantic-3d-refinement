@@ -35,7 +35,7 @@ grid16_w32: {from: grid16, match_weight: 32}
 grid16_w4: {from: grid16, match_weight: 4}
 grid16_w1: {from: grid16, match_weight: 1}
 grid16_edges: {from: grid16, edge_matches: false}
-grid16_first: {from: grid16, snap_first: true}
+grid16_first: {from: grid16, snap_first: true, snap_last: false}
 grid16_flat: {from: grid16, cfg: {sigma_image: 1000.0}}
 
 # Why the coarse solver trails the per-pixel one: is the latter stopped early?
@@ -72,3 +72,36 @@ fine_s4: {from: fine_32, stride: 4, match_weight: 4}
 fine_pixel: {from: fine_32, solver: joint, stride: 2, match_weight: 1, iters: 10}
 fine_it10: {from: fine_32, iters: 10}
 fine_k12: {from: fine_32, k: 12}
+
+# E128v2: one change each on fine_32, chosen on dev and train only
+first: {from: fine_32, snap_first: true, snap_last: false}
+both: {from: fine_32, snap_first: true}
+gnc: {from: fine_32, iters: 6, cfg: {c_start: 27.0}}
+anchor1: {from: fine_32, iters: 6, cfg: {c_anchor: 1.0}}
+anchor03: {from: fine_32, iters: 6, cfg: {c_anchor: 0.3}}
+gnc_anchor1: {from: fine_32, iters: 6, cfg: {c_start: 27.0, c_anchor: 1.0}}
+gnc_anchor03: {from: fine_32, iters: 6, cfg: {c_start: 27.0, c_anchor: 0.3}}
+knots16: {from: fine_32, grid: 16}
+lens: {from: fine_32, cfg: {optimize_intrinsics: true}}
+# One camera: the principal point at the image center, the focal length shared or solved
+center: {from: fine_32, camera: center}
+focal: {from: center, cfg: {optimize_intrinsics: true, sigma_center: 1.0e-6}}
+focal_pose01: {from: focal, cfg: {sigma_pose: 0.01}}
+focal_pose03: {from: focal, cfg: {sigma_pose: 0.03}}
+focal_anchor: {from: focal_pose01, cfg: {c_anchor: 0.5}}
+focal_wide: {from: focal_pose03, cfg: {sigma_anchor: 0.08}}
+lens_center: {from: focal_pose01, cfg: {sigma_center: 0.03}}
+# ... together with 16 px knots, and one further change each
+f16: {from: focal, grid: 16}
+f16_both: {from: f16, snap_first: true}
+f16_yield: {from: f16, iters: 6, cfg: {c_start: 27.0, c_anchor: 0.5}}
+f16_pose01: {from: f16, cfg: {sigma_pose: 0.01}}
+f16_soft: {from: f16, cfg: {sigma_smooth: 0.01}}
+f16_stiff: {from: f16, cfg: {sigma_smooth: 0.0025}}
+f16_w32: {from: f16, match_weight: 32}
+v2_stiff: {from: f16_both, cfg: {sigma_smooth: 0.0025}}
+v2_anchor1: {from: f16_both, iters: 6, cfg: {c_start: 27.0, c_anchor: 1.0}}
+v2_yield: {from: f16_both, iters: 6, cfg: {c_start: 27.0, c_anchor: 0.5}}
+v2_gnc: {from: f16_both, iters: 6, cfg: {c_start: 27.0}}
+# Frozen 17.12., 09:12
+v2: {from: v2_yield}

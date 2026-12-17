@@ -37,7 +37,7 @@ from experiments.scripts.e102af_resolution import match as match_all
 from experiments.scripts.e102af_selfcal import shared
 from experiments.scripts.e102af_train import SCENES as CALIBRATION
 from experiments.scripts.e102af_train import STEM, rig_of
-from experiments.scripts.e128_helpers import Arm, scorer
+from experiments.scripts.e128_helpers import Arm, one_camera, scorer
 from src.geometry import Geometry
 from src.loaders import Views
 from src.loaders.ground_truth import GroundTruth
@@ -60,13 +60,22 @@ BLACK = "ai_003_001"  # all its images are black (E102ag)
 def settings(arm: Arm) -> JointConfig:
     """Return the solver's settings of an arm."""
     return JointConfig(
-        sigma_pose=0.003,
-        stride=arm.stride,
-        grid=arm.grid,
-        match_weight=arm.match_weight,
-        gn_iters=arm.iters,
-        **dict(arm.cfg),
+        **{
+            "sigma_pose": 0.003,
+            "stride": arm.stride,
+            "grid": arm.grid,
+            "match_weight": arm.match_weight,
+            "gn_iters": arm.iters,
+            **dict(arm.cfg),
+        }
     )
+
+
+def start_cameras(arm: Arm, cameras: Cameras, size: tuple[int, int]) -> Cameras:
+    """Share the focal lengths, and with `center` the whole camera, between the views."""
+    if arm.camera == "center":
+        return replace(cameras, k=one_camera(cameras.k, *size))
+    return shared(cameras)
 
 
 @dataclass(frozen=True)
@@ -243,7 +252,7 @@ def refined(
     else:
         result = grid_bundle_adjust(images, cameras, depth, matches, cfg)
         cams, d, energy = result.cameras, result.depth, list(result.energy)
-    return cams, d if arm.snap_first else snap(d), energy
+    return cams, snap(d) if arm.snap_last else d, energy
 
 
 class DepthAnything:
