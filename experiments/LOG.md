@@ -12583,3 +12583,64 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Prediction 2 holds:** SAM 3's class helps both probes on dev, *siglip* +0.039 and *dino* +0.019 pooled mIoU, and on val (+0.049, +0.015).
 - **Reading:** learned beats zero-shot on the same crops: the SigLIP 2 probe gains +0.037 on val where E134b's zero-shot *masked* lost 0.116 on Hypersim dev. DINOv3's patch features name better than SigLIP 2's crop embeddings (+0.067 val), and SAM 3's class adds a little to either. Naming accuracy moves much less than mIoU (val 0.666 -> 0.686, renames right / wrong 68 / 60): the probe is fit area-weighted, so it gets the large objects right and the small ones about as often wrong as before. PQ rises with mIoU (+0.037 dev, +0.062 val), and the reader's strict score with it (val 37.4 -> 49.9).
 - **Decision:** *dino+sam* passes the dev rule (+0.118 pooled mIoU, PQ +0.037) and is the best arm on dev; val confirms it. It becomes the candidate default naming for Hypersim. Not yet: the ScanNet++ check (needs train scenes there), and 3 of 11 val scenes still lose (up to -0.100). Test stays unread. Scoped: one probe (linear), one pooling (area-weighted mean), one layer (DINOv3 ViT-L/16 last), lambda from a 4-value grid.
+
+## E131a: ResDBA on ScanNet++, real captures with laser-scan GT, plan (issue #131, 16.12.)
+
+- **Why:** every ResDBA number so far is on synthetic rooms (Hypersim, SAGE, HiRoom, NRGBD). E130d (Mircea) prepared ScanNet++'s 50 nvs_sem_val scenes with Deja View K16 caches and a dev 5 / val 20 / test 25 split; none has a ResDBA output.
+- **Run:** `peter-hofinger/resdba` at 2343735 (`data/third_party/resdba`), default config, unchanged, on each scene's cached Deja View depth and pinhole cameras (`e131a_scannetpp_resdba.py`, 3080). Scored like `scene_eval`: one Sim(3) on the GT pixels, accuracy / completeness / Chamfer, precision / recall / F1 at 1, 2, 5, 10 cm, normal consistency, pose AUC@3/@30, and E102ai's object list read with the true labels on both sides, so only the geometry differs. ResDBA before the edge snap is scored too. dev decides nothing here (nothing is tuned); val is the test of the claim; test stays unread.
+- **Prediction:** on val, ResDBA's mean Chamfer is below Deja View's and lower on at least 14 of 20 scenes; F1@5cm and pose AUC@3 rise as on the synthetic sets. **Refuted if** the mean is not lower or fewer than 14 of 20 scenes improve.
+
+## E131a: result -> ResDBA's surface gain holds on real captures, its poses get worse; the prediction holds (16.12.)
+
+- Run at f56c2f4 on the 3080 (`~/pouya/jobs_e131a.sh`, dev then val): 52 min, 106 s per dev scene and 128 s per val scene for ResDBA, peak 11.6 GB RAM. Pre-flight on 7b6477cb95 first (Chamfer 1.42 -> 1.14). Per scene in `runs/e131a_{dev,val}.json`.
+- **Val, 20 scenes, Deja View -> ResDBA (better / worse scenes, two-sided sign test):**
+
+  | metric | Deja View | ResDBA | before edge snap | better / worse | p |
+  |---|---|---|---|---|---|
+  | Chamfer, cm | 2.094 | 1.871 | 1.881 | 16 / 4 | 0.012 |
+  | Chamfer median, cm | 1.410 | 1.249 | 1.238 | 15 / 5 | 0.041 |
+  | accuracy, cm | 2.748 | 2.299 | 2.319 | 18 / 2 | 0.0004 |
+  | completeness, cm | 1.439 | 1.442 | 1.444 | 11 / 9 | 0.82 |
+  | precision @5cm | 0.870 | 0.906 | 0.906 | 18 / 2 | 0.0004 |
+  | recall @5cm | 0.966 | 0.962 | 0.962 | 10 / 10 | 1 |
+  | F1 @5cm | 0.914 | 0.933 | 0.933 | 15 / 5 | 0.041 |
+  | normal consistency | 0.885 | 0.878 | 0.886 | 3 / 17 | 0.003 |
+  | pose AUC@3 | 0.826 | 0.696 | 0.696 | 2 / 18 | 0.0004 |
+  | pose AUC@30 | 0.979 | 0.961 | 0.961 | 2 / 18 | 0.0004 |
+  | object list, size | 0.657 | 0.697 | 0.705 | 14 / 3 | 0.013 |
+  | object list, distance | 0.649 | 0.656 | 0.664 | 14 / 6 | 0.12 |
+
+- Dev (5) agrees: Chamfer 1.460 -> 1.288 (5 / 0), F1 0.958 -> 0.971 (5 / 0), pose AUC@3 0.816 -> 0.600 (1 / 4).
+- **Prediction holds for the surface:** mean Chamfer lower, on 16 of 20 val scenes (bar 14). As on the synthetic sets the gain is accuracy and precision, recall and completeness stay. Largest loss: 99fa5c25e1, 4.10 -> 4.53 cm.
+- **Not as predicted: poses and normals.** Pose AUC@3 drops on 18 of 20 val scenes (it rose on Hypersim, SAGE, HiRoom and NRGBD). Stage 2 and 3 do not move poses, so this is Stage 1. Not checked yet; a guess to test: Deja View's intrinsics (centred principal point, its own focal) are wrong on real DSLR images and Stage 1 bends the poses to absorb them. The edge snap lowers normal consistency (0.886 before, 0.878 after, Deja View 0.885), consistent with its plane extrapolation at ramps.
+- **Object list (true labels on both sides, E102ai's reader, unmapped ScanNet++ classes):** sizes better on 14 of 20; count is 1.0 for both by construction.
+- Test stays unread.
+
+## E131b: are Deja View's intrinsics why ResDBA's poses get worse on ScanNet++? plan (issue #131, 16.12.)
+
+- **Why:** E131a: pose AUC@3 drops on 18 of 20 val scenes. Deja View's intrinsics are off on these real DSLR images (val: focal 0.3 to 1.6 % too long, principal point 3 to 18 px off on 504 x 336, as Deja View assumes it centred). ResDBA cannot change intrinsics, so Stage 1 may bend the poses to absorb them.
+- **Change:** the same run as E131a with `--true-k`: Deja View's depth and poses with the true intrinsics, for both the Deja View baseline and ResDBA's input. Nothing else changes.
+- **Prediction:** with the true intrinsics ResDBA's pose AUC@3 is not below Deja View's on most val scenes (at least 10 of 20 not worse). **Refuted if** it is still worse on 15 or more of 20; then the intrinsics are not the cause.
+
+## E131b: result -> the intrinsics are the cause; with the true ones ResDBA improves poses on 19 of 20 val scenes; the prediction holds (16.12.)
+
+- Run at d4389c1 on the 3080 (`~/pouya/jobs_e131b.sh`, dev then val, `--true-k`), 125 s per dev scene and 79 s per val scene (RoMa matches partly cached from E131a). Per scene in `runs/e131b_{dev,val}.json`.
+- **Val, 20 scenes, Deja View with true intrinsics -> ResDBA on it (better / worse scenes, two-sided sign test); E131a for comparison:**
+
+  | metric | E131a (Deja View's intrinsics) | E131b (true intrinsics) |
+  |---|---|---|
+  | Chamfer, cm | 2.094 -> 1.871, 16 / 4 | 1.903 -> 1.574, 16 / 4 (p 0.012) |
+  | accuracy, cm | 2.748 -> 2.299, 18 / 2 | 2.406 -> 1.900, 18 / 2 |
+  | completeness, cm | 1.439 -> 1.442, 11 / 9 | 1.401 -> 1.249, 15 / 5 (p 0.041) |
+  | precision @5cm | 0.870 -> 0.906, 18 / 2 | 0.898 -> 0.932, 17 / 3 |
+  | recall @5cm | 0.966 -> 0.962, 10 / 10 | 0.962 -> 0.970, 15 / 5 |
+  | F1 @5cm | 0.914 -> 0.933, 15 / 5 | 0.928 -> 0.950, 17 / 3 (p 0.003) |
+  | normal consistency | 0.885 -> 0.878, 3 / 17 | 0.888 -> 0.887, 10 / 10 |
+  | pose AUC@3 | 0.826 -> 0.696, 2 / 18 | 0.826 -> 0.957, 19 / 1 (p 4e-5) |
+  | pose AUC@30 | 0.979 -> 0.961, 2 / 18 | 0.979 -> 0.994, 19 / 1 |
+  | object list, size | 0.657 -> 0.697, 14 / 3 | 0.675 -> 0.711, 16 / 4 |
+
+- Dev agrees: pose AUC@3 0.816 -> 0.981 (5 / 0), Chamfer 1.231 -> 0.926 (5 / 0).
+- **Prediction holds:** with the true intrinsics ResDBA's poses are better than Deja View's on 19 of 20 val scenes (bar: at least 10 not worse). E131a's pose loss came from Deja View's intrinsics (centred principal point, focal 0.3 to 1.6 % long), which Stage 1 absorbed into the poses. The pose AUC of Deja View itself does not depend on its intrinsics (0.826 in both), as AUC uses the poses only.
+- **Correct intrinsics also turn recall and completeness into gains** (15 / 5 each, flat in E131a) and remove the normal-consistency loss (10 / 10). Chamfer of the full chain against plain Deja View: 2.094 -> 1.574 (18 / 2).
+- **Consequence:** on real captures ResDBA needs correct intrinsics. With the true ones every surface and pose metric improves; with Deja View's, poses get worse. Next: estimate the intrinsics inside ResDBA (focal and principal point per camera or shared, Stage 1), so it does not need the true ones; Peter's newer version already fits one shared focal (#128). Test stays unread.
