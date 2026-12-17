@@ -12900,4 +12900,5 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - *v2* was motivated by failures seen on val (E128's audit of ai_005_005 and ai_009_009), though every setting was chosen on the tuning scenes. Val is therefore not blind to the idea; the fresh scenes and ScanNet++ val are the cleaner evidence, and there LoopMap gains nothing.
 
 ### E128v2: release (17.12., 10:20)
-- `resdba_release` carries *v2* as its default. Its `refine()` reproduces the development tree at 20 views to the last digit shown (1.1338 cm, 8.49 s, 4.99 GB).
+- `resdba_release` carries *v2* as its default. Its `refine()` reproduces the development tree at 20 views to the last digit shown (1.1338 cm, 8.49 s, 4.99 GB), and at 40 to 80.
+- At 100 views it first ran out of memory in the linear solve, whose einsum copied the block between cameras and knots. One product over the flattened block avoids the copies: 47.6 s, 7.72 GB, 1.003 cm.
