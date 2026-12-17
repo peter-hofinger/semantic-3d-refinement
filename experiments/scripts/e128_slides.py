@@ -267,9 +267,9 @@ def broken(points: np.ndarray) -> np.ndarray:
 
 def panel_scaling(axis: plt.Axes) -> None:
     """Time of both methods over the number of views."""
-    new, old = (
-        json.loads((RUNS / "bench" / f"{arm}_ai_010_007.json").read_text())
-        for arm in ("v2", "base")
+    new, old, start = (
+        json.loads((RUNS / "bench" / f"{arm}.json").read_text())
+        for arm in ("release_774fa91", "base_ai_010_007", "v2_ai_010_007")
     )
     for runs, counts, color in ((old, (10, 20), BLUE), (new, COUNTS, ORANGE)):
         time = [runs[str(n)]["ResDBA s"] for n in counts]
@@ -280,7 +280,8 @@ def panel_scaling(axis: plt.Axes) -> None:
         (new, 100, (60, 24)),
     ):
         row = runs[str(n)]
-        before, after = (row["chamfer cm"][k] for k in ("backbone", "refined"))
+        before = start[str(n)]["chamfer cm"]["backbone"]  # with one shared camera
+        after = row["chamfer cm"]["refined"]
         text = (
             f"{n} views: {row['ResDBA s']:.1f} s, {max(row['peak GB'].values()):.1f} GB\n"
             f"{before:.2f} → {after:.2f} cm, AUC@3° {row['pose AUC@3']['refined']:.2f}"

@@ -12902,3 +12902,31 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 ### E128v2: release (17.12., 10:20)
 - `resdba_release` carries *v2* as its default. Its `refine()` reproduces the development tree at 20 views to the last digit shown (1.1338 cm, 8.49 s, 4.99 GB), and at 40 to 80.
 - At 100 views it first ran out of memory in the linear solve, whose einsum copied the block between cameras and knots. One product over the flattened block avoids the copies: 47.6 s, 7.72 GB, 1.003 cm.
+
+### E128x: a free principal point and an anchor that keeps pulling, before the runs (17.12., 11:00)
+- **Scenes:** dev and train of Hypersim (15) and ScanNet++ dev (5) only. Baseline *v2*. One change each; *v2* (release 774fa91) stays if none passes.
+- **(1) Principal point.** Solve (cx, cy) too, from the image center, with a prior of 0.05 of the image width (25 px) instead of holding it. Accepted if the ScanNet++ dev Chamfer falls, its pose AUC@3 does not, and the Hypersim mean of both backbones rises by at most 0.01 cm. Expected to fail: the true center is the image center on these rooms, and *lens_center* (prior 0.03) lost 0.02 AUC in the first round.
+- **(2) Clean LoopMap scenes get worse** (tuning mean 3.00 against 2.83 cm raw). Hypothesis: once noisy matches push a knot past the Cauchy cutoff (0.5 sigma, 2 % of depth), the anchor's force falls towards 0 and the knot drifts. Refuted if the added error sits on pixels that stayed within the cutoff.
+- **Arm A,** pseudo-Huber anchor c^2 (sqrt(1 + s / c^2) - 1) with c = 0.25, 0.5 and 1: the force saturates instead of vanishing. **Arm B,** support gate: the low cutoff only where the matches' information on log depth exceeds the anchor's by a factor; 3 sigma elsewhere.
+- **Accepted if** the LoopMap tuning mean is at most 2.90 cm, Déjà View at most 3.15, ScanNet++ dev no worse than *v2* (0.957 cm, 0.960), and the patch at twice its depth still comes back in the unit test.
+- **If accepted,** val, fresh and ScanNet++ val are read a second time. The failure this targets (ai_011_004, fresh) was seen there, so these are then no longer blind.
+- **Results (11:08): both refuted, *v2* stays, no v0.2, and no second reading of val, fresh or ScanNet++ val.** Means in cm:
+
+  | variant | Déjà View | LoopMap | ScanNet++ dev | AUC@3 |
+  |---|---|---|---|---|
+  | ***v2*** | 3.109 | 2.998 | 0.957 | 0.960 |
+  | free principal point | 3.113 | 3.000 | 0.957 | 0.938 |
+  | pseudo-Huber, c = 0.25 | 3.128 | 2.998 | 0.958 | 0.961 |
+  | c = 0.5 | 3.162 | 2.990 | 0.960 | 0.959 |
+  | c = 1 | 3.194 | 2.989 | 0.962 | 0.957 |
+  | gate, matches outweigh the anchor 1 x | 3.149 | 2.999 | 0.957 | 0.960 |
+  | 10 x | 3.190 | 2.990 | 0.963 | 0.958 |
+  | 100 x | 3.210 | 2.990 | 0.963 | 0.957 |
+  | cutoff 3 everywhere | 3.208 | 2.990 | 0.963 | 0.957 |
+
+- **The drift hypothesis is refuted.** On seven tuning scenes where LoopMap gets worse, 93 to 98 % of the pixels stay within the cutoff, and in five of them these carry nearly all of the added error (ai_017_003: 0.53 cm within, 0.12 past it; only ai_032_005 has it past the cutoff, and ai_010_006 half). The damage is many small moves, which no shape of the anchor's tail can prevent.
+- **LoopMap's gap is one scene.** Without the hall ai_047_008 LoopMap is level over 14 scenes: 1.644 cm with *v2*, 1.640 without refinement.
+- Both anchors pass the unit test of the patch at twice its depth (under 10 % of the error left), and a focal length off by 2 % with a center off by (+12, -10) px is recovered to 0.1 % and 0.8 px, up to the global scale. The first GPU run started while this test still failed, because it compared poses in the wrong gauge; the solver did not change after.
+
+### E128v2: the release commit 774fa91 at 10 to 100 views (17.12., 11:17)
+- One run of `refine()`, living room, median of 3: 3.8, 8.5, 17.3, 26.7, 37.1 and 47.7 s at 10, 20, 40, 60, 80 and 100 views; peak 4.7, 5.0, 5.7, 6.4, 7.0 and 7.7 GB; the Chamfer distances equal the development tree's. Slide 2 shows these.

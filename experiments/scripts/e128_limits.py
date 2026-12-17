@@ -117,12 +117,12 @@ def draw() -> None:
         means = [statistics.mean(r[arm][name]["cm"] for r in rows) for arm in SWEEP]
         raw = statistics.mean(r["raw"][name]["cm"] for r in rows)
         left.axhline(raw, color=color, ls=(0, (4, 3)), lw=1.3)
-        lift = (10, -20) if name == "dejaview_k16" else (-20, 10)
+        below = (0, 1, 6) if name == "dejaview_k16" else (3, 4, 5)
         left.plot(means, "o-", color=color, lw=2.6, ms=8)
         for x, value in enumerate(means):
             left.annotate(
-                f"{value:.2f}", (x, value), (0, lift[x == len(means) - 1]), textcoords="offset points",
-                ha="center", fontsize=12,
+                f"{value:.2f}", (x, value), (0, -21 if x in below else 9), textcoords="offset points",
+                ha="center", fontsize=12, bbox={"fc": "white", "ec": "none", "pad": 0.6},
             )  # fmt: skip
         left.annotate(
             f"{label}, unrefined {raw:.2f}", (6.45, raw), (0, 5 if name == "dejaview_k16" else -15),

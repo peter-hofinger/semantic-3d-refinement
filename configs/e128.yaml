@@ -126,3 +126,12 @@ exact_soft: {from: exact, cfg: {sigma_smooth: 0.02}}
 exact_knots8: {from: exact, grid: 8}
 exact_pose: {from: exact, cfg: {sigma_pose: 0.1}}
 exact_loose: {from: exact_anchor_001, cfg: {sigma_smooth: 0.02}}
+# E128x: a free principal point; an anchor whose pull does not vanish
+v2_center: {from: v2, cfg: {sigma_center: 0.05}}
+huber_025: {from: v2, cfg: {anchor: huber, c_anchor: 0.25}}
+huber_05: {from: v2, cfg: {anchor: huber}}
+huber_1: {from: v2, cfg: {anchor: huber, c_anchor: 1.0}}
+gate_1: {from: v2, cfg: {gate: 1.0}}
+gate_10: {from: v2, cfg: {gate: 10.0}}
+gate_100: {from: v2, cfg: {gate: 100.0}}
+never: {from: v2, cfg: {c_anchor: 3.0}}
