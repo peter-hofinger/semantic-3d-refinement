@@ -35,7 +35,7 @@ from experiments.scripts.e128_helpers import Arm, arms, paired, sharp_prior
 from experiments.scripts.e102af_train import STEM  # isort: skip
 
 CONFIG = Path("configs/e128.yaml")
-OUT = Path("runs/e128/accuracy")
+OUT = Path("runs/e128/chamfer")
 FIELDS = tuple(Matches.__dataclass_fields__)
 GROUP = 32  # pairs decoded before their matches move to the main memory
 

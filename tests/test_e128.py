@@ -5,8 +5,18 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from experiments.scripts.e128_helpers import arms, fast_rig, paired, sharp_prior
+from experiments.scripts.e128_helpers import (
+    arms,
+    fast_rig,
+    paired,
+    scorer,
+    sharp_prior,
+)
+from src.evaluation.labeled import align_output, ground_truth_cloud, surface_metrics
 from src.geometry import Geometry
+from src.loaders import Views
+from src.loaders.ground_truth import GroundTruth
+from src.refinement.cameras import Cameras, lift
 from src.refinement.multiview import fit_pinhole
 
 
@@ -62,3 +72,34 @@ def test_arms_inherit_and_merge() -> None:
 def test_paired_summary_counts_wins() -> None:
     rows = [{"a": 2.0, "b": 1.0}, {"a": 3.0, "b": 3.5}, {"a": 4.0, "b": 3.0}]
     assert "better on 2 of 3" in paired(rows, "b", "a")
+
+
+def test_score_is_the_protocols_chamfer_on_every_pixel() -> None:
+    h, w = 24, 32
+    rng = np.random.default_rng(0)
+    k = np.tile(
+        np.array([[30, 0, 15.5], [0, 30, 11.5], [0, 0, 1]], np.float32), (2, 1, 1)
+    )
+    pose = np.tile(np.eye(4, dtype=np.float32), (2, 1, 1))
+    pose[1, 0, 3] = 0.3
+    depth = (2 + rng.random((2, h, w))).astype(np.float32)
+    images = np.zeros((2, h, w, 3), np.uint8)
+    views = Views("scene", ["a", "b"], images, k, pose)
+    truth = GroundTruth(np.zeros((2, h, w), np.int32), depth, {0: "wall"})
+    score = scorer(views, truth)
+    # The views count pixel centers from 0.5, the refiner from 0.
+    centered = torch.from_numpy(k).clone()
+    centered[:, :2, 2] -= 0.5
+    rig = Cameras(centered, torch.linalg.inv(torch.from_numpy(pose)))
+    assert score(rig, torch.from_numpy(depth)) < 1e-3
+    # Scale is gauge: cameras and depth of twice the size are the same surface.
+    twice = rig.world_to_cam.clone()
+    twice[:, :3, 3] *= 2
+    assert score(Cameras(rig.k, twice), 2 * torch.from_numpy(depth)) < 1e-3
+    noisy = depth + 0.05 * rng.normal(size=depth.shape).astype(np.float32)
+    cloud = ground_truth_cloud(depth, truth.instance_ids, truth.classes, k, pose)
+    points = lift(torch.from_numpy(noisy), rig).double().numpy()
+    expected = surface_metrics(align_output(cloud, points)[0], cloud, ["wall"])
+    np.testing.assert_allclose(
+        score(rig, torch.from_numpy(noisy)), expected["chamfer_cm"], rtol=1e-6
+    )

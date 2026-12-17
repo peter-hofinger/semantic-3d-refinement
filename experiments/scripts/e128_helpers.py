@@ -1,13 +1,24 @@
 """E128's parts that need no matcher and no GPU: settings, camera fit, edge prior, report."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
 import yaml
 
+from src.evaluation.labeled import (
+    align_output,
+    ground_truth_cloud,
+    nearest_distances,
+    surface_scores,
+)
 from src.geometry import Geometry
+from src.loaders import Views
+from src.loaders.ground_truth import GroundTruth
+from src.refinement.cameras import Cameras, lift
 
 
 @dataclass(frozen=True)
@@ -115,3 +126,28 @@ def sharp_prior(inverse: torch.Tensor, depth: torch.Tensor) -> torch.Tensor:
         weight = (error <= 3 * error.median(1, keepdim=True).values).double()
     least = 0.5 * y.amin(1, keepdim=True)
     return (1 / fit.clamp_min(least)).view_as(depth).float()
+
+
+def scorer(views: Views, truth: GroundTruth) -> Callable[[Any, torch.Tensor], float]:
+    """The scene's Chamfer distance in cm as a function of cameras and depth.
+
+    The protocol of `src/evaluation/labeled.py` on every ground-truth pixel. E102af's
+    sweeps score 200 000 sampled points, whose spacing alone adds about 0.7 cm.
+    """
+    target = ground_truth_cloud(
+        truth.depth,
+        truth.instance_ids,
+        truth.classes,
+        views.intrinsics,
+        views.cam_to_world,
+    )
+
+    def score(cameras: Any, depth: torch.Tensor) -> float:  # noqa: ANN401 - resdba's
+        rig = Cameras(cameras.k.float(), cameras.world_to_cam.float())
+        points = lift(depth.float(), rig).double().cpu().numpy()
+        points = align_output(target, points)[0]
+        there = nearest_distances(target.points, points)
+        back = nearest_distances(points, target.points)
+        return surface_scores(there, back)["chamfer_cm"]
+
+    return score

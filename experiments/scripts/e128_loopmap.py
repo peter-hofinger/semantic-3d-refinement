@@ -21,8 +21,8 @@ import torch
 from torch.nn import functional as F  # noqa: N812 - the usual name
 
 from experiments.scripts.e128_common import STEM, folders, frames, living_room
+from experiments.scripts.e128_helpers import scorer
 
-from experiments.scripts.e102af_sweep import scorer  # isort: skip
 from experiments.scripts.e102af_train import rig_of  # isort: skip
 from src.backbone.loopmap import CHECKPOINT, REVISION, to_geometry
 from src.loaders import Views

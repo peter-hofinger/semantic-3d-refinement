@@ -35,10 +35,9 @@ from experiments.scripts.e102ae_joint_map import JointConfig, solve
 from experiments.scripts.e102ae_matching import ranked_pairs
 from experiments.scripts.e102af_resolution import match as match_all
 from experiments.scripts.e102af_selfcal import shared
-from experiments.scripts.e102af_sweep import scorer
 from experiments.scripts.e102af_train import SCENES as CALIBRATION
 from experiments.scripts.e102af_train import STEM, rig_of
-from experiments.scripts.e128_helpers import Arm
+from experiments.scripts.e128_helpers import Arm, scorer
 from src.geometry import Geometry
 from src.loaders import Views
 from src.loaders.ground_truth import GroundTruth
