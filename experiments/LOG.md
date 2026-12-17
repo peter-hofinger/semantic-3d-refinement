@@ -12729,3 +12729,18 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
   **The hypothesis holds on its scene** (the per-pixel solver wins back 0.16 cm, bar 0.10): a coarse correction is too stiff where the start is bad. More steps and more pairs do not help. **By the rule nothing replaces *fine_32*:** *fine_pixel* gains 0.024 cm in the mean of both backbones and 0.006 in the median (bar 0.03 in both).
 - **Pareto point, paused here as the plan asks:** 7.3 times faster at 20 views, beyond the bar of 0.10 cm on val. The 27 fresh scenes stay unread until the trade-off is decided.
 - **E128a, cold baseline on the living room (median of 3, images in memory, weights loaded; ResDBA / with Déjà View):** the 60 s method takes 16.6 / 17.4 s at 10 views and 58.4 / 60.2 s at 20, and runs out of memory at 30 and 40. *fine_32* takes 3.6 / 4.1, 8.0 / 9.3, 12.2 / 14.3 and 16.2 / 19.5 s at 10, 20, 30 and 40 views. Exponent from 10 to 20 views 1.81 against 1.15; from 10 to 40 views *fine_32* has 1.08. Peak of ResDBA's stages 4.6, 4.9, 5.3 and 5.6 GB, of which 2.3 GB are weights: the plan's 2 to 4 GB are missed.
+
+### E128b: LoopMap's accelerated schedules, result (17.12.)
+- Cold seconds (median of 3) and peak GB on the living room, weights loaded; change of the Chamfer distance against the old release (dev 1.928, val 6.198 cm, all pixels), mean ± SE:
+
+  | schedule | 10 views | 20 | 30 | 40 | dev | val |
+  |---|---|---|---|---|---|---|
+  | old (55eeb37) | 10.1 s, 7.3 | 26.6 s, 8.2 | no memory | no memory | | |
+  | `off` | 10.1 s, 4.6 | 26.6 s, 5.6 | 49.5 s, 7.4 | 79.1 s, 8.1 | | |
+  | `auto` | 7.4 s, 4.6 | 21.3 s, 5.4 | 41.6 s, 6.2 | 22.0 s, 7.1 | +0.005 ± 0.012 | +0.027 ± 0.032 |
+  | `low_vram` | 7.5 s, 4.6 | **10.3 s**, 5.5 | 15.5 s, 6.3 | 21.2 s, 7.1 | +0.008 ± 0.011 | +0.015 ± 0.021 |
+  | `sparse` | 4.6 s, 4.6 | 9.4 s, 5.5 | 14.3 s, 6.3 | 19.8 s, 7.1 | +0.102 ± 0.044 | +0.216 ± 0.235 |
+
+- **`auto` fails its speed clause** (1.25 times faster at 20 views, predicted 1.5; 3.6 times at 40 against `off`, the old release has no memory there) and holds the accuracy one, so by the rule it does not become the default. **`sparse` changes the means by more than 0.05, as predicted.**
+- **`low_vram` is the one to use:** 2.6 times faster at 20 views, within 0.05 cm on dev and val. It was an arm, but not the predicted winner. `src/backbone/loopmap.py` stays on the old release: it runs at 512 x 384, which was not measured.
+- The new release holds 1.9 GB of weights instead of 4.6 GB.

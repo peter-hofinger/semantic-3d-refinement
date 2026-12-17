@@ -9,6 +9,7 @@ restarted run skips it. Arms that share a matcher setting share its matches.
 
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -84,8 +85,10 @@ def prior_of(
     return sharp_prior(found, depth)
 
 
-def score(case: Case, table: dict[str, Arm]) -> dict:
-    """Score every arm on both backbones."""
+def score(
+    case: Case, table: dict[str, Arm], keep: Callable[..., None] | None = None
+) -> dict:
+    """Score every arm on both backbones; `keep` sees each (name, cameras, depth)."""
     views = len(case.images)
     far = {kind: edges(kind, case) for kind in {a.snap for a in table.values()}}
     row: dict = {"scene": case.name}
@@ -132,6 +135,8 @@ def score(case: Case, table: dict[str, Arm]) -> dict:
                     prior_of(far[table[n].snap], table[n].snap, depth),
                 )
             row[f"{b}|{n}"] = case.score(cams, out)
+            if keep is not None:
+                keep(f"{b}|{n}", cams, out)
             row[f"{b}|{n}|pairs"] = len(chosen)
             row[f"{b}|{n}|matches"] = len(mine)
             row[f"{b}|{n}|energy"] = [energy[0], energy[-1], len(energy) - 1]
