@@ -33,6 +33,7 @@ class DejaViewBackbone:
 
     steps: int = 16  # loop iterations K, trained range 8 to 16
     checkpoint: str = CHECKPOINT
+    decode_views: int | None = None  # views decoded at once: less memory, same output
     _model: Any = field(default=None, init=False, repr=False)
     _accelerator: Any = field(default=None, init=False, repr=False)
 
@@ -44,6 +45,7 @@ class DejaViewBackbone:
                 img_size=IMAGE_SIZE,
                 inference_steps=self.steps,
                 depth_head_type="conv",
+                decode_chunk_size=self.decode_views,
             )
             model.load_pretrained(self.checkpoint, strict=True)
             model.setup_test(self._accelerator)

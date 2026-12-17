@@ -12644,3 +12644,391 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Prediction holds:** with the true intrinsics ResDBA's poses are better than Deja View's on 19 of 20 val scenes (bar: at least 10 not worse). E131a's pose loss came from Deja View's intrinsics (centred principal point, focal 0.3 to 1.6 % long), which Stage 1 absorbed into the poses. The pose AUC of Deja View itself does not depend on its intrinsics (0.826 in both), as AUC uses the poses only.
 - **Correct intrinsics also turn recall and completeness into gains** (15 / 5 each, flat in E131a) and remove the normal-consistency loss (10 / 10). Chamfer of the full chain against plain Deja View: 2.094 -> 1.574 (18 / 2).
 - **Consequence:** on real captures ResDBA needs correct intrinsics. With the true ones every surface and pose metric improves; with Deja View's, poses get worse. Next: estimate the intrinsics inside ResDBA (focal and principal point per camera or shared, Stage 1), so it does not need the true ones; Peter's newer version already fits one shared focal (#128). Test stays unread.
+
+## E128: ResDBA in linear time, cold (issue #128, 16.12.)
+
+- **Why:** E102af took ResDBA from 195 to 60 s on the living room (20 views, RTX 3080), but every stage grows with the square of the views, the solvers run out of 10 GB at 40, and DepthPro's 8.7 s are unavoidable without a cache. Goal: linear growth, at most 1 to 2 s cold, under 2 to 4 GB.
+- **Protocol:** *accuracy* is the Sim(3)-aligned Chamfer distance of E102af's scorer (cm, mean / median over scenes), from backbone geometry cached on disk. *Latency* is cold (`experiments/scripts/e128_bench.py`): uint8 images in memory, weights on the GPU, kernels warmed on another scene, nothing read from disk or kept between repeats, every stage ended by a GPU synchronization, median of 3. Two totals: ResDBA alone, and backbone + ResDBA. The GPU is shared, so nothing runs until it was free of other users for 30 minutes, and a run during which one appears is stopped and repeated.
+- **Splits:** choices on dev (3) and the 12 calibration scenes of train (E102af's), checked on val (11); the other 27 train scenes are read once with everything frozen; test is never read. ai_003_001 is left out (black images).
+- **Guardrail:** a stage that raises the val mean by more than 0.05 cm on either backbone is dropped or flagged (0.10 for all together), unless it is more than 3 times faster.
+- **Corrections to the plan before starting:** RoMa v2's encoder is DINOv3 ViT-L, not DINOv2. E102ae already encodes each view once, and the encoders are 0.7 of 19 s at 512 px, so reuse alone gains nothing over the 60 s method; what is left there is batching and the kernels. DepthPro's metric scale is not used by ResDBA, whose output keeps the backbone's scale, so there is no metric scale to replace.
+
+### E128a: cold profile of the 60 s method, before the run
+- **Prediction:** at 20 views ResDBA alone takes 55 to 65 s, of which matching at least 70 % and DepthPro at least 10 %; matching and solve grow with an exponent of at least 1.8 from 10 to 30 views; 40 views run out of memory. Refuted clause by clause.
+
+### E128b: LoopMap's accelerated schedules (facebookresearch/loopmap#13, merged as 08f4522), before the run
+- **Arms:** the release we use (55eeb37), `off`, `auto`, `sparse`, `low_vram`, all at E102ae's setting (768 x 576, 8 fixed passes; 34,600 tokens at 20 views, so `auto` is dense there and sparse from about 31 views; `low_vram` is sparse from 19).
+- **Prediction:** `auto` is at least 1.5 times faster than the old release at 20 views and 3 times at 40, and changes neither the dev nor the val mean by more than 0.05 cm; `sparse` changes one of them by more. The README's 13.6 times is for 500 frames, so nothing near it is expected here. If `auto` holds it becomes the default.
+
+### E128c: one encoding per view, batched pairs, correlation on the pixel lattice, before the run
+- **Change:** upstream's local correlation samples the other image's features bilinearly at 49 offsets per pixel. The offsets are whole feature pixels, so all 49 share one fractional part: 64 dot products with whole pixels, interpolated afterwards, give the same values (tested). With it pairs fit in batches of 8. No approximation.
+- **Prediction:** the dev means move by at most 0.01 cm on both backbones, and a pair costs at most half the time of E102af's loop at 800 px.
+
+### E128d: a sparse view graph, before the run
+- **Change:** each view keeps its k most covisible views, read from 64 x 64 depth samples, and k_v most similar ones by its pooled DINOv3 features; a maximum spanning tree keeps the graph connected. k in 4, 6, 8, k_v in 0, 2.
+- **Prediction:** pairs grow linearly (at most (k + k_v) V); k = 6 with k_v = 2 stays within 0.05 cm of all pairs on dev and train on both backbones. The risk is that the most covisible views are the nearest, which see the least depth; the arm `apart` asks neighbors for a baseline of 5 % of the median depth. Visual neighbors should matter only where poses failed (ai_006_006, ai_047_008).
+
+### E128e: leaving RoMa after its stride-4 refiner, at smaller inputs, before the run
+- **Prediction:** at 800 px the stride-4 exit costs at most 0.03 cm on train (E102af's H14: +0.04 / +0.03 at 512 px with two refiners less); 512 px costs at most a further 0.05; 384 px more than 0.05 on one backbone. The round-trip check itself costs under 5 % of the matching time, because the other direction shares the cross attention and gives matches of its own.
+
+### E128f and E128g: matches every 8 px and a coarse log-depth residual, solved exactly, before the run
+- **Idea:** E102af measured the backbone's log-depth error to change by 0.11 % over 2 px and 0.93 % over 128 px, and match errors to correlate at 0.65 over 8 px. Neither the correction nor the evidence needs every pixel.
+- **Method:** log D = log D0 + B x, x on a knot grid (16 px), B bilinear with each knot weighted by how close its depth is to the pixel's (tau 0.05, the snap's), so corrections do not cross depth edges and constants are reproduced. A match constrains the depth of its source view only, so the depth block of the normal equations is one dense 825 x 825 matrix per view: a batched Cholesky solves each Gauss-Newton step exactly, smoothness and cameras included, where E102af needed CG and a preconditioner. Time and memory are linear in views and matches. The energy is E102af's, with samples weighted by the pixels they stand for.
+- **Prediction:** 16 px knots and matches every 8 px stay within 0.05 cm of the per-pixel solver on dev and train on both backbones at under 0.5 s for 20 views; 8 px knots gain at most 0.02 over 16; 32 px lose at most 0.05. Dropping matches that start on depth edges changes less than 0.02.
+
+**CPU check on one scene, before any GPU run** (bedroom ai_006_007, 136 pairs matched at 512 px down to stride 4, DepthPro snap; cm, Déjà View 2.510 / LoopMap 1.778 before refinement; seconds are a 6-thread CPU's and no latency):
+
+  | solver | matches every | match weight | Déjà View | LoopMap |
+  |---|---|---|---|---|
+  | per pixel (E102af) | 4 px | 1 | 2.093 | 1.667 |
+  | 16 px knots | 8 px | 4 (same total) | 2.091 | 1.665 |
+  | 16 px knots | 4 px | 4 | 1.906 | 1.638 |
+  | 16 px knots | 8 px | 16 (same total) | 1.923 | 1.642 |
+  | 32 px / 8 px knots | 8 px | 16 | 1.957 / 1.931 | 1.645 / 1.642 |
+  | 16 px knots | 16 px | 64 (same total) | 1.981 | 1.650 |
+  | 16 px knots | 8 px | 32 / 64 / 256 | 1.859 / 1.811 / 1.809 | 1.642 / 1.655 / 1.699 |
+
+- At the same total weight the coarse residual equals the per-pixel solver, so the gain over the first row comes from the weight of the matches, not from the grid. The frozen method reads matches every 2 px with weight 1, which is the weight 16 here, so no gain over it follows from this table.
+- The living room (ai_010_007, 190 pairs; 2.498 / 2.019 before refinement) was solved after the rule below was fixed. Per pixel at 4 px with weight 1: 1.796 / 1.555. 16 px knots at 8 px with weight 4, 16, 32, 64: 1.803 / 1.575, 1.686 / 1.489, 1.657 / 1.482, 1.653 / 1.496. The same picture, except that the coarse solver loses 0.020 cm to the per-pixel one on LoopMap at equal total weight.
+- **Correction (16.12., 22:27):** both CPU tables were measured with a wrong unit. RoMa states its precision in pixels of its input at every refiner; the new matcher converted it as if in pixels of the refiner's grid, so at stride 4 it was 16 times too small before its clamp to [0.1, 10]. The comparison of the two solvers stands, because both read the same matches; the gain from heavier matches is at least partly this error. Found on dev: *scene*, meant to equal *base*, was 0.120 cm worse on Déjà View (3.179 against 3.058) with the same pairs and as many matches, but a third of the energy at the start. All arms but *base* are measured again.
+- **Added arms, before the run:** weight 32 and 64 at 8 px. This is a new choice, not part of the plan, so it is made on dev and train only: the weight moves from 16 if the mean over the 15 scenes falls on both backbones, or falls on one by more than 0.05 cm and rises on the other by less than 0.02.
+
+### E128h: the edges without DepthPro, before the run
+- **Known:** colour alone, or colour and matches, place the edges worse than DepthPro (E102ae H3, E102af H16: val 3.912 against 3.795 cm).
+- **Change:** Depth Anything V2, whose inverse depth is fitted to the backbone's per view by scale and shift, so that only its edges are used.
+- **Prediction:** within 0.05 cm of DepthPro on dev and train on both backbones, at less than a tenth of its time. Refuted otherwise.
+
+### E128c, d, e, f, g, h on dev (3 scenes), result (16.12.)
+- Run at 0e3574c on the 3080. Mean Chamfer distance in cm, Déjà View / LoopMap; the 60 s method (*base*) 3.058 / 2.766, no refinement 4.809 / 2.946. One scene, ai_044_001 (5.9 / 5.2 cm), carries most of every difference; train (12) decides, not dev.
+
+  | change (one at a time) | Déjà View | LoopMap |
+  |---|---|---|
+  | c: encode once, batches, lattice (800 px) | -0.006 | -0.007 |
+  | d: k 4 / 6 / 8 | +0.298 / +0.143 / +0.071 | +0.045 / +0.023 / +0.005 |
+  | d: k 4 / 6 / 8 and 2 visual | +0.280 / +0.131 / +0.088 | +0.032 / +0.003 / -0.006 |
+  | d: k 6, 2 visual, baseline over 5 % | +0.123 | +0.003 |
+  | e: exit at stride 4, 800 / 640 / 512 / 384 px | +0.019 / -0.003 / +0.076 / +0.458 | +0.011 / +0.025 / +0.075 / +0.300 |
+  | h: Depth Anything V2 Large / no snap | +0.037 / +0.434 | +0.021 / +0.123 |
+
+  | coarse solver on 512 px, stride 4 (+0.076 / +0.075 with the per-pixel solver) | Déjà View | LoopMap |
+  |---|---|---|
+  | f, g: 16 px knots, matches every 8 px, weight 16 | +0.156 | +0.061 |
+  | knots 32 / 8 px | +0.211 / +0.163 | +0.031 / +0.169 |
+  | matches every 4 / 16 px | +0.150 / +0.399 | +0.064 / +0.257 |
+  | weight 64 / 32 / 4 / 1 | +0.138 / +0.138 / +0.299 / +0.626 | +0.151 / +0.111 / -0.023 / -0.006 |
+  | without matches on edges / snap first / no color weight | +0.158 / +0.200 / +0.157 | +0.040 / +0.084 / +0.038 |
+
+- **Unit of the precision, checked against ground truth:** the median of r^T L r is 0.28 to 0.34 after the refiners at stride 4, 2 and 1 alike when L is read in input pixels, and 0.02 to 0.29 in grid pixels. A calibrated Gaussian has 1.386, so RoMa is underconfident by about 4 in precision here.
+- **E128c holds** in accuracy (bar 0.01).
+- **E128d:** no k up to 8 stays within 0.05 cm for Déjà View on dev; LoopMap does with every k. Visual neighbors and a minimum baseline change little.
+- **E128e:** the exit at stride 4 is free at 800 and 640 px; 512 px costs more than the predicted 0.05, 384 px far more.
+- **E128h** is within its bar of 0.05 on dev.
+- **Open:** the coarse solver is 0.08 cm behind the per-pixel one on Déjà View, although 8 px knots reach nearly the same energy. Hypothesis, tested next: the per-pixel solver's 30 CG steps stop early, which keeps slowly converging corrections near the input; then 40 instead of 10 iterations make it worse by more than 0.03 cm on Déjà View, and fewer exact steps make the coarse one better. Refuted if neither moves.
+- **Early stopping refuted:** 5 and 40 instead of 10 iterations move the per-pixel solver's Déjà View mean by -0.010 and -0.006 cm, and 2, 4, 6 and 10 exact steps of the coarse one end at 3.223, 3.215, 3.214 and 3.215 cm. The coarse solver has converged after 4 steps.
+- **Next, before the run:** the per-pixel solver may average the noise of 16 times more matches. Then 8 px knots improve with matches every 4 px (every 2 px, 8 M matches, does not fit in 10 GB there) and approach the per-pixel result (within 0.03 cm on Déjà View), and the per-pixel solver loses with matches every 8 px. If it loses nothing with matches every 4 px and 5 iterations, it is itself a candidate, being linear in views too.
+
+### E128c to h on dev and train (15 scenes), result (17.12.)
+- Change against the 60 s method in cm, mean / median over the 15 scenes (train alone, the 60 s method: Déjà View 4.189, LoopMap 3.725; no refinement 4.647 / 3.811). ai_047_008 is a failure of both backbones (21 cm before and 22 cm after refinement) and moves by up to 1.2 cm, so the medians are given.
+
+  | change | Déjà View | LoopMap |
+  |---|---|---|
+  | d: 8 neighbors | +0.121 / +0.042 | +0.022 / +0.029 |
+  | d: 8 and 2 visual | +0.124 / +0.040 | +0.018 / +0.032 |
+  | d: 6 and 2 visual | +0.134 / +0.055 | +0.022 / +0.025 |
+  | e: exit at stride 4, 640 px | -0.005 / +0.016 | +0.087 / +0.024 |
+  | e: exit at stride 4, 512 px | +0.077 / +0.064 | +0.096 / +0.070 |
+  | h: Depth Anything V2 Large | +0.026 / +0.023 | +0.026 / +0.009 |
+  | 512 px, coarse solver, 16 px knots | +0.121 / +0.082 | +0.085 / +0.072 |
+  | same, 32 px knots | +0.139 / +0.112 | +0.052 / +0.055 |
+  | same, weight 32 | +0.110 / +0.064 | +0.109 / +0.133 |
+  | 512 px, per-pixel solver, matches every 4 px, 5 iterations | +0.105 / +0.106 | +0.071 / +0.049 |
+
+- **E128c holds** (train -0.001 / +0.007).
+- **E128d:** pairs per scene fall from 154 to 95 on average at k 8. Without ai_047_008 k 8 costs 0.05 cm on Déjà View and 0.02 on LoopMap; with it the prediction (within 0.05 on both) fails. Visual neighbors were meant for failed poses, but do not help on ai_047_008 (+1.185 against +1.101) or ai_006_006 enough to keep them: dropped.
+- **E128e:** 640 px stays within 0.05 but for ai_047_008, 512 px does not on either backbone.
+- **E128f, g:** against the per-pixel solver on the same 512 px matches the coarse one costs +0.044 on Déjà View and gains 0.011 on LoopMap: the prediction (0.05) holds over the 15 scenes, not on dev alone for Déjà View. That denser matches explain the dev gap is supported in part: 8 px knots gain 0.08 cm there from matches every 4 px, 16 px knots 0.01.
+- **Weight:** the rule fixed before the run keeps 16 (32 lowers Déjà View by 0.011 and raises LoopMap by 0.024).
+- **E128h holds.**
+
+### E128k: the stages together, before the run
+- **Arms:** *fine*: 8 neighbors, 640 px, exit at stride 4, 16 px knots with matches every 8 px, 4 exact steps, Depth Anything V2 Large. *fast*: the same with 6 neighbors and 512 px. *fine_32*: 32 px knots. *fine_small*: Depth Anything V2 Small, whose licence (Apache 2.0) allows any use, unlike Large (CC BY-NC 4.0).
+- **Prediction:** the costs add up: *fine* is at most 0.10 cm (median over the 15 scenes) worse than the 60 s method on both backbones and takes under 8 s at 20 views without the backbone, *fast* at most 0.15 cm and under 5 s. *fine_small* stays within 0.02 cm of *fine*. Latency from 10 to 40 views grows with an exponent below 1.3 and 40 views fit in memory.
+- **Selection rule:** *fine* becomes the default; *fast* only if it is within 0.03 cm of it in the mean of both backbones. 32 px knots and the small network replace theirs if they lose at most 0.01 cm in the mean of both backbones (median over scenes). Val is run once on the 60 s method, *fine* and *fast* as chosen, the fresh scenes once on the default.
+
+### E128k: the stages together, result on dev and train (17.12.)
+- Change against the 60 s method in cm, mean / median over 15 scenes, and cold latency on the living room (median of 3, images in memory, weights loaded):
+
+  | arm | Déjà View | LoopMap | ResDBA, 10 / 20 / 30 / 40 views | with Déjà View | peak, all weights loaded |
+  |---|---|---|---|---|---|
+  | *fine* | +0.083 / +0.108 | +0.140 / +0.099 | 3.7 / 8.1 / 12.3 / 16.4 s | 4.2 / 9.3 / 14.5 / 19.7 s | 5.6 GB |
+  | *fast* | +0.285 / +0.177 | +0.143 / +0.151 | 2.2 / 4.6 / 7.1 / 9.3 s | 2.7 / 5.8 / 9.3 / 12.6 s | 4.6 GB |
+  | *fine_32* | +0.111 / +0.136 | +0.133 / +0.084 | | | |
+  | *fine_small* | +0.122 / +0.154 | +0.204 / +0.134 | | | |
+
+- **Prediction:** linear growth holds (exponent 1.08 from 10 to 40 views) and 40 views fit. *fine* misses both bars narrowly: 8.1 s (bar 8) and +0.108 cm on Déjà View (bar 0.10). *fast* meets the latency (4.6 s) and misses the accuracy (+0.177, +0.151; bar 0.15). *fine_small* loses 0.04 cm against *fine*, refuted.
+- The peak excludes the backbone's own 8.2 GB at 40 views.
+- **By the rule:** *fast* is out, the large edge network stays, and 32 px knots replace 16 (+0.007 cm in the mean of both backbones' medians, bar 0.01).
+- **Next, before the run:** 6.0 of the 8.1 s are matching, 61 ms a pair, about half of it attention, whose cost falls with the fourth power of the image side. RoMa's own setting runs its attention at 800 px and refines at 1280. Arms: attention at 512, 448, 384 px before the refiner at 640 px. Prediction: 448 px loses at most 0.01 cm (mean of both backbones' medians) and saves a quarter of the matching time. The smallest size within 0.01 cm of *fine_32* is taken. *fine_s4*, matches every 4 px, is taken if it gains more than 0.02.
+- **Result, smaller attention:** refuted. Median change over dev and train against the 60 s method (Déjà View / LoopMap) and cold time at 20 views, refiner at 640 px throughout:
+
+  | attention at | Déjà View | LoopMap | matching | ResDBA |
+  |---|---|---|---|---|
+  | 640 px (*fine_32*) | +0.136 | +0.084 | 5.99 s | 7.97 s |
+  | 512 px | +0.174 | +0.094 | 4.53 s | 6.26 s |
+  | 448 px | +0.195 | +0.127 | 4.04 s | 5.68 s |
+  | 384 px | +0.244 | +0.164 | 3.55 s | 5.07 s |
+
+  Already 512 px loses 0.024 cm in the mean of both backbones (bar 0.01). Matches every 4 px gain 0.006 (bar 0.02): not taken.
+- **Frozen (17.12., 00:55):** *fine_32*: 8 geometric neighbors and a spanning tree, RoMa v2 at 640 px up to its stride-4 refiner, matches every 8 px with weight 16, 32 px knots, at most 4 exact steps, snap onto Depth Anything V2 Large. Val and then the 27 fresh train scenes are read once with it. *fast* is scored on val for the trade-off only.
+- **Prediction for val:** *fine_32* is worse than the 60 s method by 0.05 to 0.15 cm in the mean on both backbones, and better than no refinement on Déjà View. This is beyond the plan's limit of 0.05 a stage, and allowed there only because it is more than 3 times faster.
+
+### E128: correction of the metric, and val (17.12., 01:20)
+- **Wrong label on every accuracy number of E128 above:** they come from E102af's sweep scorer, which compares 200 000 sampled points, not all pixels. Two disjoint samples of the same ground truth are already 1.47 cm apart on ai_003_010, where Déjà View scores 3.861 cm sampled and 2.959 cm in full (E102af reported 2.954 to 2.959). The offset is about 0.7 cm a scene. It largely cancels between two arms, but not exactly, and differences near a 0.01 cm bar cannot be trusted. Found because the 60 s method's val mean was 4.701 cm instead of E102af's 3.795.
+- `scorer` in `e128_helpers.py` now runs the protocol of `src/evaluation/labeled.py` on every ground-truth pixel (2.6 s a call); a test compares the two. Sampled scores stay in `runs/e128/accuracy/`, full ones go to `runs/e128/chamfer/`.
+- **Val with the sampled scorer (11 scenes):** the frozen *fine_32* is worse than the 60 s method by +0.429 ± 0.213 cm on Déjà View and +0.154 ± 0.091 on LoopMap (mean ± SE; median scenes +0.211 and +0.041). **The prediction of 0.05 to 0.15 fails**, mostly through ai_009_009 (+2.44), ai_009_007 (+0.57) and ai_007_001 (+0.55).
+- The run on the 27 fresh scenes had started and was stopped after 26 s; nothing of it was read.
+- **Re-measured in full, before the run:** the decisions of E128k on dev and train with the rules and bars unchanged (*fine* unless *fast* is within 0.03 cm of it; 32 px knots, the small edge network and the attention at 512 px each if they lose at most 0.01, in the mean of both backbones' medians over the 15 scenes). Val has been seen and does not enter that choice.
+- **Val, stage by stage, before the run:** 8 neighbors, 640 px with the exit at stride 4, and Depth Anything, each alone, to see which stage breaks the plan's bar of 0.05 cm. Prediction: the neighbors are the largest loss, because ai_009_009 is refined from a bad start (16 cm) and every extra pair helps there.
+
+### E128: full-pixel scores and where val's loss comes from (17.12., 02:45)
+- **Dev and train (15 scenes), change against the 60 s method in cm, mean / median, all pixels** (the 60 s method: 3.172 / 1.561 on Déjà View, 2.836 / 1.223 on LoopMap; no refinement 3.718 / 1.952 and 2.823 / 1.456):
+
+  | arm | Déjà View | LoopMap |
+  |---|---|---|
+  | *fine* | +0.067 / +0.073 | +0.129 / +0.071 |
+  | ***fine_32*** | +0.084 / +0.075 | +0.124 / +0.046 |
+  | *fast* | +0.245 / +0.131 | +0.116 / +0.099 |
+  | *fine_small* | +0.099 / +0.118 | +0.178 / +0.096 |
+  | *fine_c512* | +0.195 / +0.127 | +0.108 / +0.053 |
+  | 8 neighbors alone | +0.105 / +0.027 | +0.012 / +0.011 |
+  | 640 px, exit at stride 4, alone | -0.008 / +0.003 | +0.074 / +0.012 |
+  | Depth Anything alone | +0.040 / +0.012 | +0.032 / +0.007 |
+
+  **The unchanged rules pick *fine_32* again** (mean of both medians 0.061, against 0.072 for *fine*, 0.115 for *fast*, 0.107 for the small network, 0.090 for 512 px attention). The sampled scores misled no decision.
+- **Val (11 scenes), all pixels, mean ± SE / median change** (the 60 s method 3.798 / 3.087 and 5.895 / 3.468, as in E102af; no refinement 5.102 / 3.971 and 6.187 / 3.907):
+
+  | arm | Déjà View | LoopMap |
+  |---|---|---|
+  | 8 neighbors | +0.091 ± 0.042 / +0.029 | +0.070 ± 0.054 / +0.006 |
+  | 640 px, exit at stride 4 | +0.089 ± 0.060 / +0.022 | +0.014 ± 0.015 / +0.007 |
+  | Depth Anything | +0.029 ± 0.020 / +0.031 | +0.066 ± 0.051 / -0.021 |
+  | ***fine_32*** | +0.376 ± 0.201 / +0.191 | +0.174 ± 0.099 / +0.043 |
+
+  Val reads 4.174 / 3.596 cm on Déjà View and 6.068 / 3.603 on LoopMap. *fine_32* keeps 71 % of the mean gain on Déjà View and 41 % on LoopMap, at 8.0 s against 58.4 s (7.3 times faster).
+- **Each stage alone breaks the bar of 0.05 cm on one backbone, and the sum breaks 0.10.** My prediction that the neighbors cost the most is refuted: on Déjà View the three single changes add up to +0.209, the remaining +0.167 is the coarse solver with its sparser matches, or an interaction. ai_009_009 alone gives 2.27 of the summed 4.13.
+- **Hypothesis, before the run, on dev and train only:** the coarse solver is what fails when the start is bad. The closest scene there is ai_044_001, where it also loses the most (+0.51). *fine_pixel* (per-pixel solver, matches every 2 px, 10 x 30) should win back at least 0.10 cm there on Déjà View; *fine_it10* (10 exact steps instead of 4) and *fine_k12* (12 neighbors) test whether steps or pairs do.
+- **Rule:** an arm replaces *fine_32* if it lowers the change by at least 0.03 cm in the mean of both backbones, both in the mean and in the median over the 15 scenes, and stays under 15 s at 20 views. Otherwise *fine_32* stays. Only a replacement is scored on val again.
+- **Result (dev and train, 15 scenes, change against the 60 s method, mean / median cm; ai_044_001 on Déjà View; cold seconds for ResDBA at 20 views):**
+
+  | arm | Déjà View | LoopMap | ai_044_001 | s |
+  |---|---|---|---|---|
+  | *fine_32* | +0.084 / +0.075 | +0.124 / +0.046 | +0.51 | 8.0 |
+  | *fine_pixel* | +0.041 / +0.047 | +0.120 / +0.063 | +0.35 | 13.3, no memory for 30 views |
+  | *fine_it10* | +0.081 / +0.074 | +0.166 / +0.046 | +0.50 | |
+  | *fine_k12* | +0.072 / +0.077 | +0.112 / +0.049 | +0.47 | 10.7 |
+  | *fine_s4* | +0.092 / +0.096 | +0.107 / +0.045 | +0.52 | |
+
+  **The hypothesis holds on its scene** (the per-pixel solver wins back 0.16 cm, bar 0.10): a coarse correction is too stiff where the start is bad. More steps and more pairs do not help. **By the rule nothing replaces *fine_32*:** *fine_pixel* gains 0.024 cm in the mean of both backbones and 0.006 in the median (bar 0.03 in both).
+- **Pareto point, paused here as the plan asks:** 7.3 times faster at 20 views, beyond the bar of 0.10 cm on val. The 27 fresh scenes stay unread until the trade-off is decided.
+- **E128a, cold baseline on the living room (median of 3, images in memory, weights loaded; ResDBA / with Déjà View):** the 60 s method takes 16.6 / 17.4 s at 10 views and 58.4 / 60.2 s at 20, and runs out of memory at 30 and 40. *fine_32* takes 3.6 / 4.1, 8.0 / 9.3, 12.2 / 14.3 and 16.2 / 19.5 s at 10, 20, 30 and 40 views. Exponent from 10 to 20 views 1.81 against 1.15; from 10 to 40 views *fine_32* has 1.08. Peak of ResDBA's stages 4.6, 4.9, 5.3 and 5.6 GB, of which 2.3 GB are weights: the plan's 2 to 4 GB are missed.
+
+### E128b: LoopMap's accelerated schedules, result (17.12.)
+- Cold seconds (median of 3) and peak GB on the living room, weights loaded; change of the Chamfer distance against the old release (dev 1.928, val 6.198 cm, all pixels), mean ± SE:
+
+  | schedule | 10 views | 20 | 30 | 40 | dev | val |
+  |---|---|---|---|---|---|---|
+  | old (55eeb37) | 10.1 s, 7.3 | 26.6 s, 8.2 | no memory | no memory | | |
+  | `off` | 10.1 s, 4.6 | 26.6 s, 5.6 | 49.5 s, 7.4 | 79.1 s, 8.1 | | |
+  | `auto` | 7.4 s, 4.6 | 21.3 s, 5.4 | 41.6 s, 6.2 | 22.0 s, 7.1 | +0.005 ± 0.012 | +0.027 ± 0.032 |
+  | `low_vram` | 7.5 s, 4.6 | **10.3 s**, 5.5 | 15.5 s, 6.3 | 21.2 s, 7.1 | +0.008 ± 0.011 | +0.015 ± 0.021 |
+  | `sparse` | 4.6 s, 4.6 | 9.4 s, 5.5 | 14.3 s, 6.3 | 19.8 s, 7.1 | +0.102 ± 0.044 | +0.216 ± 0.235 |
+
+- **`auto` fails its speed clause** (1.25 times faster at 20 views, predicted 1.5; 3.6 times at 40 against `off`, the old release has no memory there) and holds the accuracy one, so by the rule it does not become the default. **`sparse` changes the means by more than 0.05, as predicted.**
+- **`low_vram` is the one to use:** 2.6 times faster at 20 views, within 0.05 cm on dev and val. It was an arm, but not the predicted winner. `src/backbone/loopmap.py` stays on the old release: it runs at 512 x 384, which was not measured.
+- The new release holds 1.9 GB of weights instead of 4.6 GB.
+- `off` was not scored on all pixels: the job gave way to another GPU user at 03:47; the sampled scores of dev match the old release's within 0.03 cm.
+
+### E128: the 27 fresh scenes, before the run (17.12., 06:35)
+- **Why now:** Peter decided to read them before the method is released. Two arms, the 60 s method and the frozen *fine_32*, all pixels, 20 views, both backbones. Nothing is chosen between or tuned afterwards.
+- **What is already known of them:** E102af's H21 scored the backbones and the 60 s method there (Déjà View 11.880 / 3.838 and 10.850 / 3.478 cm, LoopMap 7.931 / 2.713 and 7.912 / 2.793). Déjà View fails on ai_024_017 (99 cm) and ai_046_004 (97 cm), which dominate any mean. So the change is reported on all 27 scenes and, fixed here in advance, on the scenes where the backbone alone is below 50 cm. *fine_32* was never run there.
+- **Prediction, from the 26 scenes of dev, train and val** (change +0.208 ± 0.093 cm on Déjà View, +0.145 ± 0.056 on LoopMap; paired log gap +7.4 ± 1.7 % and +3.9 ± 1.3 %): below 50 cm, *fine_32* is worse than the 60 s method by 0.05 to 0.35 cm in the mean on Déjà View and by 0.03 to 0.25 on LoopMap, and it beats no refinement on at least 20 of 27 scenes on Déjà View.
+- **What would refute it:** a change outside these ranges, or fewer than 20 scenes better than no refinement. If the mean change is at most 0.10 cm on both backbones, val's loss was bad luck and *fine_32* may replace the 60 s method; if not, val's loss is confirmed and *fine_32* is a faster trade-off, not a successor.
+- **Check of the harness:** the 60 s method must reproduce H21 within 0.02 cm in the median.
+
+### E128a: scaling up to whole Hypersim trajectories, before the run (17.12., 06:40)
+- **Question:** 40 views are the most measured so far; a Hypersim camera path has up to 100. `e128_bench.py` now runs 10 to 100 views of the living room (100 frames), and 20, 60 and 99 of the bedroom and the hotel lobby (99 each), cold, 3 repeats, median. More views are a denser sampling of the same path, not a longer one.
+- **Déjà View** peaked at 8.2 GB with 40 views, almost all of it in its per-view decoders. They now run on 8 views at a time (`decode_views`, dvlt's own option), which its authors state is equivalent; checked here by the Chamfer distance at 20 views. The 60 s method already fails at 30 views, so there is no baseline beyond 20.
+- **Prediction for *fine_32* on the living room at 100 views**, extrapolated from 20 to 40: about 500 pairs at 61 ms, 4 s of encoding, 4 s of edges, 2 s of solving: 36 to 45 s without the backbone, an exponent from 20 to 100 views of at most 1.1, and a peak below 8.5 GB. Déjà View attends across all views, so its time grows faster than linear: 10 to 20 s.
+- **Refuted** if 100 views run out of memory, the exponent exceeds 1.1, or the time leaves the range. The solver is not strictly linear: its knot-camera coupling takes memory quadratic in the views, and the reduced camera system cubic time, both expected to be small at 100.
+- The Chamfer distance is reported with and without refinement to show that the long runs work, on three dev scenes; it is no accuracy claim.
+
+### E128: does the solver converge from both backbones? Before the run (17.12., 07:45)
+- **Why:** Peter asks whether the losses on val, and the gap between Déjà View and LoopMap, come from a solve that did not converge. Only dev and train were checked so far: 4 steps end at most 0.14 % above 10 steps in energy.
+- **A bug found in the stored energies:** on the fresh scene ai_011_004 (both backbones) *fine_32* took no step. More than 1 % of its matches start behind their target camera, the solver then called the starting energy infinite, and no step can lower that: the output was the input with one focal length and snapped edges. A step may now leave as many matches behind as the start has. Every other scene starts below the limit, so nothing changes there. The scene is re-scored after its result was seen; it was not chosen.
+- **Runs (`e128_convergence.py`, val and fresh, a diagnosis: no setting is chosen from it):** the same energy minimized with 4 steps, with up to 60, and with up to 60 from the true cameras and depth. The anchor ties each solution to its own backbone's depth, so the two backbones minimize different energies and need not agree even when both converge.
+- **Prediction:** 60 steps lower the energy by less than 0.5 % and move the error by less than 0.03 cm in the median, on both backbones. From the truth the energy ends within 1 % of the normal one on at least 80 % of the scenes: one minimum, so what limits the result is the energy (matches and anchor), not the solver. The bad starts (ai_009_009, ai_024_017 on Déjà View) are the exception: a lower energy from the truth, so they are stuck.
+- **Refuted** by a larger change from more steps, or by lower energies from the truth on more than 20 % of the scenes.
+
+### E128: fresh scenes, scaling to 100 views and convergence, results (17.12., 08:05)
+- **Fresh scenes (mean / median cm, all pixels; scenes whose backbone is above 50 cm left out as fixed before):**
+
+  | | Déjà View, 25 scenes | LoopMap, 26 scenes |
+  |---|---|---|
+  | no refinement | 3.94 / 2.64 | 3.61 / 1.94 |
+  | 60 s method | 3.55 / 2.35 | 3.46 / 1.89 |
+  | *fine_32* | 3.59 / 2.30 | 3.51 / 1.83 |
+  | change, mean ± SE | +0.04 ± 0.03 | +0.05 ± 0.04 |
+
+  **Below 0.10 on both backbones**, so by the rule *fine_32* may replace the 60 s method. The prediction for Déjà View (+0.05 to +0.35) was too pessimistic, the one for LoopMap holds; 24 of 27 scenes beat no refinement on Déjà View (23 before the fix below).
+- **But val's loss is not only bad luck:** over all 27 scenes Déjà View loses 0.60 ± 0.56 cm, from ai_024_017 alone (95 cm without refinement, 72 with the 60 s method, 87 with *fine_32*). Grouped after the fact over val and fresh, the loss is 0.08 cm on the 33 scenes where Déjà View is below 10 cm and 0.87 on the 3 between 10 and 50. *fine_32* corrects bad starts less.
+- **Harness check:** the registered comparison with H21 was wrong, H21 scored sampled points. With H21's scorer, six scenes reproduce it within 0.005 cm, except ai_024_017 on Déjà View (0.43 of 80).
+- **Scaling (cold, median of 3, ResDBA / with Déjà View; peak):** living room 8.0 / 9.2 s at 20 views, 24.6 / 30.0 at 60, 43.1 / 55.4 at 100; bedroom 40.4 / 52.5 and lobby 43.3 / 55.4 at 99. Exponent from 20 views on 1.04 to 1.05, Déjà View 1.47. Peak 5.0, 6.3 and 8.1 GB. All predictions hold. 100 views are about the limit of 10 GB: PyTorch had to empty its cache once a run. Refinement lowers the error at the full path on all three (1.23 to 1.03, 1.31 to 0.93, 5.48 to 3.66 cm).
+- **The release ran out of memory at 80 views:** its encoder joined the batches, holding every feature twice. It now fills them in place: 43.1 s and 7.7 GB at 100 views, same error.
+- **Convergence, cut to 10 scenes at Peter's request (8 of val, ai_011_004 and ai_024_017; the largest losses among them):** 60 steps lower the energy by 0.12 % (Déjà View) and 0.002 % (LoopMap) in the median and change the error by less than 0.001 cm. Started from the truth, the energy ends within 1 % on 17 of 20, never more than 1 % lower, and higher on the other 3. **So the solver converges, and no better minimum was found: the energy (matches, anchor, coarse correction) is what limits the result.** ai_009_009 is converged too (9.95 cm against 10.09, and 7.82 for the 60 s method): my prediction that it is stuck is refuted.
+  - The exception is ai_024_017 on Déjà View, where 4 steps stop 3.6 % too high: 60 steps reach 78 cm instead of 87, and from the truth 54 at nearly the same energy. The energy barely tells these apart.
+- **The skipped scene ai_011_004, fixed:** 4.67 instead of 4.74 cm on Déjà View, 0.64 as before on LoopMap. The table contains the fixed scores; no rounded change moves.
+
+### E128v2: three upgrades of the linear solver, before the runs (17.12., 08:50)
+- **Audit of val (no run):** *fine_32* against the 60 s method, Déjà View +0.376 cm mean, +0.191 median change, worse on 9 of 11; ai_009_009 alone is +2.27, without it +0.187. LoopMap +0.174 / +0.043, worse on 6 of 11, ai_005_005 +0.93. So one scene doubles the mean, but the loss is real without it.
+- **Protocol:** every choice on Hypersim dev (3) and train (12) and ScanNet++ dev (5, E130d's data, Déjà View only). Matches are stored once, variants change only the solve and the snap (`e128_upgrade.py`). The Chamfer distance queries every 8th pixel against all. `agree` is the distance between both backbones' refined clouds.
+- **Snap order:** snapping before the solve, and before and after, against after. Prediction: before and after lowers the mean over both backbones; refuted if neither order gains 0.02 cm on dev and train.
+- **Wide kernel and yielding anchor:** Cauchy cutoff 27, 9, 3 px over the first steps; anchor cutoff 1 or 0.3 standard deviations instead of 3; 16 px knots. On an analytic scene with a patch at twice its depth the plain solver already removes 90 % with exact matches, the falling cutoff only saves steps, the yielding anchor halves what is left. Prediction: the anchor brings the backbones closer (`agree` falls by 10 %), the cutoff alone changes less than 0.02 cm. Refuted otherwise.
+- **Shared intrinsics (log f, cx, cy) in the solve:** the analytic test recovers +2 % and 1.9 px of 64. Prediction: on ScanNet++ dev the pose AUC@3 is at least Déjà View's without the true intrinsics; Hypersim, whose principal point is centred, loses at most 0.02 cm.
+- **Rule:** a change is kept if it lowers the mean over both backbones on dev and train by at least 0.02 cm, or the ScanNet++ dev error at no Hypersim loss above 0.02, and stays below 15 s at 20 and 9 GB at 100 views. Then val, fresh and ScanNet++ val are read once.
+
+### E128v2: results on the tuning scenes, and the frozen method (17.12., 09:12)
+- **Hypersim dev and train (15 scenes), mean / median change against *fine_32* in cm; `agree` is the mean distance between the two backbones' refined clouds (2.475 without refinement); ScanNet++ dev (5) with error and pose AUC@3:**
+
+  | variant | Déjà View | LoopMap | agree | ScanNet++ dev |
+  |---|---|---|---|---|
+  | *fine_32* | 0 | 0 | 1.805 | 1.016, 0.861 |
+  | no refinement | +0.460 / +0.428 | -0.139 / +0.070 | 2.475 | 1.241, 0.818 |
+  | true intrinsics | not run on train | | | 0.976, 0.981 |
+  | one centred camera, focal length solved (*focal*) | -0.009 / -0.010 | +0.001 / +0.002 | 1.812 | 0.975, 0.956 |
+  | ... and 16 px knots (*f16*) | -0.030 / -0.051 | +0.006 / 0.000 | 1.743 | 0.962, 0.956 |
+  | ... and snap before and after (*f16_both*) | -0.047 / -0.051 | -0.007 / +0.002 | 1.723 | 0.963, 0.957 |
+  | ... and falling cutoff | -0.053 / -0.046 | +0.024 / +0.010 | 1.715 | 0.963, 0.957 |
+  | ... and anchor cutoff 0.5 (***v2***) | -0.152 / -0.053 | +0.031 / +0.025 | 1.615 | 0.957, 0.960 |
+
+- **Intrinsics:** E131b's cause is right but its picture is not: the true principal point of ScanNet++'s views is exactly the image center. What is off is Déjà View's fit, whose center jitters by 1 to 3 px between views and whose focal length is 0.3 to 1 % long. Solving (f, cx, cy) from that start reaches only 0.893, a solved center with the centred start 0.936, the fixed center with one solved focal length 0.956. So the center is held by a tight prior. The prediction (AUC at least Déjà View's, Hypersim loses at most 0.02) holds.
+- **Snap order:** before instead of after changes nothing; before and after gains 0.015 cm on top of 16 px knots, alone 0.01 on dev: the prediction of 0.02 is missed.
+- **Falling cutoff:** refuted as an accuracy gain, as predicted (+0.00 alone). **Yielding anchor:** brings the backbones 10.5 % closer than *fine_32*, as predicted, at 0.03 cm on LoopMap.
+- **Frozen: *v2*.** It has the lowest mean over both backbones (-0.061 cm; *v2_stiff*, which hurts neither, -0.031). 8.5 s at 20 views and 47.7 s at 100 without the backbone, 8.1 GB at 100 (the stored features); pose AUC@3 1.000 at both, so the sparse graph does not drift.
+- **Prediction for the one reading of val, fresh and ScanNet++ val:** on Hypersim *v2* is better than *fine_32* on Déjà View by 0.05 to 0.30 cm on val, but stays worse than the 60 s method there; on LoopMap within 0.10 cm of *fine_32*; the backbones end 10 % closer. On ScanNet++ val, pose AUC@3 at least 0.90, above Déjà View on at least 15 of 20, and a Chamfer distance below the first version's 1.871 cm.
+
+### E128w: what holds ResDBA back, the anchor or the matches? Before the runs (17.12., 09:20)
+- **Question (Peter):** neither the backbone nor the matches can be trusted alone; is the depth anchor the limit?
+- **Runs:** *v2* on Hypersim dev and train and on ScanNet++ dev, changing one weight at a time. The anchor's weight is multiplied by 1e-6, 0.01, 0.1, 10 and 100 at an unchanged cutoff of 2 % of depth, the matches' by 1e-6, 0.01, 0.1, 10 and 100; *free* removes the anchor and the pose prior together. Two oracles that read the ground truth, for diagnosis only: *clean* drops matches more than 2 px off or onto an occluded point, *exact* also moves the kept ones to the true pixel. Each oracle runs with the anchor at 1 and at 0.01. *v2* itself stays frozen, whatever comes out.
+- **Hypotheses:** (1) both extremes lose to *v2* on the mean over both backbones. Refuted if either is better by 0.02 cm. (2) The optimum over the anchor's weight is flat: 0.1 to 10 stays within 0.10 cm. (3) The limit is the wrong matches, not the weights: *clean* gains more than the best weight does. Refuted otherwise; then the anchor or the 16 px knots are the limit.
+
+### E128m: is LoopMap's failure on ai_005_005 a mirror? (17.12., 09:20)
+- **Hypothesis:** LoopMap puts the glossy back wall up to 2.4 m too deep (median, 11 % of view 13) because matches follow the reflected room, so no energy over matches could repair it. Refuted if the matches triangulate nearer to the wall than to its mirror image.
+- **Test:** the wall is the plane x = -2.592 m, which holds 96 % of LoopMap's pixels more than 1 m too deep; Hypersim gives it no label. The true room is reflected across the plane and rendered into each view; RoMa's matches on the wall are triangulated with the true cameras (parallax over 2 degrees).
+- **Result: refuted.** 8,698 matches on the failing pixels: wall 6.30 m, triangulated 6.58 m, mirror image 8.95 m (medians); 5 % lie nearer to the mirror image. View 13 alone: 5.28, 5.49 and 7.33 m. The depth error is LoopMap's own. The matches are noisy there (median 33 cm off the wall, 1.6 cm elsewhere; predicted sigma 1.8 against 1.2 px) but point the right way. Scope: the mirror image exists only where the 20 views saw the reflected room.
+
+### E128v2: val, fresh and ScanNet++ val, read once (17.12., 09:30)
+- **Hypersim, Chamfer distance in cm, mean / median over scenes (full protocol, 20 views):**
+
+  | scenes | backbone | no refinement | 60 s method | *fine_32* | ***v2*** | *v2* better than: none, 60 s, *fine_32* |
+  |---|---|---|---|---|---|---|
+  | val, 11 | Déjà View | 5.10 / 3.97 | **3.80 / 3.09** | 4.17 / 3.60 | 3.94 / 3.46 | 9, 3, 7 |
+  | val, 11 | LoopMap | 6.19 / 3.91 | 5.89 / **3.47** | 6.07 / 3.60 | **4.05** / 3.51 | 8, 6, 5 |
+  | fresh, 25 | Déjà View | 3.94 / 2.64 | **3.55** / 2.35 | 3.59 / **2.30** | 3.65 / 2.36 | 22, 10, 9 |
+  | fresh, 26 | LoopMap | 3.61 / 1.94 | **3.46** / 1.89 | 3.51 / **1.83** | 3.62 / 2.07 | 13, 7, 5 |
+  | fresh, all 27 | Déjà View | 10.35 / 2.74 | 9.38 / 2.61 | 9.98 / **2.51** | **7.89** / 2.65 | 23, 12, 9 |
+  | fresh, all 27 | LoopMap | **6.54** / 2.04 | 6.66 / 2.07 | 6.70 / **2.01** | 6.73 / 2.08 | 13, 8, 6 |
+
+- **ScanNet++ val, 20 rooms, Déjà View, means:**
+
+  | | Chamfer (cm) | F1@5cm | normal consistency | AUC@3 | AUC@30 |
+  |---|---|---|---|---|---|
+  | no refinement (E131a) | 2.094 | 0.914 | **0.885** | 0.826 | 0.979 |
+  | first version, 128 s, camera fixed (E131a) | 1.871 | 0.933 | 0.878 | 0.696 | 0.961 |
+  | *fine_32*, median focal length | 1.736 | **0.942** | 0.884 | 0.886 | 0.986 |
+  | ***v2*** | **1.729** | 0.938 | 0.881 | **0.951** | **0.994** |
+
+- **Predictions:** Déjà View on val -0.24 (predicted -0.05 to -0.30), still behind the 60 s method: hold. The backbones end 50 % closer on val (4.69 to 2.35 cm) and on fresh (4.59 to 2.32; median 1.39 to 1.25): hold. ScanNet++: AUC 0.951, above Déjà View in 19 of 20 rooms, Chamfer distance below 1.871: hold. **LoopMap within 0.10 cm: refuted on val, in our favour (-2.02, one scene), and on fresh without the failures it is 0.11 worse.**
+- **The yielding anchor is a trade, not a gain.** It repairs predictions that are far off: ai_005_005 on LoopMap 28.5 to 7.5 cm, ai_024_017 on Déjà View 86.9 to 29.5, ai_009_009 on Déjà View 10.1 to 7.9. It damages good ones: ai_011_004 on LoopMap 0.64 to 2.08, ai_029_005 4.15 to 5.83 (Déjà View 4.71 to 6.30). On 26 fresh scenes LoopMap gains nothing over no refinement. The 12 tuning scenes of train showed the same sign (+0.03 on LoopMap), and choosing by the mean over both backbones accepted it. *v2* stays the frozen choice; no setting changes after this reading.
+
+### E128w: results of the weights and the oracles (17.12., 09:45)
+- **15 tuning scenes of Hypersim (dev and train), mean / median Chamfer distance in cm, *v2* with one change:**
+
+  | change | Déjà View | LoopMap | mean of both |
+  |---|---|---|---|
+  | no refinement | 3.72 / 1.95 | **2.83** / 1.46 | 3.27 |
+  | matches off (snap only) | 3.69 / 1.90 | 2.91 / 1.37 | 3.30 |
+  | matches x 0.01 | 3.63 / 1.78 | 2.91 / 1.32 | 3.27 |
+  | matches x 0.1 | 3.43 / 1.67 | 2.93 / **1.23** | 3.18 |
+  | ***v2*** | **3.11** / 1.69 | 3.00 / 1.33 | **3.05** |
+  | anchor x 0.1 | 3.15 / 1.73 | 3.00 / 1.40 | 3.07 |
+  | anchor x 0.01 | 3.14 / 1.74 | 3.01 / 1.43 | 3.07 |
+  | anchor off | 3.34 / 1.74 | 3.41 / 1.44 | 3.37 |
+  | anchor and pose prior off | 6.18 / 1.74 | 4.79 / 1.44 | 5.48 |
+  | anchor x 10; x 100 | 3.41; 3.66 | 2.99; 3.05 | 3.20; 3.36 |
+  | matches x 10; x 100 | 3.87; 5.78 | 3.68; 5.51 | 3.78; 5.64 |
+  | oracle: wrong matches removed | 3.19 / 1.64 | 2.79 / 1.25 | 2.99 |
+  | oracle: and exact positions | 3.06 / 1.45 | 2.65 / 1.13 | 2.85 |
+  | ... with anchor x 0.01 | 3.01 / 1.45 | 2.55 / 1.12 | 2.78 |
+
+- **(1) holds:** on the mean over both backbones either extreme loses, by 0.25 (matches off) and 0.32 cm (anchor off). By backbone it is not symmetric: Déjà View needs the matches (3.69 without), LoopMap is better without any refinement on the mean (2.83 against 3.00), not on the median.
+- **(2) refuted on one side:** a weaker anchor changes 0.02 cm down to a hundredth, a ten times stronger one costs 0.15. With its low cutoff the anchor is already nearly off wherever the matches object, so a still weaker one cannot help: the anchor does not hold the method back. Without any, pixels nobody matched drift.
+- **(3) holds, but the gain is small:** removing every wrong match gains 0.07 cm, no other weight gains anything. Moving the remaining ones to their true pixels as well gains 0.20 cm and leaves 2.85. Neither weight nor match quality is the main limit.
+- **ScanNet++ dev (5), Déjà View:** the same picture: 0.957 cm, 1.204 with the matches off, 1.003 with the anchor off, 0.928 without wrong matches, 0.806 with exact ones, 0.665 with exact ones and the weak anchor. On real images the matches' precision matters more.
+
+### E128v2: 10 to 100 views (17.12., 09:53)
+- Living room ai_010_007, Déjà View, RTX 3080 (10 GB), weights loaded, nothing cached, median of 3:
+
+  | views | 10 | 20 | 40 | 60 | 80 | 100 |
+  |---|---|---|---|---|---|---|
+  | ResDBA (s) | 3.8 | 8.5 | 17.4 | 26.8 | 37.2 | 47.9 |
+  | with Déjà View (s) | 4.3 | 9.7 | 20.3 | 32.2 | 45.7 | 60.1 |
+  | peak (GB) | 4.7 | 5.0 | 5.6 | 6.3 | 7.0 | 8.1 |
+  | Chamfer before (cm) | 2.05 | 1.60 | 1.43 | 1.27 | 1.30 | 1.23 |
+  | Chamfer after (cm) | 1.66 | 1.13 | 1.08 | 1.01 | 1.02 | 1.00 |
+  | pose AUC@3 before | 1.000 | 0.988 | 0.991 | 0.987 | 0.988 | 0.987 |
+  | pose AUC@3 after | 1.000 | 1.000 | 1.000 | 0.999 | 1.000 | 1.000 |
+
+- 11 % slower than *fine_32* at 100 views, and better at every count (1.18 to 1.13 cm at 20 views, 1.03 to 1.00 at 100).
+
+### E128w: what remains with perfect matches? Before the run (17.12., 10:06)
+- 2.85 cm remain on the tuning scenes with perfect matches (*exact*), and most of it on pixels that have a match nearby. So something else in the method must hold it. One change each on top of *exact*: 20 steps instead of 6; smoothness sigma 0.02 instead of 0.005; knots every 8 px; pose prior sigma 0.1 instead of 0.003; and smoothness and anchor x 0.01 together. The largest gain names the limit. Expected: the smooth correction on knots. If none gains 0.2 cm, the remaining error is finer than any knot can correct, or sits in a few scenes whose start is too far off.
+
+- **Results (10:17):** no setting of the solver is the limit. With *exact* (2.85 cm on the mean of both): 20 steps 2.85, softer correction 2.77, knots every 8 px 2.83, loose poses 2.85, soft correction and weak anchor 2.84. None gains 0.2 cm.
+- **One hall is 46 % of the mean.** ai_047_008 (16 views, rows of identical chairs, seen in two opposite directions) is about 20 cm off before and after, with RoMa's matches and with exact ones. Without it the means of both backbones over 14 scenes are 2.12 (none), 2.07 (matches off), 2.22 (anchor off), 1.77 (*v2*), 1.73 (*clean*), 1.58 (*exact*); *v2* then also wins on every weight tried, and on LoopMap stays level with no refinement (1.64).
+- **Not missing matches either:** 90 % of the pixels have a match within 8 px that is within 2 px of the truth, and they carry 84 % of *v2*'s error (2.57 of 3.11 cm on Déjà View, 2.57 of 3.00 on LoopMap; every 8th pixel queried). Of all matches 87 to 98 % a scene are within 2 px.
+- **Not misplaced views:** one free Sim(3) per view lowers the point error by more than 0.3 cm on one of 14 scenes only (the hall was not measured): ai_006_006 on Déjà View, 10.5 to 6.6 cm, whose views fall into two groups without a correct match between them. What remains is the depth's shape inside each view.
+- **A hint only:** *v2*'s error rises with the depth error that one pixel of disparity causes, 1 to 8 cm by scene (Spearman 0.58, 15 scenes, p = 0.02). That would make low parallax the physical limit; not tested further.
+- **For the talk:** the anchor is not what holds ResDBA back; it already yields where matches object. Its cost shows elsewhere: on val and the fresh scenes the low cutoff lets noisy matches damage good LoopMap predictions. What is missing is a measure of which source to trust where, not a better global weight.
+- *v2* was motivated by failures seen on val (E128's audit of ai_005_005 and ai_009_009), though every setting was chosen on the tuning scenes. Val is therefore not blind to the idea; the fresh scenes and ScanNet++ val are the cleaner evidence, and there LoopMap gains nothing.
+
+### E128v2: release (17.12., 10:20)
+- `resdba_release` carries *v2* as its default. Its `refine()` reproduces the development tree at 20 views to the last digit shown (1.1338 cm, 8.49 s, 4.99 GB), and at 40 to 80.
+- At 100 views it first ran out of memory in the linear solve, whose einsum copied the block between cameras and knots. One product over the flattened block avoids the copies: 47.6 s, 7.72 GB, 1.003 cm.
+
+### E128x: a free principal point and an anchor that keeps pulling, before the runs (17.12., 11:00)
+- **Scenes:** dev and train of Hypersim (15) and ScanNet++ dev (5) only. Baseline *v2*. One change each; *v2* (release 774fa91) stays if none passes.
+- **(1) Principal point.** Solve (cx, cy) too, from the image center, with a prior of 0.05 of the image width (25 px) instead of holding it. Accepted if the ScanNet++ dev Chamfer falls, its pose AUC@3 does not, and the Hypersim mean of both backbones rises by at most 0.01 cm. Expected to fail: the true center is the image center on these rooms, and *lens_center* (prior 0.03) lost 0.02 AUC in the first round.
+- **(2) Clean LoopMap scenes get worse** (tuning mean 3.00 against 2.83 cm raw). Hypothesis: once noisy matches push a knot past the Cauchy cutoff (0.5 sigma, 2 % of depth), the anchor's force falls towards 0 and the knot drifts. Refuted if the added error sits on pixels that stayed within the cutoff.
+- **Arm A,** pseudo-Huber anchor c^2 (sqrt(1 + s / c^2) - 1) with c = 0.25, 0.5 and 1: the force saturates instead of vanishing. **Arm B,** support gate: the low cutoff only where the matches' information on log depth exceeds the anchor's by a factor; 3 sigma elsewhere.
+- **Accepted if** the LoopMap tuning mean is at most 2.90 cm, Déjà View at most 3.15, ScanNet++ dev no worse than *v2* (0.957 cm, 0.960), and the patch at twice its depth still comes back in the unit test.
+- **If accepted,** val, fresh and ScanNet++ val are read a second time. The failure this targets (ai_011_004, fresh) was seen there, so these are then no longer blind.
+- **Results (11:08): both refuted, *v2* stays, no v0.2, and no second reading of val, fresh or ScanNet++ val.** Means in cm:
+
+  | variant | Déjà View | LoopMap | ScanNet++ dev | AUC@3 |
+  |---|---|---|---|---|
+  | ***v2*** | 3.109 | 2.998 | 0.957 | 0.960 |
+  | free principal point | 3.113 | 3.000 | 0.957 | 0.938 |
+  | pseudo-Huber, c = 0.25 | 3.128 | 2.998 | 0.958 | 0.961 |
+  | c = 0.5 | 3.162 | 2.990 | 0.960 | 0.959 |
+  | c = 1 | 3.194 | 2.989 | 0.962 | 0.957 |
+  | gate, matches outweigh the anchor 1 x | 3.149 | 2.999 | 0.957 | 0.960 |
+  | 10 x | 3.190 | 2.990 | 0.963 | 0.958 |
+  | 100 x | 3.210 | 2.990 | 0.963 | 0.957 |
+  | cutoff 3 everywhere | 3.208 | 2.990 | 0.963 | 0.957 |
+
+- **The drift hypothesis is refuted.** On seven tuning scenes where LoopMap gets worse, 93 to 98 % of the pixels stay within the cutoff, and in five of them these carry nearly all of the added error (ai_017_003: 0.53 cm within, 0.12 past it; only ai_032_005 has it past the cutoff, and ai_010_006 half). The damage is many small moves, which no shape of the anchor's tail can prevent.
+- **LoopMap's gap is one scene.** Without the hall ai_047_008 LoopMap is level over 14 scenes: 1.644 cm with *v2*, 1.640 without refinement.
+- Both anchors pass the unit test of the patch at twice its depth (under 10 % of the error left), and a focal length off by 2 % with a center off by (+12, -10) px is recovered to 0.1 % and 0.8 px, up to the global scale. The first GPU run started while this test still failed, because it compared poses in the wrong gauge; the solver did not change after.
+
+### E128v2: the release commit 774fa91 at 10 to 100 views (17.12., 11:17)
+- One run of `refine()`, living room, median of 3: 3.8, 8.5, 17.3, 26.7, 37.1 and 47.7 s at 10, 20, 40, 60, 80 and 100 views; peak 4.7, 5.0, 5.7, 6.4, 7.0 and 7.7 GB; the Chamfer distances equal the development tree's. Slide 2 shows these.

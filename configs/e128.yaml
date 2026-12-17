@@ -1,0 +1,137 @@
+# Arms of E128 (issue #128): what makes ResDBA linear in the number of views, one change at
+# a time. `from` copies another arm. Run with experiments/scripts/e128_{accuracy,bench}.py.
+
+# E102af's frozen method: 800 px, warp refiners 4 and 2, every covisible pair, 10 x 30
+base: {}
+
+# E128c: encode once, decode in batches, correlation on the lattice; nothing else changes.
+# The batch only bounds the memory: 8 pairs at 800 px need more than 10 GB
+scene: {from: base, matcher: scene, batch: 2}
+
+# E128d: sparse graph; k geometric and k_visual DINOv3 neighbors per view, spanning tree
+k4: {from: scene, k: 4}
+k6: {from: scene, k: 6}
+k8: {from: scene, k: 8}
+k4v2: {from: scene, k: 4, k_visual: 2}
+k6v2: {from: scene, k: 6, k_visual: 2}
+k8v2: {from: scene, k: 8, k_visual: 2}
+k6v2_apart: {from: k6v2, baseline_min: 0.05}
+
+# E128e: earlier exit and smaller input, all pairs
+exit4: {from: scene, last: 4}
+exit4_640: {from: exit4, size: 640}
+exit4_512: {from: exit4, size: 512, batch: 4}
+exit4_384: {from: exit4, size: 384, batch: 4}
+
+# E128f and g: matches on a stride grid, coarse residual, exact Gauss-Newton steps;
+# match_weight keeps the data term's total: (stride / 2)^2
+grid16: {from: exit4_512, solver: grid, stride: 8, grid: 16, match_weight: 16}
+grid32: {from: grid16, grid: 32}
+grid8: {from: grid16, grid: 8}
+grid16_s4: {from: grid16, stride: 4, match_weight: 4}
+grid16_s16: {from: grid16, stride: 16, match_weight: 64}
+grid16_w64: {from: grid16, match_weight: 64}
+grid16_w32: {from: grid16, match_weight: 32}
+grid16_w4: {from: grid16, match_weight: 4}
+grid16_w1: {from: grid16, match_weight: 1}
+grid16_edges: {from: grid16, edge_matches: false}
+grid16_first: {from: grid16, snap_first: true, snap_last: false}
+grid16_flat: {from: grid16, cfg: {sigma_image: 1000.0}}
+
+# Why the coarse solver trails the per-pixel one: is the latter stopped early?
+exit4_512_it5: {from: exit4_512, iters: 5}
+exit4_512_it40: {from: exit4_512, iters: 40}
+grid16_it2: {from: grid16, iters: 2}
+grid16_it4: {from: grid16, iters: 4}
+grid16_it6: {from: grid16, iters: 6}
+grid8_it4: {from: grid8, iters: 4}
+
+# ... or does it average more matches? Denser ones for knots, fewer for pixels
+grid8_s4: {from: grid8, stride: 4, match_weight: 4}
+pixel_s4: {from: exit4_512, stride: 4, iters: 5, cfg: {data_weight: 4.0}}
+pixel_s8: {from: exit4_512, stride: 8, iters: 5, cfg: {data_weight: 16.0}}
+
+# E128h: edges from a faster network than DepthPro, or no snap at all
+anything: {from: base, snap: anything-large}
+unsnapped: {from: base, snap: none}
+grid16_anything: {from: grid16, snap: anything-large}
+
+# The stages together: candidates for the new default, and the edge network's size
+fine: {from: exit4_640, batch: 4, k: 8, solver: grid, stride: 8, grid: 16, match_weight: 16, iters: 4, snap: anything-large}
+fast: {from: fine, size: 512, k: 6}
+fine_32: {from: fine, grid: 32}
+fine_small: {from: fine, snap: anything-small}
+
+# Attention on smaller images than the refiner's, as RoMa's own two passes have it
+fine_c512: {from: fine_32, coarse: 512}
+fine_c448: {from: fine_32, coarse: 448}
+fine_c384: {from: fine_32, coarse: 384}
+fine_s4: {from: fine_32, stride: 4, match_weight: 4}
+
+# Where the combined method loses on val: the solver, its steps, or the graph
+fine_pixel: {from: fine_32, solver: joint, stride: 2, match_weight: 1, iters: 10}
+fine_it10: {from: fine_32, iters: 10}
+fine_k12: {from: fine_32, k: 12}
+
+# E128v2: one change each on fine_32, chosen on dev and train only
+first: {from: fine_32, snap_first: true, snap_last: false}
+both: {from: fine_32, snap_first: true}
+gnc: {from: fine_32, iters: 6, cfg: {c_start: 27.0}}
+anchor1: {from: fine_32, iters: 6, cfg: {c_anchor: 1.0}}
+anchor03: {from: fine_32, iters: 6, cfg: {c_anchor: 0.3}}
+gnc_anchor1: {from: fine_32, iters: 6, cfg: {c_start: 27.0, c_anchor: 1.0}}
+gnc_anchor03: {from: fine_32, iters: 6, cfg: {c_start: 27.0, c_anchor: 0.3}}
+knots16: {from: fine_32, grid: 16}
+lens: {from: fine_32, cfg: {optimize_intrinsics: true}}
+# One camera: the principal point at the image center, the focal length shared or solved
+center: {from: fine_32, camera: center}
+focal: {from: center, cfg: {optimize_intrinsics: true, sigma_center: 1.0e-6}}
+focal_pose01: {from: focal, cfg: {sigma_pose: 0.01}}
+focal_pose03: {from: focal, cfg: {sigma_pose: 0.03}}
+focal_anchor: {from: focal_pose01, cfg: {c_anchor: 0.5}}
+focal_wide: {from: focal_pose03, cfg: {sigma_anchor: 0.08}}
+lens_center: {from: focal_pose01, cfg: {sigma_center: 0.03}}
+# ... together with 16 px knots, and one further change each
+f16: {from: focal, grid: 16}
+f16_both: {from: f16, snap_first: true}
+f16_yield: {from: f16, iters: 6, cfg: {c_start: 27.0, c_anchor: 0.5}}
+f16_pose01: {from: f16, cfg: {sigma_pose: 0.01}}
+f16_soft: {from: f16, cfg: {sigma_smooth: 0.01}}
+f16_stiff: {from: f16, cfg: {sigma_smooth: 0.0025}}
+f16_w32: {from: f16, match_weight: 32}
+v2_stiff: {from: f16_both, cfg: {sigma_smooth: 0.0025}}
+v2_anchor1: {from: f16_both, iters: 6, cfg: {c_start: 27.0, c_anchor: 1.0}}
+v2_yield: {from: f16_both, iters: 6, cfg: {c_start: 27.0, c_anchor: 0.5}}
+v2_gnc: {from: f16_both, iters: 6, cfg: {c_start: 27.0}}
+# Frozen 17.12., 09:12
+v2: {from: v2_yield}
+# E128w: one weight at a time; c_anchor * sigma_anchor, the cutoff in log depth, stays 0.02
+anchor_0: {from: v2, cfg: {sigma_anchor: 40.0, c_anchor: 0.0005}}
+anchor_001: {from: v2, cfg: {sigma_anchor: 0.4, c_anchor: 0.05}}
+anchor_01: {from: v2, cfg: {sigma_anchor: 0.12649, c_anchor: 0.15811}}
+anchor_10: {from: v2, cfg: {sigma_anchor: 0.012649, c_anchor: 1.5811}}
+anchor_100: {from: v2, cfg: {sigma_anchor: 0.004, c_anchor: 5.0}}
+match_0: {from: v2, match_weight: 1.6e-5}
+match_001: {from: v2, match_weight: 0.16}
+match_01: {from: v2, match_weight: 1.6}
+match_10: {from: v2, match_weight: 160}
+match_100: {from: v2, match_weight: 1600}
+free: {from: anchor_0, cfg: {sigma_pose: 100.0}}
+clean: {from: v2, oracle: clean}
+exact: {from: v2, oracle: exact}
+clean_anchor_001: {from: anchor_001, oracle: clean}
+exact_anchor_001: {from: anchor_001, oracle: exact}
+exact_steps: {from: exact, iters: 20}
+exact_soft: {from: exact, cfg: {sigma_smooth: 0.02}}
+exact_knots8: {from: exact, grid: 8}
+exact_pose: {from: exact, cfg: {sigma_pose: 0.1}}
+exact_loose: {from: exact_anchor_001, cfg: {sigma_smooth: 0.02}}
+# E128x: a free principal point; an anchor whose pull does not vanish
+v2_center: {from: v2, cfg: {sigma_center: 0.05}}
+huber_025: {from: v2, cfg: {anchor: huber, c_anchor: 0.25}}
+huber_05: {from: v2, cfg: {anchor: huber}}
+huber_1: {from: v2, cfg: {anchor: huber, c_anchor: 1.0}}
+gate_1: {from: v2, cfg: {gate: 1.0}}
+gate_10: {from: v2, cfg: {gate: 10.0}}
+gate_100: {from: v2, cfg: {gate: 100.0}}
+never: {from: v2, cfg: {c_anchor: 3.0}}
