@@ -12687,3 +12687,32 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - The run on the 27 fresh scenes had started and was stopped after 26 s; nothing of it was read.
 - **Re-measured in full, before the run:** the decisions of E128k on dev and train with the rules and bars unchanged (*fine* unless *fast* is within 0.03 cm of it; 32 px knots, the small edge network and the attention at 512 px each if they lose at most 0.01, in the mean of both backbones' medians over the 15 scenes). Val has been seen and does not enter that choice.
 - **Val, stage by stage, before the run:** 8 neighbors, 640 px with the exit at stride 4, and Depth Anything, each alone, to see which stage breaks the plan's bar of 0.05 cm. Prediction: the neighbors are the largest loss, because ai_009_009 is refined from a bad start (16 cm) and every extra pair helps there.
+
+### E128: full-pixel scores and where val's loss comes from (17.12., 02:45)
+- **Dev and train (15 scenes), change against the 60 s method in cm, mean / median, all pixels** (the 60 s method: 3.172 / 1.561 on Déjà View, 2.836 / 1.223 on LoopMap; no refinement 3.718 / 1.952 and 2.823 / 1.456):
+
+  | arm | Déjà View | LoopMap |
+  |---|---|---|
+  | *fine* | +0.067 / +0.073 | +0.129 / +0.071 |
+  | ***fine_32*** | +0.084 / +0.075 | +0.124 / +0.046 |
+  | *fast* | +0.245 / +0.131 | +0.116 / +0.099 |
+  | *fine_small* | +0.099 / +0.118 | +0.178 / +0.096 |
+  | *fine_c512* | +0.195 / +0.127 | +0.108 / +0.053 |
+  | 8 neighbors alone | +0.105 / +0.027 | +0.012 / +0.011 |
+  | 640 px, exit at stride 4, alone | -0.008 / +0.003 | +0.074 / +0.012 |
+  | Depth Anything alone | +0.040 / +0.012 | +0.032 / +0.007 |
+
+  **The unchanged rules pick *fine_32* again** (mean of both medians 0.061, against 0.072 for *fine*, 0.115 for *fast*, 0.107 for the small network, 0.090 for 512 px attention). The sampled scores misled no decision.
+- **Val (11 scenes), all pixels, mean ± SE / median change** (the 60 s method 3.798 / 3.087 and 5.895 / 3.468, as in E102af; no refinement 5.102 / 3.971 and 6.187 / 3.907):
+
+  | arm | Déjà View | LoopMap |
+  |---|---|---|
+  | 8 neighbors | +0.091 ± 0.042 / +0.029 | +0.070 ± 0.054 / +0.006 |
+  | 640 px, exit at stride 4 | +0.089 ± 0.060 / +0.022 | +0.014 ± 0.015 / +0.007 |
+  | Depth Anything | +0.029 ± 0.020 / +0.031 | +0.066 ± 0.051 / -0.021 |
+  | ***fine_32*** | +0.376 ± 0.201 / +0.191 | +0.174 ± 0.099 / +0.043 |
+
+  Val reads 4.174 / 3.596 cm on Déjà View and 6.068 / 3.603 on LoopMap. *fine_32* keeps 71 % of the mean gain on Déjà View and 41 % on LoopMap, at 8.0 s against 58.4 s (7.3 times faster).
+- **Each stage alone breaks the bar of 0.05 cm on one backbone, and the sum breaks 0.10.** My prediction that the neighbors cost the most is refuted: on Déjà View the three single changes add up to +0.209, the remaining +0.167 is the coarse solver with its sparser matches, or an interaction. ai_009_009 alone gives 2.27 of the summed 4.13.
+- **Hypothesis, before the run, on dev and train only:** the coarse solver is what fails when the start is bad. The closest scene there is ai_044_001, where it also loses the most (+0.51). *fine_pixel* (per-pixel solver, matches every 2 px, 10 x 30) should win back at least 0.10 cm there on Déjà View; *fine_it10* (10 exact steps instead of 4) and *fine_k12* (12 neighbors) test whether steps or pairs do.
+- **Rule:** an arm replaces *fine_32* if it lowers the change by at least 0.03 cm in the mean of both backbones, both in the mean and in the median over the 15 scenes, and stays under 15 s at 20 views. Otherwise *fine_32* stays. Only a replacement is scored on val again.

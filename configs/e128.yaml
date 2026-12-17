@@ -67,3 +67,8 @@ fine_c512: {from: fine_32, coarse: 512}
 fine_c448: {from: fine_32, coarse: 448}
 fine_c384: {from: fine_32, coarse: 384}
 fine_s4: {from: fine_32, stride: 4, match_weight: 4}
+
+# Where the combined method loses on val: the solver, its steps, or the graph
+fine_pixel: {from: fine_32, solver: joint, stride: 2, match_weight: 1, iters: 10}
+fine_it10: {from: fine_32, iters: 10}
+fine_k12: {from: fine_32, k: 12}
