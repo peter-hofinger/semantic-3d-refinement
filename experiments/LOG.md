@@ -12612,13 +12612,13 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 
 - Dev (5) agrees: Chamfer 1.460 -> 1.288 (5 / 0), F1 0.958 -> 0.971 (5 / 0), pose AUC@3 0.816 -> 0.600 (1 / 4).
 - **Prediction holds for the surface:** mean Chamfer lower, on 16 of 20 val scenes (bar 14). As on the synthetic sets the gain is accuracy and precision, recall and completeness stay. Largest loss: 99fa5c25e1, 4.10 -> 4.53 cm.
-- **Not as predicted: poses and normals.** Pose AUC@3 drops on 18 of 20 val scenes (it rose on Hypersim, SAGE, HiRoom and NRGBD). Stage 2 and 3 do not move poses, so this is Stage 1. Not checked yet; a guess to test: Deja View's intrinsics (centred principal point, its own focal) are wrong on real DSLR images and Stage 1 bends the poses to absorb them. The edge snap lowers normal consistency (0.886 before, 0.878 after, Deja View 0.885), consistent with its plane extrapolation at ramps.
+- **Not as predicted: poses and normals.** Pose AUC@3 drops on 18 of 20 val scenes (it rose on Hypersim, SAGE, HiRoom and NRGBD). Stage 2 and 3 do not move poses, so this is Stage 1. Not checked yet; a guess to test: Deja View's intrinsics (its fitted principal point and focal) are wrong on real DSLR images and Stage 1 bends the poses to absorb them. The edge snap lowers normal consistency (0.886 before, 0.878 after, Deja View 0.885), consistent with its plane extrapolation at ramps.
 - **Object list (true labels on both sides, E102ai's reader, unmapped ScanNet++ classes):** sizes better on 14 of 20; count is 1.0 for both by construction.
 - Test stays unread.
 
 ## E131b: are Deja View's intrinsics why ResDBA's poses get worse on ScanNet++? plan (issue #131, 16.12.)
 
-- **Why:** E131a: pose AUC@3 drops on 18 of 20 val scenes. Deja View's intrinsics are off on these real DSLR images (val: focal 0.3 to 1.6 % too long, principal point 3 to 18 px off on 504 x 336, as Deja View assumes it centred). ResDBA cannot change intrinsics, so Stage 1 may bend the poses to absorb them.
+- **Why:** E131a: pose AUC@3 drops on 18 of 20 val scenes. Deja View's intrinsics are off on these real DSLR images (val: focal 0.3 to 1.6 % too long, its principal point up to 3 to 18 px from the true one, which is the image centre, on 504 x 336; see E128's correction). ResDBA cannot change intrinsics, so Stage 1 may bend the poses to absorb them.
 - **Change:** the same run as E131a with `--true-k`: Deja View's depth and poses with the true intrinsics, for both the Deja View baseline and ResDBA's input. Nothing else changes.
 - **Prediction:** with the true intrinsics ResDBA's pose AUC@3 is not below Deja View's on most val scenes (at least 10 of 20 not worse). **Refuted if** it is still worse on 15 or more of 20; then the intrinsics are not the cause.
 
@@ -12641,7 +12641,7 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
   | object list, size | 0.657 -> 0.697, 14 / 3 | 0.675 -> 0.711, 16 / 4 |
 
 - Dev agrees: pose AUC@3 0.816 -> 0.981 (5 / 0), Chamfer 1.231 -> 0.926 (5 / 0).
-- **Prediction holds:** with the true intrinsics ResDBA's poses are better than Deja View's on 19 of 20 val scenes (bar: at least 10 not worse). E131a's pose loss came from Deja View's intrinsics (centred principal point, focal 0.3 to 1.6 % long), which Stage 1 absorbed into the poses. The pose AUC of Deja View itself does not depend on its intrinsics (0.826 in both), as AUC uses the poses only.
+- **Prediction holds:** with the true intrinsics ResDBA's poses are better than Deja View's on 19 of 20 val scenes (bar: at least 10 not worse). E131a's pose loss came from Deja View's intrinsics (its off-centre principal point and a focal 0.3 to 1.6 % long; the true principal point is the image centre, E128), which Stage 1 absorbed into the poses. The pose AUC of Deja View itself does not depend on its intrinsics (0.826 in both), as AUC uses the poses only.
 - **Correct intrinsics also turn recall and completeness into gains** (15 / 5 each, flat in E131a) and remove the normal-consistency loss (10 / 10). Chamfer of the full chain against plain Deja View: 2.094 -> 1.574 (18 / 2).
 - **Consequence:** on real captures ResDBA needs correct intrinsics. With the true ones every surface and pose metric improves; with Deja View's, poses get worse. Next: estimate the intrinsics inside ResDBA (focal and principal point per camera or shared, Stage 1), so it does not need the true ones; Peter's newer version already fits one shared focal (#128). Test stays unread.
 
