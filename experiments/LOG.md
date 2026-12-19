@@ -13039,3 +13039,24 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Run:** PanSt3R on our 20 views with SAM 3's prompt lists (NYU40 / top100), all views as keyframes, fp32, `standard_v2` post-processing, on a cluster RTX 5090 (`e144a_panst3r_predict.py`; it does not fit next to another job on the 3080). Labels moved back onto our pixels; ScanNet++'s 3 cropped rows at top and bottom copy the nearest predicted row. Scored on Deja View's pixels by E134a's protocol (`e144a_panst3r.py`): pooled mIoU, PQ, PQ things, AP, the reader; arms ours and PanSt3R, each with oracle names, and on Hypersim with E136a's probe names. PanSt3R's own points are scored next to Deja View's as a side note. Hypersim dev + val (14), ScanNet++ dev + val (25); nothing is tuned, test unread.
 - **Known answer:** ours with SAM 3 names, oracle names and probe dino+sam reproduce E136a on Hypersim val (0.404, 0.688, 0.523 pooled mIoU).
 - **Prediction:** on ScanNet++ val, where PanSt3R is in domain, its pooled mIoU beats ours; on Hypersim val it beats ours with SAM 3 names (0.404) but not with probe names (0.523). **Refuted** if PanSt3R loses to ours with SAM 3 names on either val split, or beats the probe on Hypersim val by more than the scene spread.
+
+## E144a: result -> PanSt3R names ScanNet++ better, where it trained, and is no better on Hypersim; its segments tie with ours; the prediction is refuted on Hypersim (20.12.)
+
+- PanSt3R predicted on a cluster RTX 5090 (jobs 6591, 6601): 6.1 s a scene (20 views, fp32, nothing cached), peak 6.3 GB; it ran out of memory on the 3080 next to another job (5.8 GB used when it failed). The first ScanNet++ run stopped at the no-crop assertion (ScanNet++ is 3:2), fixed as planned. Scored at cda788b (dirty: the two scripts) on the 3080: `runs/e144a_{hypersim,scannetpp}_{dev,val}.json`.
+- **Known answer holds:** ours, ours with oracle names and ours with probe dino+sam give 0.347 / 0.569 / 0.465 on Hypersim dev and 0.404 / 0.688 / 0.523 on val, E136a's numbers to three digits; the probe was refit on the same 152 scenes.
+- **Pooled mIoU (PQ; PanSt3R better / worse per scene in mIoU, two-sided sign test):**
+
+  | | Hypersim val (11) | ScanNet++ val (20) |
+  |---|---|---|
+  | ours, SAM 3 names | 0.404 (0.336) | 0.312 (0.281) |
+  | PanSt3R | 0.372 (0.323); 4 / 7, p 0.55 | **0.416** (**0.377**); 19 / 1, p < 0.001 |
+  | ours, probe dino+sam | **0.523** (**0.398**); PanSt3R 1 / 10, p 0.012 | not trained |
+  | PanSt3R, probe dino | 0.455 (0.387); vs ours probe dino (0.508) 4 / 7 | not trained |
+  | ours, oracle names | 0.688 (0.547) | 0.580 (0.440) |
+  | PanSt3R, oracle names | 0.660 (0.517); 2 / 9, p 0.065 | 0.596 (0.471); 7 / 13, p 0.26 |
+
+  Dev agrees in direction (ScanNet++ 0.508 vs 0.324, 4 / 1; Hypersim 0.349 vs 0.347, 1 / 2). Reader, strict, val: Hypersim ours 37.4, PanSt3R 33.9, ours with probe 49.9; ScanNet++ ours 30.7, PanSt3R 36.1. PanSt3R keeps fewer objects (val 27.6 vs 46.8 on Hypersim, 86 vs 136 on ScanNet++).
+- **Prediction:** the ScanNet++ half holds (PanSt3R beats ours, 19 of 20 scenes) and PanSt3R does not beat the probe on Hypersim. The Hypersim half is **refuted**: PanSt3R does not beat ours with SAM 3 names there (0.372 vs 0.404, within the scene spread, sd 0.049).
+- **Reading:** with oracle names the two segmentations tie on ScanNet++ (0.596 vs 0.580, 7 / 13) and ours is slightly ahead on Hypersim (0.688 vs 0.660), so PanSt3R's ScanNet++ gain is naming, not segments. It trained on ScanNet++ train with the same 100 classes we prompt for; on Hypersim, held out for both, it names no better than SAM 3, and E136a's probe (trained on Hypersim) beats it. The fair ScanNet++ comparison is a probe trained on ScanNet++ train scenes (the 150 downloaded on 18.12.), not yet run.
+- **Side note, PanSt3R's own points:** ScanNet++ val Chamfer 9.52 cm vs Deja View's 2.09 (better in 2 of 20; dev 1.80 vs 1.46); on Hypersim 71.7 cm vs 5.09, F1@5 0.06, worse in every scene. That size on Hypersim is not explained and was not looked at; it does not enter the label scores (all on Deja View's pixels).
+- Not tested: PanSt3R's QUBO post-processing, LUDVIG lifting, other prompt lists. Test unread.
