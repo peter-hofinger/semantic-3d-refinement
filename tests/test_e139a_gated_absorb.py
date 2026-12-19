@@ -23,12 +23,13 @@ def test_gate_joins_only_pairs_with_one_name() -> None:
 
 def test_shares_count_joined_pairs_per_kind() -> None:
     pairs = [
-        {"kind": "piece", "joined": True, "true": ["table", "table"]},
-        {"kind": "piece", "joined": False, "true": ["", ""]},
-        {"kind": "object", "joined": False, "true": ["book", "table"]},
+        {"kind": "piece", "joined": True, "pixels": 5000, "true": ["table", "table"]},
+        {"kind": "piece", "joined": False, "pixels": 9, "true": ["", ""]},
+        {"kind": "object", "joined": False, "pixels": 9, "true": ["book", "table"]},
     ]
     got = shares(pairs)
     assert got["piece"] == [1, 2]
     assert got["piece, labelled"] == [1, 1]
+    assert got["piece, >= 1000 px"] == [1, 1]
     assert got["object"] == [0, 1]
     assert got["other"] == [0, 0]
