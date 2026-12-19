@@ -13032,3 +13032,42 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 
 ### E128v2: the release commit 774fa91 at 10 to 100 views (17.12., 11:17)
 - One run of `refine()`, living room, median of 3: 3.8, 8.5, 17.3, 26.7, 37.1 and 47.7 s at 10, 20, 40, 60, 80 and 100 views; peak 4.7, 5.0, 5.7, 6.4, 7.0 and 7.7 GB; the Chamfer distances equal the development tree's. Slide 2 shows these.
+
+## E139a: the E136a probe decides which objects `absorb_parts` joins, plan (issue #139, 19.12.)
+
+- **Why:** E130h: `absorb_parts` 0.5:0.1 raises Hypersim val PQ things by 0.054 over off but lowers the reader (strict) by 4.5, because it also joins separate objects; no size ratio, contact share or class pair separates the parts it should join from the objects it should not. E136a: a linear probe on pooled DINOv3 features plus SAM 3's class names objects better than SAM 3 (Hypersim val pooled mIoU 0.404 -> 0.523). A part SAM 3 named by a near-synonym ("desk" on a table) should get its host's class from the probe; a separate object (keyboard on a table) its own.
+- **Objects:** SAM 3 nyu40 t0.3 masks, linked as E17, `merge_touching` 0.3, as E130h; only the absorb step and the names change. Hypersim only (the probe was fit on Hypersim; the 150 ScanNet++ train scenes are prepared but have no features yet).
+- **Gate:** `absorbed_pairs` 0.5:0.1 into things (the current candidates). The probe names every object of the `merge_touching` stage from its pooled DINOv3 vector and SAM 3 one-hot; pair (a -> b) is joined only if probe(a) = probe(b). A joined object's vector is the pixel-weighted sum of its members' (E136a's pooling is a pixel mean, so this is exact), its SAM 3 class the one covering most pixels; the probe then names every final object.
+- **Probe:** E136a's *dino+sam* as fitted there (152 train scenes, lambda 1e-2), not refit: one change at a time. It was fit on objects after `absorb_parts`, so the small objects it now sees before joining are a shift; if the gate fails the known-answer check below, refitting on touching-stage objects comes before any reading.
+- **Arms:** *current* (absorb 0.5:0.1, SAM 3 names; = E136a current), *probe* (absorb 0.5:0.1, probe names; = E136a dino+sam), *off+probe* (no absorb, probe names), *gated* (probe-gated absorb, probe names), *true gate* (joined iff a's main true object is b's, probe names): the gate's ceiling.
+- **Known-answer check:** with true classes as the gate's names (each object's main true object's class), the gate joins every E130h *piece* and refuses every *object* of another true class; the *true gate* arm joins exactly the pieces. The vectors pooled from the `merge_touching` stage equal E136a's cached ones after the current joins.
+- **Read:** pooled mIoU and PQ things decide; PQ, AP, the reader (strict), per-scene changes next to them. For every candidate pair: E130h's kind (piece / object / other) and whether the gate joined it -> share of pieces joined and of objects refused. Seconds per scene, peak GPU memory.
+- **Splits:** Hypersim dev (3) decides, val (11) checks, test stays unread. Features of the touching-stage objects for dev + val on the 3080 (~10 min), scoring on CPU. `experiments/scripts/e139a_gated_absorb.py`.
+- **Code checks:** *current* and *probe* reproduce E136a (dev pooled mIoU 0.347 / 0.465, val 0.404 / 0.523); *current* with absorb off reproduces E130h's Hypersim off row (dev PQ 0.321).
+- **Predictions:**
+  1. The probe tells parts from objects: the share of *pieces* the gate joins is at least 0.2 above the share of *objects* it joins (dev + val pairs). Refuted if it is not above.
+  2. It pays: on dev, *gated* keeps PQ things within 0.01 of *probe* and is above it on the reader (strict) and on pooled mIoU. Refuted if PQ things is more than 0.01 below *probe* or neither reader nor pooled mIoU is above.
+- **Decision rule:** *gated* replaces *probe* as the candidate default if it passes prediction 2 on dev; val checks it before README or default change. If 1 holds and 2 does not, the gate separates the pairs but too few pairs matter at Hypersim's scale (dev has ~150 candidates, E130h); then the ScanNet++ check (many more merges, E130g) is the next place to look, with a probe fit on its train scenes. Hypersim dev is 3 scenes and absorb's reader change there had sd 2.4 (E130h), so a reader gain below that is within the spread.
+
+## E139a: result -> gating `absorb_parts` by the probe's class loses PQ things, and so does a perfect gate: the step earns its PQ by removing fragments (19.12.)
+
+- Run at 7b7bb1f on the 3080 (`e139a_gated_absorb.py extract` on dev + val, then `score --train=<153 train scenes> --workers=4`): extraction 9-14 s a scene in four processes, under 1 min in all, peak 1.3 GB GPU; scoring dev 1:11 min, val 2:10 min, CPU, both splits at once, peak 1.8 GB a process. Figure: `experiments/figures/e139a_gated_absorb.jpg` (bedroom views 12 and 0 with the joined and refused parts; what the gate joins; matched and false objects per arm).
+- **Checks hold:** *current* / *probe* pooled mIoU dev 0.347 / 0.465, val 0.404 / 0.523 (E136a); *off* dev PQ 0.321, val 0.286 (E130h); pooled vectors equal E136a's cached ones to 1.3e-7; on true classes the gate joins every piece (asserted per scene).
+- **Arms** (pooled mIoU / PQ / PQ things / AP / reader strict; things matched / false positive / missed, summed over scenes):
+
+  | | Hypersim dev (3) | Hypersim val (11) |
+  |---|---|---|
+  | off | .360 / .321 / .193 / .239 / 35.5; 50 / 163 / 116 | .397 / .286 / .198 / .347 / 42.0; 101 / 362 / 343 |
+  | current | .347 / .373 / .244 / .230 / 37.9; 45 / 39 / 121 | .404 / .336 / .252 / .325 / 37.4; 97 / 175 / 347 |
+  | probe | .465 / .410 / **.279** / .256 / 39.8; 45 / 32 / 121 | .523 / .398 / **.337** / .352 / 49.9; 98 / 126 / 346 |
+  | off+probe | .472 / .334 / .191 / .262 / 42.1; 50 / 139 / 116 | .515 / .316 / .225 / .333 / 47.4; 102 / 280 / 342 |
+  | gated | .472 / .378 / .247 / .260 / 45.2; 50 / 88 / 116 | .515 / .353 / .274 / .352 / 50.6; 102 / 187 / 342 |
+  | true gate | .472 / .377 / .244 / .273 / 44.7; 50 / 83 / 116 | .542 / .370 / .295 / .350 / 48.1; 102 / 183 / 342 |
+
+- **Gated minus probe, per scene:** PQ things dev -0.031 (0 up / 3 down), val -0.063 (1 up / 9 down, 1 unchanged); reader dev +5.4, of which one scene is +16.0 and the others 0.0 and +0.2; val +0.7 (2 up / 3 down, 6 unchanged).
+- **Prediction 1 is not met, nor refuted** (dev + val pairs): the gate joins 106 of 242 pieces (0.44) and 18 of 63 objects (0.29), 0.15 apart where 0.2 was asked. The gap comes from fragments: among parts of at least 1000 px over the 20 views it joins 3 of 17 pieces and 4 of 20 objects, no separation. The 1000 px split was chosen after seeing the pairs; it only describes them.
+- **Prediction 2 is refuted:** dev PQ things falls by 0.031 below *probe* (0.01 allowed). The reader (+5.4) and pooled mIoU (+0.007) are above, the reader through one of three scenes. Val agrees on PQ things (-0.063) and not on pooled mIoU (-0.008).
+- **Why:** not joining costs far more than it saves. Against *probe*, *gated* matches 5 / 4 more true things (dev / val) and leaves 56 / 61 more false positives. Of the 390 candidate pairs 265 have parts under 100 px. Joined to a big host such a fragment vanishes at no cost, whatever it truly is; kept, it counts as a false object. So most of `absorb_parts`' PQ gain is clean-up, not joining parts.
+- **A better probe would not change the decision:** the *true gate*, which joins exactly the pieces, also loses PQ things (dev -0.034, val -0.042 against *probe*), because it keeps every fragment of another object. Refitting the probe on objects before the join is therefore not worth a run for this rule.
+- **The bedroom shows both sides:** the gate rightly refuses the large candidates, three pillows (16,000-74,000 px) and a night stand, that `absorb_parts` gives to the bed, and also keeps dozens of slivers of a few pixels.
+- **Decision:** *gated* fails the dev rule; `absorb_parts` stays at 0.5:0.1 with *probe* names (E136a) as the candidate. Scoped: Hypersim, one probe, join iff the two names are equal. Not tested: joining fragments always and gating only large parts. Its size limit would have to be chosen on dev alone, and val has been seen here. Test stays unread.
