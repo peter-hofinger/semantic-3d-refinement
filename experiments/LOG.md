@@ -13032,3 +13032,10 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 
 ### E128v2: the release commit 774fa91 at 10 to 100 views (17.12., 11:17)
 - One run of `refine()`, living room, median of 3: 3.8, 8.5, 17.3, 26.7, 37.1 and 47.7 s at 10, 20, 40, 60, 80 and 100 views; peak 4.7, 5.0, 5.7, 6.4, 7.0 and 7.7 GB; the Chamfer distances equal the development tree's. Slide 2 shows these.
+
+## E144a: PanSt3R's multi-view panoptic labels against ours, plan (issue #144, 20.12.)
+
+- **Why:** our labels were only ever compared with variants of themselves and with the truth. PanSt3R (Zust et al., ICCV 2025, v2 checkpoint of 26.11.2025) is the published feed-forward method that predicts the same output, instances shared across views and open-vocabulary classes; Hypersim and ScanNet++ nvs_sem_val are held out for it (it trains on ScanNet++ train, ASE, Infinigen, COCO, ADE20k).
+- **Run:** PanSt3R on our 20 views with SAM 3's prompt lists (NYU40 / top100), all views as keyframes, fp32, `standard_v2` post-processing, on a cluster RTX 5090 (`e144a_panst3r_predict.py`; it does not fit next to another job on the 3080). Labels moved back onto our pixels; ScanNet++'s 3 cropped rows at top and bottom copy the nearest predicted row. Scored on Deja View's pixels by E134a's protocol (`e144a_panst3r.py`): pooled mIoU, PQ, PQ things, AP, the reader; arms ours and PanSt3R, each with oracle names, and on Hypersim with E136a's probe names. PanSt3R's own points are scored next to Deja View's as a side note. Hypersim dev + val (14), ScanNet++ dev + val (25); nothing is tuned, test unread.
+- **Known answer:** ours with SAM 3 names, oracle names and probe dino+sam reproduce E136a on Hypersim val (0.404, 0.688, 0.523 pooled mIoU).
+- **Prediction:** on ScanNet++ val, where PanSt3R is in domain, its pooled mIoU beats ours; on Hypersim val it beats ours with SAM 3 names (0.404) but not with probe names (0.523). **Refuted** if PanSt3R loses to ours with SAM 3 names on either val split, or beats the probe on Hypersim val by more than the scene spread.
