@@ -13067,3 +13067,22 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Run:** Sonata on two clouds of the same 20 views' GT pixels: Deja View's points after E144a's Sim(3) onto the truth (metres, z up) and the GT points; colours from the views, normals from each cloud's own point maps turned to the camera, thinned to one point per 1 cm cell (Sonata grids at 2 cm), every pixel takes its cell's label (`e144b_sonata.py`). Scored with E144a's arms on the same pixels by semantic mIoU over the 19 ScanNet20 classes but otherfurniture (our prompts leave the catch-alls out); names map to NYU40, ScanNet++'s through ScanNet's label table; truth outside the 19 is void, a prediction outside them is wrong. Semantic only, no PQ or AP. Hypersim dev + val, ScanNet++ dev + val; nothing tuned, test unread.
 - **Known answer:** Sonata's own ScanNet sample gives 0.85 accuracy, 0.68 mIoU with this checkpoint and code (20.12., 5.3 GB peak), so weights, head and transform are wired as published.
 - **Prediction:** on the GT cloud Sonata beats ours with SAM 3 names on both val splits (pooled mIoU, 19 classes); on Deja View's cloud it loses more than 0.05 of that, the domain gap of our reconstruction. **Refuted** if Sonata on GT does not beat ours with SAM 3 names on either val split, or if its loss on Deja View's cloud is under 0.05.
+
+## E144b: result -> Sonata's ScanNet20 probe on our 20-view clouds is far below our labels, even on GT points; the prediction is refuted (20.12.)
+
+- Sonata predicted on the 3080 (35 scenes) and, for 4 Hypersim val scenes that do not fit in 10 GB (spconv out of memory), on a cluster RTX 5090 (job 6617), whose labels on a 3080 scene agree with the 3080's on every point. 1.0 s a Deja View cloud (median 1.75M points after thinning, at most 13.8 s), 0.5 s a GT cloud; Sonata's non-flash attention and its full-resolution feature concatenation needed over 10 GB, so `fused` (scaled_dot_product_attention) and a per-level sum of the linear head's logits replace them; both give the same labels (known-answer sample: 0.856 accuracy, 0.69 mIoU; per-level head: identical labels on two cached clouds). Scored at cda788b (dirty: the scripts) on the 3080: `runs/e144b_{hypersim,scannetpp}_{dev,val}.json`.
+- **Known answer holds:** the rescored ScanNet++ run reproduces the first to three digits; E144a's arms are the same labels (refactored into `scene_arms`; E144a rescored on ScanNet++ dev gives identical scores).
+- **Pooled mIoU over the 19 classes (over classes with truth in the split, post hoc; better / worse than ours per scene):**
+
+  | | Hypersim val (11) | ScanNet++ val (20) |
+  |---|---|---|
+  | ours, SAM 3 names | 0.570 (0.642) | 0.625 (0.625) |
+  | ours, probe dino+sam | **0.685** (**0.685**); 10 / 1 | not trained |
+  | PanSt3R | 0.590 (0.590); 7 / 4 | **0.704** (**0.704**); 15 / 5 |
+  | Sonata on GT | 0.316 (0.375); 0 / 11 | 0.467 (0.560); 1 / 19 |
+  | Sonata on Deja View | 0.239 (0.284); 0 / 11 | 0.421 (0.534); 1 / 19 |
+  | ours, oracle names | 0.826 | 0.795 |
+
+  Dev agrees (Sonata on GT 0.235 / 0.463 against ours 0.514 / 0.686). Truth-class mIoU was added after the first ScanNet++ reading showed Sonata's 0 on counter, desk and bathtub, classes it predicts and ScanNet++'s top100 never maps to; it narrows the gap but does not close it.
+- **Prediction refuted:** Sonata on GT points loses to ours with SAM 3 names on both val splits, by 0.25 on Hypersim and 0.16 on ScanNet++. The domain-gap half holds on Hypersim (GT 0.077 above Deja View, 9 of 11 scenes) and is just under the 0.05 bar on ScanNet++ (0.046, 18 of 20).
+- **Reading:** a 3D network trained on full ScanNet scans does not transfer to a 20-view cloud, even with exact points: on ScanNet++, whose scans are in Sonata's pretraining, it reaches 0.85 on walls, chairs and toilets but near 0 on pictures and bookshelves, which are thin or partly seen. Our reconstruction costs it a further 0.05 to 0.08. The 2D-mask route (ours, PanSt3R) is the one to build on; the 3D-network family is answered for the paper. Not tested: fine-tuning Sonata's probe on ScanNet++ or Hypersim train, full-scene fusion over more views, other point networks. Test unread.
