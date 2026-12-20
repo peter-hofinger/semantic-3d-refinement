@@ -13088,3 +13088,32 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
   2. The probe is still limited by data: on val the mean gain from 80 to 152 scenes exceeds the sd over the draws at 80. Refuted if it does not; then more Hypersim-like scenes will not help this probe much.
 - **Read:** Hypersim dev (3) and val (11) pooled mIoU per arm; the share of the gap from *current* that *dino+sam* closes, against each ceiling; for the curve mean and sd per size, and the scenes up / down from 80 to 152. Nothing is chosen here, so val is only read. Test stays unread. Limits known now: lambda is fixed at the value chosen for 121 scenes, which may suit the small sizes less; draws of 80 out of 152 overlap, so their sd understates the spread between independent sets.
 - **Cost:** CPU only, 3080 server, from E136a's feature caches; tables need E134a's labelling again (~45 s a scene, 14 scenes in 4 processes), fits minutes. `experiments/scripts/e141a_probe_readouts.py`.
+
+## E141a: result -> the best names reach 0.719-0.724 on Hypersim val, so the probe closes 38% of the gap, and more train scenes do not raise it; prediction 1 holds, 2 is refuted (20.12.)
+
+- Run at c5be799 on the 3080 server, CPU only (`e141a_probe_readouts.py tables --workers=4`, then `score` on dev and val at once): tables 1:17 min for 14 scenes (4 processes, peak 2.0 GB each), scoring 1:39 min a split (41 fits, 7 s for all 152 scenes, peak 1.3 GB). A first run (f2165f7, which crashed in its last print, after saving) gave the same numbers to the last digit. Figure: `experiments/figures/e141a_probe_readouts.jpg` (bedroom views 18 and 12 by class; ceilings; learning curve).
+- **Checks hold:** from the tables alone, *current* and *oracle* equal E136a's recorded mIoU, pooled and per scene; the probe refit on all 152 scenes is within 0.002 of E136a's in every scene; *bound* >= *greedy* >= every other arm. In the tests the tables give `iou_counts`' counts, and brute force over every naming of small tables confirms greedy <= best <= bound.
+- **Ceilings** (pooled mIoU; in brackets the share of the gap from *current* that *dino+sam* closes):
+
+  | | Hypersim dev (3) | Hypersim val (11) |
+  |---|---|---|
+  | current | 0.347 | 0.404 |
+  | dino+sam (E136a) | 0.465 | 0.523 |
+  | oracle (E134a) | 0.569 (53%) | 0.688 (42%) |
+  | labelled | 0.619 (44%) | 0.717 (38%) |
+  | greedy | 0.619 (44%) | 0.719 (38%) |
+  | bound | 0.622 (43%) | 0.724 (37%) |
+
+- **Prediction 1 holds:** *labelled* is 0.029 above *oracle* on val (0.01 asked) and 0.050 on dev. No E136a probe is above *labelled* or *greedy* in any of the 14 scenes; *dino* and *dino+sam* were above *oracle* in one (ai_005_005: 0.515, *oracle* 0.489, *labelled* 0.638).
+- **The ceiling is now pinned:** the best naming of these objects lies between *greedy* and *bound*, 0.719-0.724 on val and 0.619-0.622 on dev. *labelled* is within 0.007 of it, so voting on labelled pixels is the oracle to use from here on. E136a's "closes 42% of the gap" reads 38%. What is above 0.724 on val cannot be reached by names; it needs other masks.
+- **Learning curve** (*dino+sam*, pooled mIoU, mean and sd over 10 draws):
+
+  | train scenes | 10 | 20 | 40 | 80 | 152 |
+  |---|---|---|---|---|---|
+  | dev | 0.352 (0.069) | 0.412 (0.043) | 0.455 (0.039) | 0.467 (0.019) | 0.465 |
+  | val | 0.330 (0.062) | 0.427 (0.051) | 0.497 (0.026) | 0.526 (0.019) | 0.523 |
+  | training objects | 374 | 748 | 1558 | 3226 | 6031 |
+
+- **Prediction 2 is refuted:** from 80 to 152 scenes val pooled mIoU changes by -0.003 (sd over the draws at 80: 0.019), dev by -0.002. Against the mean of the draws at 80, 5 of 11 val scenes are up and 6 down; 7 of the 10 draws at 80 score above the fit on all 152. The mean of val's per-scene mIoU still rises by 0.008 (0.473 -> 0.481), also small. Up to 40 scenes data matters: below 20 the probe is no better than SAM 3's names on val (0.404).
+- **Reading:** this probe has the Hypersim scenes it needs at about 80. The 0.20 left to the ceiling on val is not for lack of such scenes; features, the linear form, the loss (area-weighted cross-entropy, not mIoU) or label ambiguity are the candidates, not separated here. In the bedroom the probe corrects the chest of drawers (SAM 3: dresser, true: cabinet) and calls the open wardrobe a bookshelf (true: dresser), a confusion of near classes.
+- **Decision:** no more Hypersim-like training scenes for this probe, named by a VLM (#140) or otherwise. Scoped: one domain, one linear probe, lambda fixed at 1e-2. All 152 is a single fit, so a gain of about the draw spread (0.02) cannot be excluded. It says nothing about training scenes from the target domain, such as ScanNet++. Test stays unread.
