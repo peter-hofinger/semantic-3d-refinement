@@ -11,13 +11,16 @@ by full-batch Adam. Dropout, lambda and the number of steps are chosen by E136a'
 the best area-weighted accuracy on every 5th train scene; then SEEDS refits on all train
 scenes are scored from E141a's tables, next to the linear probe refit the same way.
 
-`uv run python -m experiments.scripts.e136c_mlp_probe` writes runs/e136c_mlp/e136c.json.
+`uv run python -m experiments.scripts.e136c_mlp_probe` writes runs/e136c_mlp/e136c.json;
+`... figure` draws it.
 """
 
 import json
+import sys
 from itertools import product
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 import torch
 
@@ -100,8 +103,46 @@ def hit(names: list[str], y: list[str], w: np.ndarray) -> float:
     return float((w * right).sum() / w.sum())
 
 
+def figure() -> None:
+    """Held-out accuracy while training, and each scene's mIoU against the linear probe."""
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    log = json.loads((OUT / "e136c.json").read_text(encoding="utf-8"))
+    fig, (left, right) = plt.subplots(1, 2, figsize=(13, 4.6))
+    for i, row in enumerate(log["grid"]):
+        steps = EVERY * np.arange(1, len(row["curve"]) + 1)
+        left.plot(steps, row["curve"], color=f"C{i % 3}", ls="-:"[i // 3],
+                  label=f"dropout {row['dropout']}, lambda {row['lambda']:g}")  # fmt: skip
+    left.axhline(log["linear"]["held_out"], color="k", label="linear probe (E136a)")
+    left.set_xlabel("Adam steps")
+    left.set_ylabel("area-weighted accuracy, 31 held-out train scenes")
+    left.set_title("Choosing the network: no setting leaves the linear probe behind")
+    left.legend(fontsize=8)
+    for j, split in enumerate(("dev", "val")):
+        line = log["scenes"][f"{split} linear"][0]
+        nets = np.array(log["scenes"][f"{split} mlp"])
+        pooled = log["pooled"][f"{split} linear"][0]
+        mean, sd = np.mean(log["pooled"][f"{split} mlp"]), nets.std(0, ddof=1)
+        right.errorbar(line, nets.mean(0), sd, fmt="o", color=f"C{j}",
+                       label=f"{split}: pooled {pooled:.3f} -> {mean:.3f}")  # fmt: skip
+    right.axline((0.4, 0.4), slope=1, color="grey", lw=0.8)
+    right.set_xlabel("mIoU of a scene, linear probe")
+    right.set_ylabel(f"mIoU of the same scene, network ({SEEDS} seeds, sd)")
+    right.set_title("Hypersim scenes: above the line the network is better")
+    right.legend()
+    fig.suptitle("E136c: one hidden layer instead of a linear probe, same features")
+    fig.tight_layout()
+    path = Path("experiments/figures/e136c_mlp_probe.jpg")
+    fig.savefig(path, dpi=120, pil_kwargs={"quality": 90})
+    print(path)
+
+
 def main() -> None:
     """Choose the network on held-out train scenes, then score dev and val."""
+    if sys.argv[1:] == ["figure"]:
+        figure()
+        return
     torch.set_num_threads(4)
     splits = load_config(Path("configs/hypersim.yaml")).splits
     scenes = {s: [ROOT / f"{k}_{v}" for k, v in d.items()] for s, d in splits.items()}

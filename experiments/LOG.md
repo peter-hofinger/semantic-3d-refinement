@@ -13146,3 +13146,18 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Prediction:** no gain: the mean over seeds is within 0.02 of the linear probe on val (0.019 is E141a's sd over train draws at 80 scenes). Refuted if it is at least 0.02 above.
 - **Decision rule:** the network replaces the linear probe if it is at least 0.02 above on dev and val agrees in sign; otherwise the simpler model stays.
 - **Cost:** CPU, about 2 min. `experiments/scripts/e136c_mlp_probe.py`.
+
+## E136c: result -> a hidden layer does not beat the linear probe; the prediction holds and the linear probe stays (20.12.)
+
+- Run at 1ac5504 on the 3080's CPU (`e136c_mlp_probe.py`, 2:26 min, 1.5 GB). Figure: `experiments/figures/e136c_mlp_probe.jpg` (held-out accuracy while training; each scene against the linear probe).
+- **Known answer reached:** the network learns XOR (test), and on the 121 fit scenes passes the linear probe's training accuracy (0.983) in the settings with lambda up to 1e-3 (0.997-1.000).
+- **Choice on held-out train scenes** (area-weighted accuracy; linear 0.870): the six settings reach 0.868-0.879; best is dropout 0.5, lambda 1e-2, 340 steps. The best point is picked from 120 readings of 31 scenes, so part of its 0.009 is selection.
+- **Pooled mIoU, Hypersim:**
+
+  | | dev (3) | val (11) |
+  |---|---|---|
+  | linear (refit, E136a) | 0.465 | 0.523 |
+  | network, mean of 5 seeds (sd) | 0.453 (0.012) | 0.534 (0.009) |
+
+- **Prediction holds:** +0.011 on val, under the 0.02 asked for, with 6 scenes up, 4 down and 1 unchanged; -0.012 on dev (1 up, 2 down). The signs disagree and both changes are about one seed sd.
+- **Decision:** the linear probe stays. With E141a, neither more Hypersim scenes nor a nonlinear map on these vectors closes the 0.20 left to the ceiling. Left as candidates: the features, what is pooled, the loss, and ambiguous neighbouring classes. Scoped: one width (256), one rate, the accuracy rule of E136a; test stays unread.
