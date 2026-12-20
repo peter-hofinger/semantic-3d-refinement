@@ -142,12 +142,12 @@ def geometry(points: np.ndarray, cloud: LabeledCloud) -> dict[str, float]:
     return {k: float(v) for k, v in out.items()}
 
 
-def scene_row(
+def scene_arms(
     folder: Path,
     fitted: tuple[dict[str, e136a_pooled.Probe], list[str]] | None,
     dino: e136a_pooled.Dino | None,
-) -> dict:
-    """Every arm of one scene and both geometries."""
+) -> tuple[dict[str, Labels], dict]:
+    """Every arm's labels of one scene, and what scoring them needs."""
     views = Views.load(folder / f"{STEM}.npz")
     gt = GroundTruth.load(folder / f"gt_{STEM}.npz")
     dv = Geometry.load(folder / f"dejaview_k16_{STEM}.npz")
@@ -198,13 +198,33 @@ def scene_row(
             hot = vocab if arm == "dino+sam" else None
             classes = renamed(probe[arm], x, found, seg.classes, hot)
             arms[f"{tag}, probe {arm}"] = (seg.instance_ids, classes, seg.scores)
+    return arms, {
+        "scene": scene,
+        "truth": truth,
+        "group": group,
+        "views": views,
+        "dv": dv,
+        "dataset": "hypersim" if hypersim else "scannetpp",
+    }
+
+
+def scene_row(
+    folder: Path,
+    fitted: tuple[dict[str, e136a_pooled.Probe], list[str]] | None,
+    dino: e136a_pooled.Dino | None,
+) -> dict:
+    """Every arm of one scene and both geometries."""
+    arms, ctx = scene_arms(folder, fitted, dino)
+    scene, cloud = ctx["scene"], ctx["scene"]["cloud"]
     with np.load(CACHE / f"{folder.name}.npz") as f:
         meta, points = json.loads(str(f["meta"])), f["points"]
     return {
-        "dataset": "hypersim" if hypersim else "scannetpp",
-        "arms": {k: scored(v, scene, truth, group) for k, v in arms.items()},
+        "dataset": ctx["dataset"],
+        "arms": {
+            k: scored(v, scene, ctx["truth"], ctx["group"]) for k, v in arms.items()
+        },
         "geometry": {
-            "Deja View": geometry(dv.world_points(), cloud),
+            "Deja View": geometry(ctx["dv"].world_points(), cloud),
             "PanSt3R": geometry(points, cloud),
         },
         "panst3r": meta,
