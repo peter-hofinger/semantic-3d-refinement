@@ -6,8 +6,8 @@ over its pixels in all views. Two probes: *dino* on that vector, *dino+sam* with
 class (one of the 100 prompts) as a one-hot next to it.
 
 - Target: the benchmark class (84 instance classes, wall, floor, ceiling; E130c) of the
-  object's main true object. Objects over no true object or over one named outside
-  the benchmark are not fit: the metric ignores those points, so no name is right.
+  object's main true object, `otherprop` if that object is named outside the benchmark,
+  as E136a kept NYU40's catch-alls. Objects over no true object are not fit.
 - labelled: the ceiling arm of E141a. Each object takes the class of the true object
   under most of its pixels that carry a benchmark class; on none it keeps its own.
 
@@ -74,13 +74,10 @@ def extract(folder: Path, dino: Dino) -> dict[str, np.ndarray]:
         sums, counts = sums + s, counts + c
     assert (counts > 0).all(), "objects without pixels"
     remap, things = vocabulary()
-    names = {
-        i: c
-        for i, c in benchmark(gt.classes, remap, things).items()
-        if c in things | STUFF
-    }
+    names = benchmark(gt.classes, remap, things)
     valid = gt.depth > 0
-    scored = valid & np.isin(gt.instance_ids, list(names))
+    evaluated = [i for i, c in names.items() if c in things | STUFF]
+    scored = valid & np.isin(gt.instance_ids, evaluated)
     target = voted(ids, gt.instance_ids, names, valid)
     best = voted(ids, gt.instance_ids, names, scored)
     return {
