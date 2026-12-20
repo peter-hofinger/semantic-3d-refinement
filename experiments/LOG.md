@@ -13362,3 +13362,28 @@ Roadmap: `docs/research/joint_3d_panoptic/09_FRONTIER_PORTFOLIO_AND_REVISED_ROAD
 - **Prediction 3 holds:** on Deja View's points *off pct* beats *on raw* by +19.7 for Gemini, in all 20 scenes; the 2 x 2 assigns +13.4 to percentile boxes and +7.4 to absorb off (with pct boxes; 14 / 6 scenes). Question (a) of the brief: yes, absorb off with percentile boxes is better for a frontier reader, mostly through the boxes.
 - **Decision rule:** Gemini and the exact reader agree in sign on every contrast; they differ in size on clean synonyms (Gemini forgives a third at MINIMAL, most at HIGH) and on boxes (the exact reader is blind to them, Gemini follows the box rule). The exact reader stands in for Helium on merges and on wrong names; for box geometry the box rule does. Val unread, test unread.
 
+## E152i: result -> isolated crops remove the lamp-pipe and book-power-strip merges but group worse than full-image DINOv3 and only tie SAM 3's names on unknown objects; canonical names count worse for both readers; Blueprint 3 killed (20.12.)
+
+- Run at 2aabae1 (dirty: this commit's scripts) on the 3080: crop features of 45 scenes in 58 s (`extract`, one process, 3 views per object); calibration and scoring on CPU in seconds; Gemini Helium (MINIMAL thinking, as fixed by E152h) 135 count prompts, $0.13. `runs/e152i/e152i.json`, `runs/e152i_tau.json`, `runs/e152i_nogemini/retrieval_dev.json`; figure `experiments/figures/e152i_clusters.png` (dev office 7b6477cb95, full-image DINOv3 left, crops right).
+- **Calibration (40 train scenes, alpha 0.05):** tau-hat 0.38 for crops (full-image DINOv3: 0.36); the false-merge share on the 45 is 0.025 (SAM 3 names 0.021).
+- **45 scenes (dev 5 + calibration 40), 2337 scored objects, 1542 known:**
+
+  | grouping | V all | V known | V unknown | ARI all | false merges | rescue recall |
+  |---|---|---|---|---|---|---|
+  | SAM 3 names | 0.850 | 0.866 | 0.850 | 0.378 | 0.021 | 0.258 |
+  | head nouns | 0.851 | 0.872 | 0.846 | 0.406 | 0.025 | 0.323 |
+  | SigLIP 2, tau 0.12 | 0.826 | 0.815 | 0.853 | 0.272 | 0.028 | 0.204 |
+  | DINOv3 full image, tau 0.36 | **0.872** | **0.883** | **0.888** | **0.494** | 0.026 | **0.497** |
+  | DINOv3 isolated crop, tau 0.38 | 0.845 | 0.846 | 0.855 | 0.351 | 0.025 | 0.269 |
+
+  crop - SAM 3, V unknown +0.005 (95 % CI -0.014 to 0.025, 21 / 16 scenes; bar +0.05); crop - full image, V all -0.027 (-0.043 to -0.014, 15 / 30), V unknown -0.033 (-0.062 to -0.002, 11 / 29). Dev alone reads the same way (V all: SAM 3 0.895, full 0.890, crop 0.873). Rescue recall is over 461 hard objects (misnamed by SAM 3 or seen at under a quarter of their best twin's size) that have a clean twin.
+- **Asymmetric patch test (dev, triggered since crop recall 0.27 < 0.5):** top-1 same-kind retrieval of the 36 hard dev objects: full-image DINOv3 0.64, mean-pooled crop 0.53, asymmetric patch score 0.47. Matching the visible part patch by patch does not find the twin more often than mean pooling.
+- **Canonical names (Qwen3-VL-2B captions, 470 repeated kinds):** count error, rule reader: independent 0.508, canonical by crop 0.541, by full image 0.546 (crop - independent +0.033, 25 scenes lower / 18 higher: a few scenes get much worse); Gemini Helium: independent 0.755, canonical by crop 0.815, by full image 0.799 (crop - independent +0.060, 12 lower / 26 higher). Gemini's errors exceed the rule reader's because it is asked for the kind by its true name ("How many pipe"), while the rule reader queries the kind's most common caption (an oracle query); a 2B caption like "stick" for a pipe then counts 0.
+- **Gate: (a) fails** (+0.005, bar 0.05), **(b) fails** under both readers, (c) holds (0.025 <= 0.071). **Blueprint 3 is killed**; val stays unread, test unread.
+- **What the figure shows (looked at):** the crops fix the two merges E152g found: the crop lamp cluster is three lamps, the pipes and the duct leave it, and the book no longer sits with the power strip. They make new merges of objects that look alike alone: power strip with two sockets, bookshelf planks with the electrical duct. Clusters are smaller (1274 groups against 1065 for the full image over 2337 objects), so kinds split more: what context took from purity it gave back in completeness. Seen alone, a 20-pixel socket and a plank have little left to tell their kind.
+- **Reading:** the context in full-image features was not only leakage; it carried kind (a lamp is on the ceiling, a chair at a desk). Removing it costs more than it saves. The bottleneck E152g named stays: canonical naming needs clusters at ARI well above 0.5 and correct captions for the member that names them, and neither feature gives that at alpha 0.05.
+
+## E152h-i: verdict (20.12.)
+
+- **E152h:** a frontier reader does not make naming errors free. Wrong captions cost Gemini Helium as much as the exact rule reader (about 55 count points); real synonyms cost it 4.7; clean synonyms are forgiven only when it thinks at length. Absorb off with percentile boxes is its best list (+19.7 over absorb on with raw boxes, 20 / 0 scenes). So naming quality has a consumer, and the exact reader is a fair, slightly harsh stand-in.
+- **E152i:** isolated-crop DINOv3 fails both clauses of the kill gate; full-image features group better than crops, and no grouping makes canonical names count better than independent ones. **Blueprint 3 (within-scene canonical naming by visual clusters) is killed.** What would still help a reader is better per-object names, not shared ones.
