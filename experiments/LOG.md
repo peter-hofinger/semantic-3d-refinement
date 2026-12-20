@@ -13496,3 +13496,32 @@ Roadmap: `docs/research/joint_3d_panoptic/09_FRONTIER_PORTFOLIO_AND_REVISED_ROAD
   - *False merges:* the clean truth list: no merge at all (its exact count still drops 100 -> 97.1, from renames such as television -> tv, not merges); fragment 0.5: 7 of 2605 newly merged pairs join different true kinds (0.3 %); Helium SoM-2D names: **60 of 128 (47 %)**, touching 54 objects. Once names are wrong, a text-only canonicalizer cannot tell a synonym from a mistake, and half its merges join different kinds.
 - **What the figure shows (looked at):** in the dev office, Helium in context gets whiteboard eraser, ceiling light, blinds, telephone, office chair and trash bin; the isolated crop called them black rectangle, light fixture, ladder, telephone, chair backrest and broken cup. Qwen in the full frame names the eraser "whiteboard" and the trash bin "fan blade". The bar chart shows Helium SoM's gain in 17 of 20 scenes and the wide scene spread of every captions arm.
 - **Verdict:** Pivot 1 roughly halves the naming cliff with a frontier namer (crop 40.6 -> 63.9, the cliff from 54.7 to 31.4 points against crop synonyms) but does not break it, and the gain belongs to the namer seeing context, not to geometry. It does remove the synonym tax on clean names cheaply. Val and test not read.
+
+## E152l: result -> the SoM gate passes on dev, but so does keeping every child of at least 500 px without asking anyone; the VLM adds nothing over that size rule, which holds on all 20 scenes (20.12.)
+
+- Run at ce4e2db (dirty: this commit's script) on dev only, as the plan required when the budget could not cover the 20 scenes with $0.50 to spare. One Helium MINIMAL call per dev scene with one full frame per candidate pair (77 pairs, 9-31 per scene; $0.143), then Gemini reads of the gated lists. `score` 22-36 s a scene on CPU; *off* and *on* lists asserted identical to E152h's *off pct* / *on pct*, whose Gemini answers were reused. `runs/e152l/{summary.json,score/,verdict_*.json}`; figure `experiments/figures/e152l_gate.png`. Test `tests/test_e152l_gate.py`.
+- **Deviation, stated:** after the dev run showed the VLM keeping 62 of 77 large children, I added *size only* (absorb every child under 500 px, keep every larger one), the gate's own ablation; not pre-registered. Its Gemini read on dev cost $0.028. The D(A+B) and true gates were not read by Gemini (budget); their PQ and exact-reader scores are free and are reported. E152j's threshold for D(A+B) is -0.731 (its 90th percentile of out-of-fold fragment logits); the 15 train scenes use out-of-fold scores.
+- **Pairs on dev (77, children >= 500 px):** truly separate 21. The SoM VLM says separate for 62, catching all 21 (accuracy 0.47); D(A+B) says separate for 30, catching 16 (accuracy 0.75). Of the VLM's 41 false keeps, 27 are E152j's *other* (the child lies on no counted true object: unannotated things, stuff or catch-alls) and 14 are true pieces; on the 46 resolvable pairs it keeps 21 / 21 objects and absorbs 11 / 25 pieces.
+- **Dev, 5 scenes (PQ things / exact reader strict / Gemini mean over count, size, distance):**
+
+  | arm | PQ things | strict | Gemini | PQ things recovery | Gemini - off |
+  |---|---|---|---|---|---|
+  | off | 0.242 | 59.0 | 58.6 | | |
+  | on | 0.352 | 50.4 | 44.9 | | |
+  | SoM gate | 0.398 | 58.8 | 58.2 | 142 % | -0.4 (sd 1.7, 3 / 2) |
+  | **size only (post hoc)** | 0.395 | 58.8 | 58.0 | 140 % | -0.6 (1.9, 2 / 2) |
+  | D(A+B) gate | 0.408 | 56.3 | (not read) | 151 % | |
+  | true gate | 0.415 | 61.2 | (not read) | 158 % | |
+
+  **The pre-registered gate passes for the SoM gate on dev** (recovery >= 80 %, Gemini within 1.0 of off), **and equally for size only**: the VLM's verdicts move PQ things by +0.003 and Gemini by +0.2 over keeping every large child. The pass belongs to the size rule.
+- **Size only on all 20 scenes (free readers; Gemini not read on train 15, budget):** PQ things 0.300 against off 0.195 and on 0.275 (recovery 131 %; above off in 20 / 0 scenes), strict 47.4 against off 47.5 (-0.1, sd 0.3, 3 / 6) and on 42.1. D(A+B) gate 0.300 / 44.7 (-2.8 strict); true gate 0.316 / 47.6. On dev + train 15, the learned and the visual gate both fail to beat the rule that asks nothing.
+- **Why size only works, and why it is near-trivial for the reader:** the reader counts nothing under 500 px (`LEAST`), so absorbing those children can change it only through a host's box or name; it removes the slivers PQ counts as false positives. *on* loses the reader by also swallowing large separate objects (wall panels into partitions, E152j). So "absorb only below the reader's floor" keeps off's reader by construction and gets PQ things above on's.
+- **Verdict:** E152l's SoM gate is not a contribution: the size rule alone does what it does. The result worth keeping is `absorb_parts` restricted to children under 500 px, measured here on 20 scenes for PQ and the exact reader, and on dev for Gemini. It needs one-shot val (and a Gemini read beyond dev) before it is claimed. A gate on large children only pays if it closes the 0.300 -> 0.316 PQ gap to the true gate without losing the reader, and the VLM's misses are mostly children the ground truth does not annotate.
+
+## E152k-l: verdict (20.12.)
+
+- **Naming cliff (-54.6) not broken:** full-frame SoM naming by Helium recovers 43 % (bar 50 %), by Qwen-2B 1 %. The gain is a frontier namer seeing context; with the namer fixed, context alone does nothing.
+- **Synonym tax (-26.0) broken on clean names, not on real ones:** one MINIMAL canonicalization call per scene recovers 90 % at 1.26 x the reader's cost (HIGH thinking: about 9 x for 84 %), but on real SoM names it adds +1.5 exact count (bar +3.0) and half its merges join different kinds.
+- **Geometry -> open-ended semantics: no.** Deja View's 3D extents (oracle or GT-free scale) change no reader by more than a fraction of its spread; a third of the extents are off by more than 1.5 x.
+- **Paper contribution: no.** Of E152k + E152l, the only clean positive is a size rule that needs no model; the measured pieces (Helium SoM naming, canonicalization of clean synonyms) are engineering of a frontier API, not a method. Not ready for one-shot val + ADT as a paper claim; the size rule is ready for val as a pipeline setting.
+- **Spend:** $2.931 of $3.00 (E152k $2.733, E152l $0.198). Val and test not read.
