@@ -13071,3 +13071,57 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **A better probe would not change the decision:** the *true gate*, which joins exactly the pieces, also loses PQ things (dev -0.034, val -0.042 against *probe*), because it keeps every fragment of another object. Refitting the probe on objects before the join is therefore not worth a run for this rule.
 - **The bedroom shows both sides:** the gate rightly refuses the large candidates, three pillows (16,000-74,000 px) and a night stand, that `absorb_parts` gives to the bed, and also keeps dozens of slivers of a few pixels.
 - **Decision:** *gated* fails the dev rule; `absorb_parts` stays at 0.5:0.1 with *probe* names (E136a) as the candidate. Scoped: Hypersim, one probe, join iff the two names are equal. Not tested: joining fragments always and gating only large parts. Its size limit would have to be chosen on dev alone, and val has been seen here. Test stays unread.
+
+## E144a: PanSt3R's multi-view panoptic labels against ours, plan (issue #144, 20.12.)
+
+- **Why:** our labels were only ever compared with variants of themselves and with the truth. PanSt3R (Zust et al., ICCV 2025, v2 checkpoint of 26.11.2025) is the published feed-forward method that predicts the same output, instances shared across views and open-vocabulary classes; Hypersim and ScanNet++ nvs_sem_val are held out for it (it trains on ScanNet++ train, ASE, Infinigen, COCO, ADE20k).
+- **Run:** PanSt3R on our 20 views with SAM 3's prompt lists (NYU40 / top100), all views as keyframes, fp32, `standard_v2` post-processing, on a cluster RTX 5090 (`e144a_panst3r_predict.py`; it does not fit next to another job on the 3080). Labels moved back onto our pixels; ScanNet++'s 3 cropped rows at top and bottom copy the nearest predicted row. Scored on Deja View's pixels by E134a's protocol (`e144a_panst3r.py`): pooled mIoU, PQ, PQ things, AP, the reader; arms ours and PanSt3R, each with oracle names, and on Hypersim with E136a's probe names. PanSt3R's own points are scored next to Deja View's as a side note. Hypersim dev + val (14), ScanNet++ dev + val (25); nothing is tuned, test unread.
+- **Known answer:** ours with SAM 3 names, oracle names and probe dino+sam reproduce E136a on Hypersim val (0.404, 0.688, 0.523 pooled mIoU).
+- **Prediction:** on ScanNet++ val, where PanSt3R is in domain, its pooled mIoU beats ours; on Hypersim val it beats ours with SAM 3 names (0.404) but not with probe names (0.523). **Refuted** if PanSt3R loses to ours with SAM 3 names on either val split, or beats the probe on Hypersim val by more than the scene spread.
+
+## E144a: result -> PanSt3R names ScanNet++ better, where it trained, and is no better on Hypersim; its segments tie with ours; the prediction is refuted on Hypersim (20.12.)
+
+- PanSt3R predicted on a cluster RTX 5090 (jobs 6591, 6601): 6.1 s a scene (20 views, fp32, nothing cached), peak 6.3 GB; it ran out of memory on the 3080 next to another job (5.8 GB used when it failed). The first ScanNet++ run stopped at the no-crop assertion (ScanNet++ is 3:2), fixed as planned. Scored at cda788b (dirty: the two scripts) on the 3080: `runs/e144a_{hypersim,scannetpp}_{dev,val}.json`.
+- **Known answer holds:** ours, ours with oracle names and ours with probe dino+sam give 0.347 / 0.569 / 0.465 on Hypersim dev and 0.404 / 0.688 / 0.523 on val, E136a's numbers to three digits; the probe was refit on the same 152 scenes.
+- **Pooled mIoU (PQ; PanSt3R better / worse per scene in mIoU, two-sided sign test):**
+
+  | | Hypersim val (11) | ScanNet++ val (20) |
+  |---|---|---|
+  | ours, SAM 3 names | 0.404 (0.336) | 0.312 (0.281) |
+  | PanSt3R | 0.372 (0.323); 4 / 7, p 0.55 | **0.416** (**0.377**); 19 / 1, p < 0.001 |
+  | ours, probe dino+sam | **0.523** (**0.398**); PanSt3R 1 / 10, p 0.012 | not trained |
+  | PanSt3R, probe dino | 0.455 (0.387); vs ours probe dino (0.508) 4 / 7 | not trained |
+  | ours, oracle names | 0.688 (0.547) | 0.580 (0.440) |
+  | PanSt3R, oracle names | 0.660 (0.517); 2 / 9, p 0.065 | 0.596 (0.471); 7 / 13, p 0.26 |
+
+  Dev agrees in direction (ScanNet++ 0.508 vs 0.324, 4 / 1; Hypersim 0.349 vs 0.347, 1 / 2). Reader, strict, val: Hypersim ours 37.4, PanSt3R 33.9, ours with probe 49.9; ScanNet++ ours 30.7, PanSt3R 36.1. PanSt3R keeps fewer objects (val 27.6 vs 46.8 on Hypersim, 86 vs 136 on ScanNet++).
+- **Prediction:** the ScanNet++ half holds (PanSt3R beats ours, 19 of 20 scenes) and PanSt3R does not beat the probe on Hypersim. The Hypersim half is **refuted**: PanSt3R does not beat ours with SAM 3 names there (0.372 vs 0.404, within the scene spread, sd 0.049).
+- **Reading:** with oracle names the two segmentations tie on ScanNet++ (0.596 vs 0.580, 7 / 13) and ours is slightly ahead on Hypersim (0.688 vs 0.660), so PanSt3R's ScanNet++ gain is naming, not segments. It trained on ScanNet++ train with the same 100 classes we prompt for; on Hypersim, held out for both, it names no better than SAM 3, and E136a's probe (trained on Hypersim) beats it. The fair ScanNet++ comparison is a probe trained on ScanNet++ train scenes (the 150 downloaded on 18.12.), not yet run.
+- **Side note, PanSt3R's own points:** ScanNet++ val Chamfer 9.52 cm vs Deja View's 2.09 (better in 2 of 20; dev 1.80 vs 1.46); on Hypersim 71.7 cm vs 5.09, F1@5 0.06, worse in every scene. That size on Hypersim is not explained and was not looked at; it does not enter the label scores (all on Deja View's pixels).
+- Not tested: PanSt3R's QUBO post-processing, LUDVIG lifting, other prompt lists. Test unread.
+
+## E144b: a 3D network's semantics on Deja View's fused cloud against our labels, plan (issue #144, 20.12.)
+
+- **Why:** E144a compared our labels with a multi-view image method; the other baseline family segments the fused cloud itself. Sonata (Wu et al., CVPR 2025, PTv3, self-supervised on about 140k scenes including ScanNet++ without labels; Hypersim is not among them) with its published ScanNet20 linear probe (`facebook/sonata`, `sonata` + `sonata_linear_prob_head_sc`, fixed before any score), run on the 3080 in its own environment at commit 18c09ff.
+- **Run:** Sonata on two clouds of the same 20 views' GT pixels: Deja View's points after E144a's Sim(3) onto the truth (metres, z up) and the GT points; colours from the views, normals from each cloud's own point maps turned to the camera, thinned to one point per 1 cm cell (Sonata grids at 2 cm), every pixel takes its cell's label (`e144b_sonata.py`). Scored with E144a's arms on the same pixels by semantic mIoU over the 19 ScanNet20 classes but otherfurniture (our prompts leave the catch-alls out); names map to NYU40, ScanNet++'s through ScanNet's label table; truth outside the 19 is void, a prediction outside them is wrong. Semantic only, no PQ or AP. Hypersim dev + val, ScanNet++ dev + val; nothing tuned, test unread.
+- **Known answer:** Sonata's own ScanNet sample gives 0.85 accuracy, 0.68 mIoU with this checkpoint and code (20.12., 5.3 GB peak), so weights, head and transform are wired as published.
+- **Prediction:** on the GT cloud Sonata beats ours with SAM 3 names on both val splits (pooled mIoU, 19 classes); on Deja View's cloud it loses more than 0.05 of that, the domain gap of our reconstruction. **Refuted** if Sonata on GT does not beat ours with SAM 3 names on either val split, or if its loss on Deja View's cloud is under 0.05.
+
+## E144b: result -> Sonata's ScanNet20 probe on our 20-view clouds is far below our labels, even on GT points; the prediction is refuted (20.12.)
+
+- Sonata predicted on the 3080 (35 scenes) and, for 4 Hypersim val scenes that do not fit in 10 GB (spconv out of memory), on a cluster RTX 5090 (job 6617), whose labels on a 3080 scene agree with the 3080's on every point. 1.0 s a Deja View cloud (median 1.75M points after thinning, at most 13.8 s), 0.5 s a GT cloud; Sonata's non-flash attention and its full-resolution feature concatenation needed over 10 GB, so `fused` (scaled_dot_product_attention) and a per-level sum of the linear head's logits replace them; both give the same labels (known-answer sample: 0.856 accuracy, 0.69 mIoU; per-level head: identical labels on two cached clouds). Scored at cda788b (dirty: the scripts) on the 3080: `runs/e144b_{hypersim,scannetpp}_{dev,val}.json`.
+- **Known answer holds:** the rescored ScanNet++ run reproduces the first to three digits; E144a's arms are the same labels (refactored into `scene_arms`; E144a rescored on ScanNet++ dev gives identical scores).
+- **Pooled mIoU over the 19 classes (over classes with truth in the split, post hoc; better / worse than ours per scene):**
+
+  | | Hypersim val (11) | ScanNet++ val (20) |
+  |---|---|---|
+  | ours, SAM 3 names | 0.570 (0.642) | 0.625 (0.625) |
+  | ours, probe dino+sam | **0.685** (**0.685**); 10 / 1 | not trained |
+  | PanSt3R | 0.590 (0.590); 7 / 4 | **0.704** (**0.704**); 15 / 5 |
+  | Sonata on GT | 0.316 (0.375); 0 / 11 | 0.467 (0.560); 1 / 19 |
+  | Sonata on Deja View | 0.239 (0.284); 0 / 11 | 0.421 (0.534); 1 / 19 |
+  | ours, oracle names | 0.826 | 0.795 |
+
+  Dev agrees (Sonata on GT 0.235 / 0.463 against ours 0.514 / 0.686). Truth-class mIoU was added after the first ScanNet++ reading showed Sonata's 0 on counter, desk and bathtub, classes it predicts and ScanNet++'s top100 never maps to; it narrows the gap but does not close it.
+- **Prediction refuted:** Sonata on GT points loses to ours with SAM 3 names on both val splits, by 0.25 on Hypersim and 0.16 on ScanNet++. The domain-gap half holds on Hypersim (GT 0.077 above Deja View, 9 of 11 scenes) and is just under the 0.05 bar on ScanNet++ (0.046, 18 of 20).
+- **Reading:** a 3D network trained on full ScanNet scans does not transfer to a 20-view cloud, even with exact points: on ScanNet++, whose scans are in Sonata's pretraining, it reaches 0.85 on walls, chairs and toilets but near 0 on pictures and bookshelves, which are thin or partly seen. Our reconstruction costs it a further 0.05 to 0.08. The 2D-mask route (ours, PanSt3R) is the one to build on; the 3D-network family is answered for the paper. Not tested: fine-tuning Sonata's probe on ScanNet++ or Hypersim train, full-scene fusion over more views, other point networks. Test unread.
