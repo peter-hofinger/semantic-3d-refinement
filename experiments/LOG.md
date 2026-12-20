@@ -13134,3 +13134,15 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Amended after rung 1, before any train scene was read:** rung 1 first gave 0.854 for both probes against *oracle*'s 0.867, outside the 0.01, although the probes named every training object right (accuracy 1.000). The gap is the 16 objects without a target: 0.003 from those over an object outside the benchmark (a copy machine called refrigerator), the other 0.010 from those over no label, where *oracle* keeps SAM 3's name. The first kind now trains as `otherprop`, as E136a kept NYU40's catch-alls; the second kind stays untrained, also as E136a. So rung 1 is read as: training accuracy 1.000, and the gap to *oracle* comes only from objects over no label.
 - **Decision rule:** E136a's: an arm replaces *current* on ScanNet++ if on dev it gains at least 0.01 pooled mIoU and loses at most 0.01 PQ; val checks it.
 - **Cost:** 3080 server, 175 scenes in four processes (about 1.3 GB GPU each), well under the 75 min that one process would need; scoring about 1 min a scene on CPU, four at once. `experiments/scripts/e136b_scannetpp_probe.py`.
+
+## E136c: a nonlinear probe on the E136a features, plan (follow-up of issue #136, 20.12.)
+
+- **Why:** E141a left 0.20 pooled mIoU between the E136a probe (Hypersim val 0.523) and the ceiling (0.719-0.724) and showed it is not for lack of scenes. The linear form is the next candidate.
+- **Measured first** (E136a's caches, *dino+sam*, fit on 121 train scenes, read on the 31 held-out train scenes, area-weighted accuracy): at lambda 1e-2 train 0.983, held-out 0.870; at 1e-3 0.998 / 0.856; at 1e-1 0.930 / 0.855. The linear probe already fits its training objects, so it lacks generalization, not capacity.
+- **Change:** one hidden layer (256, GELU) instead of a linear map; inputs, targets, area weights, L2 penalty and train scenes as E136a. Full-batch Adam, rate 1e-3, up to 400 steps.
+- **Tuned as much as the linear probe or more:** dropout {0, 0.5} x lambda {1e-4, 1e-3, 1e-2} and the number of steps, by E136a's rule (area-weighted accuracy on every 5th train scene). Refit on all 152 scenes with 5 seeds.
+- **Known answer:** it learns XOR, which a linear probe cannot (test); on the 121 fit scenes it reaches the linear probe's training accuracy.
+- **Read:** Hypersim pooled mIoU on dev and val from E141a's tables, mean and sd over seeds, against the linear probe refit in the same run (recorded 0.465 / 0.523). Test stays unread.
+- **Prediction:** no gain: the mean over seeds is within 0.02 of the linear probe on val (0.019 is E141a's sd over train draws at 80 scenes). Refuted if it is at least 0.02 above.
+- **Decision rule:** the network replaces the linear probe if it is at least 0.02 above on dev and val agrees in sign; otherwise the simpler model stays.
+- **Cost:** CPU, about 2 min. `experiments/scripts/e136c_mlp_probe.py`.
