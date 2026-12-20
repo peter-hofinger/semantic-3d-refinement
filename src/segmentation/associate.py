@@ -290,6 +290,69 @@ def absorbed_pairs(
     return {a: (b, s, cubes[a] / cubes[b]) for a, (s, b) in best.items()}
 
 
+CONTAINED = 0.9  # share of a child's points inside its host's box for `contained_in`
+
+
+def part_tree(
+    seg: Segmentation,
+    geometry: Geometry,
+    side: float,
+    absorb: tuple[float, float],
+    hosts: set[str] | None = None,
+) -> dict[int, tuple[int, str]]:
+    """`absorb_parts`' joins kept as edges: child -> (host, kind) (E152f).
+
+    Every pair `absorbed_pairs` returns stays two objects linked child -> host instead
+    of one. A child has at most `absorb[1]` < 1 times its host's cubes, so the edges
+    form a forest, and joining along all of them is `absorb_parts` (the coarse cut);
+    joining none is the input (the fine cut). The kind is `contained_in` if at least
+    `CONTAINED` of the child's points lie in its host's axis-aligned box grown by one
+    cube side, else `part_of`.
+    """
+    points = geometry.world_points()
+    ok = geometry.depth > 0
+    out = {}
+    for a, (b, _, _) in absorbed_pairs(seg, geometry, side, absorb, hosts).items():
+        child = points[(seg.instance_ids == a) & ok]
+        host = points[(seg.instance_ids == b) & ok]
+        inside = np.all(
+            (child >= host.min(0) - side) & (child <= host.max(0) + side), axis=1
+        )
+        out[a] = (b, "contained_in" if inside.mean() >= CONTAINED else "part_of")
+    return out
+
+
+def coarse(seg: Segmentation, tree: dict[int, tuple[int, str]]) -> Segmentation:
+    """Join every child into its host, transitively: the tree's coarse cut."""
+    return joined(seg, [(b, a) for a, (b, _) in tree.items()])
+
+
+def hierarchy_json(
+    seg: Segmentation, tree: dict[int, tuple[int, str]], points: np.ndarray
+) -> list[dict]:
+    """Every object with its own box and its parent link, as a JSON-ready list."""
+    assert points.shape == (*seg.instance_ids.shape, 3), points.shape  # noqa: S101
+    out = []
+    for i in sorted(seg.classes):
+        mine = points[seg.instance_ids == i]
+        if not len(mine):
+            continue
+        low, high = mine.min(0), mine.max(0)
+        parent, kind = tree.get(i, (None, None))
+        out.append(
+            {
+                "id": i,
+                "name": seg.classes[i],
+                "centre": [round(float(x), 3) for x in (low + high) / 2],
+                "box": [round(float(x), 3) for x in high - low],
+                "pixels": len(mine),
+                "parent": parent,
+                "edge": kind,
+            }
+        )
+    return out
+
+
 def claim_unclaimed(
     seg: Segmentation,
     geometry: Geometry,
