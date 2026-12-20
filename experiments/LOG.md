@@ -13284,3 +13284,32 @@ Roadmap: `docs/research/joint_3d_panoptic/09_FRONTIER_PORTFOLIO_AND_REVISED_ROAD
 - **Val, read once (20 scenes):** H-extent strict 34.86 against off's 34.91, -0.04 (sd 0.49, 3 up / 8 down), grouped + extras -0.03; extras 533 = off; on 30.66. It differs from off in 12 of 20 scenes, so the pass would not have been trivial, but clause 2 (export >= off) fails. By the pre-registered rule the hierarchy is **killed**. The plain reading: parent extents move answers by tenths of a point either way; the tree stores both arms and adds nothing a reader of counts, sizes and distances uses.
 - **Edge kinds carry no information here:** 3403 of 3479 val edges are `contained_in` (a child's points inside its host's box), since almost every absorbed object is small and lies on or in its host. 3479 children against 751 folded by head noun; 86 % of dev's children are fragments under 500 pixels, the clean-up E139a found absorb's PQ to come from.
 - **What it does not test:** a consumer that reads the links (a VLM asked "what is on the desk"); nothing here asked such a question. Test unread.
+
+## E152g: result -> DINOv3 groups a scene's objects better than SigLIP 2, not by 0.05 better than SAM 3's names, and canonical names from its clusters count worse; killed (20.12.)
+
+- Run at b195511 (dirty: the scripts of this commit) on the 3080: features of 65 scenes (`extract`, about 15 s a scene with DINOv3 ViT-L/16 and SigLIP 2 so400m, one process), VLM names of 1536 best crops (25 scenes, one prompt per crop), scoring on CPU in seconds. `runs/e152g_{dev,val}/e152g.json`, `runs/e152g_tau.json`, `runs/e152g_names/`; figure `experiments/figures/e152g_clusters.png` (dev office, the six largest DINOv3 clusters).
+- **Calibration (40 train scenes, alpha 0.05):** tau-hat 0.36 for DINOv3, 0.12 for SigLIP 2 (its cosines are compressed: the bound jumps from 0.037 at 0.1 to 0.283 at 0.2). On val the false-merge share is 0.021 (DINOv3) and 0.023 (SigLIP 2), within alpha: the bound holds on unseen scenes.
+- **Known answer holds:** with the true kinds as groups, canonical naming gives count error 0 on every scene checked (and in `tests/test_e152g_canonical.py`).
+- **Val, read once (20 scenes, 1328 scored objects, 885 known, 443 unknown):**
+
+  | grouping | V all | V known | V unknown | ARI all | false merges |
+  |---|---|---|---|---|---|
+  | SAM 3 names | 0.813 | 0.828 | 0.802 | 0.426 | 0.023 |
+  | head nouns of SAM 3 names | 0.818 | 0.837 | 0.804 | 0.477 | 0.026 |
+  | SigLIP 2, tau 0.12 | 0.792 | 0.788 | 0.803 | 0.279 | 0.023 |
+  | DINOv3, tau 0.36 | **0.850** | **0.866** | **0.873** | **0.550** | 0.021 |
+
+  DINOv3 - SigLIP 2 V +0.058 (95 % CI 0.041 to 0.075, 19 / 1 scenes); DINOv3 - SAM 3 +0.036 (0.019 to 0.054, 16 / 4); DINOv3 - head nouns +0.031 (15 / 5).
+- **Count error on repeated kinds** (mean |count - n| / n): simulated names, independent 0.374, canonical by DINOv3 0.506 (by SAM 3 0.463, head 0.469, SigLIP 0.665); VLM names, independent 0.538, canonical by DINOv3 0.559 (SAM 3 0.554, head 0.579, SigLIP 0.694); SAM 3's own names 0.484. Dev agrees in direction.
+- **Kill test: clause 1 fails** (+0.036 over SAM 3, bar 0.05; it passes over SigLIP 2), **clause 2 fails** (canonical names count worse than independent ones under both namings), clause 3 holds. **DINOv3 canonicalization is killed** as pre-registered.
+- **Why canonical names count worse:** the conservative tau leaves most kinds split over several clusters (val ARI 0.55), and each cluster passes one name to all its members, so a kind's objects end up under the names of several clusters, plus those of other kinds merged in. Independent naming spreads names too, but the query takes the most common one, which pure-but-split clusters do not improve. Perfect clusters reach 0 (the known answer), so the bottleneck is the clustering, not the canonical rule.
+- **What the clusters get right and wrong** (figure, dev office, looked at): they join chairs SAM 3 called "office chair" and "chair", and bookshelf pieces called "cabinet" and "shelf", the near-synonym splits of E130d. They also join ceiling lamps with pipes and a book with a power strip, a tray and paper: a small object's 16-pixel patch tokens hold its surroundings (ceiling, desk), so pooled features group by place as much as by kind.
+- **Unknown objects (reported, not tested):** DINOv3's V on objects outside the 84 classes is 0.873 against 0.802 for SAM 3's names, the largest margin of any subset. Whether that survives a kill test needs repeated unknown objects per scene, which are few (counted after the run, not before: 443 unknown objects over 20 scenes).
+- **The 2B VLM fragments names:** 575 distinct strings for 1536 crops (chair 52, office chair 20, light fixture 31, wooden stick 33, "black object" 11). Test unread.
+
+## E152e-g: verdict (20.12.)
+
+- **E152e passed as an audit:** the exact rule reader agrees in sign with a 2B VLM on absorb (merges) and on box inflation, and overstates synonym costs by about a third against it; an embedding matcher removes 89 % of the synonym cost. Absorb off plus the cut is higher than absorb on for every rule reader and in more scenes than not for the VLM's counts, while PQ things falls 0.067.
+- **E152f killed:** a non-destructive tree keeps absorb's PQ exactly (coarse cut) and absorb off's reader exactly (fine cut), but its in-between export is -0.04 against off on val; it is a storage format, not a gain for these readers.
+- **E152g killed:** DINOv3 groups better than SigLIP 2 (+0.058 V) but only +0.036 over SAM 3's names, and its canonical names count worse than independent ones.
+- **Composition:** the plan reads E152f + E152g together only if both pass; neither did, so the combined export was not read. For the paper, the one positive and portable result is E152e's: which readers forgive which errors, measured on one object list.
