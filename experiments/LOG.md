@@ -12612,13 +12612,13 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 
 - Dev (5) agrees: Chamfer 1.460 -> 1.288 (5 / 0), F1 0.958 -> 0.971 (5 / 0), pose AUC@3 0.816 -> 0.600 (1 / 4).
 - **Prediction holds for the surface:** mean Chamfer lower, on 16 of 20 val scenes (bar 14). As on the synthetic sets the gain is accuracy and precision, recall and completeness stay. Largest loss: 99fa5c25e1, 4.10 -> 4.53 cm.
-- **Not as predicted: poses and normals.** Pose AUC@3 drops on 18 of 20 val scenes (it rose on Hypersim, SAGE, HiRoom and NRGBD). Stage 2 and 3 do not move poses, so this is Stage 1. Not checked yet; a guess to test: Deja View's intrinsics (centred principal point, its own focal) are wrong on real DSLR images and Stage 1 bends the poses to absorb them. The edge snap lowers normal consistency (0.886 before, 0.878 after, Deja View 0.885), consistent with its plane extrapolation at ramps.
+- **Not as predicted: poses and normals.** Pose AUC@3 drops on 18 of 20 val scenes (it rose on Hypersim, SAGE, HiRoom and NRGBD). Stage 2 and 3 do not move poses, so this is Stage 1. Not checked yet; a guess to test: Deja View's intrinsics (its fitted principal point and focal) are wrong on real DSLR images and Stage 1 bends the poses to absorb them. The edge snap lowers normal consistency (0.886 before, 0.878 after, Deja View 0.885), consistent with its plane extrapolation at ramps.
 - **Object list (true labels on both sides, E102ai's reader, unmapped ScanNet++ classes):** sizes better on 14 of 20; count is 1.0 for both by construction.
 - Test stays unread.
 
 ## E131b: are Deja View's intrinsics why ResDBA's poses get worse on ScanNet++? plan (issue #131, 16.12.)
 
-- **Why:** E131a: pose AUC@3 drops on 18 of 20 val scenes. Deja View's intrinsics are off on these real DSLR images (val: focal 0.3 to 1.6 % too long, principal point 3 to 18 px off on 504 x 336, as Deja View assumes it centred). ResDBA cannot change intrinsics, so Stage 1 may bend the poses to absorb them.
+- **Why:** E131a: pose AUC@3 drops on 18 of 20 val scenes. Deja View's intrinsics are off on these real DSLR images (val: focal 0.3 to 1.6 % too long, its principal point up to 3 to 18 px from the true one, which is the image centre, on 504 x 336; see E128's correction). ResDBA cannot change intrinsics, so Stage 1 may bend the poses to absorb them.
 - **Change:** the same run as E131a with `--true-k`: Deja View's depth and poses with the true intrinsics, for both the Deja View baseline and ResDBA's input. Nothing else changes.
 - **Prediction:** with the true intrinsics ResDBA's pose AUC@3 is not below Deja View's on most val scenes (at least 10 of 20 not worse). **Refuted if** it is still worse on 15 or more of 20; then the intrinsics are not the cause.
 
@@ -12641,7 +12641,7 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
   | object list, size | 0.657 -> 0.697, 14 / 3 | 0.675 -> 0.711, 16 / 4 |
 
 - Dev agrees: pose AUC@3 0.816 -> 0.981 (5 / 0), Chamfer 1.231 -> 0.926 (5 / 0).
-- **Prediction holds:** with the true intrinsics ResDBA's poses are better than Deja View's on 19 of 20 val scenes (bar: at least 10 not worse). E131a's pose loss came from Deja View's intrinsics (centred principal point, focal 0.3 to 1.6 % long), which Stage 1 absorbed into the poses. The pose AUC of Deja View itself does not depend on its intrinsics (0.826 in both), as AUC uses the poses only.
+- **Prediction holds:** with the true intrinsics ResDBA's poses are better than Deja View's on 19 of 20 val scenes (bar: at least 10 not worse). E131a's pose loss came from Deja View's intrinsics (its off-centre principal point and a focal 0.3 to 1.6 % long; the true principal point is the image centre, E128), which Stage 1 absorbed into the poses. The pose AUC of Deja View itself does not depend on its intrinsics (0.826 in both), as AUC uses the poses only.
 - **Correct intrinsics also turn recall and completeness into gains** (15 / 5 each, flat in E131a) and remove the normal-consistency loss (10 / 10). Chamfer of the full chain against plain Deja View: 2.094 -> 1.574 (18 / 2).
 - **Consequence:** on real captures ResDBA needs correct intrinsics. With the true ones every surface and pose metric improves; with Deja View's, poses get worse. Next: estimate the intrinsics inside ResDBA (focal and principal point per camera or shared, Stage 1), so it does not need the true ones; Peter's newer version already fits one shared focal (#128). Test stays unread.
 
@@ -13032,6 +13032,99 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 
 ### E128v2: the release commit 774fa91 at 10 to 100 views (17.12., 11:17)
 - One run of `refine()`, living room, median of 3: 3.8, 8.5, 17.3, 26.7, 37.1 and 47.7 s at 10, 20, 40, 60, 80 and 100 views; peak 4.7, 5.0, 5.7, 6.4, 7.0 and 7.7 GB; the Chamfer distances equal the development tree's. Slide 2 shows these.
+
+## E139a: the E136a probe decides which objects `absorb_parts` joins, plan (issue #139, 19.12.)
+
+- **Why:** E130h: `absorb_parts` 0.5:0.1 raises Hypersim val PQ things by 0.054 over off but lowers the reader (strict) by 4.5, because it also joins separate objects; no size ratio, contact share or class pair separates the parts it should join from the objects it should not. E136a: a linear probe on pooled DINOv3 features plus SAM 3's class names objects better than SAM 3 (Hypersim val pooled mIoU 0.404 -> 0.523). A part SAM 3 named by a near-synonym ("desk" on a table) should get its host's class from the probe; a separate object (keyboard on a table) its own.
+- **Objects:** SAM 3 nyu40 t0.3 masks, linked as E17, `merge_touching` 0.3, as E130h; only the absorb step and the names change. Hypersim only (the probe was fit on Hypersim; the 150 ScanNet++ train scenes are prepared but have no features yet).
+- **Gate:** `absorbed_pairs` 0.5:0.1 into things (the current candidates). The probe names every object of the `merge_touching` stage from its pooled DINOv3 vector and SAM 3 one-hot; pair (a -> b) is joined only if probe(a) = probe(b). A joined object's vector is the pixel-weighted sum of its members' (E136a's pooling is a pixel mean, so this is exact), its SAM 3 class the one covering most pixels; the probe then names every final object.
+- **Probe:** E136a's *dino+sam* as fitted there (152 train scenes, lambda 1e-2), not refit: one change at a time. It was fit on objects after `absorb_parts`, so the small objects it now sees before joining are a shift; if the gate fails the known-answer check below, refitting on touching-stage objects comes before any reading.
+- **Arms:** *current* (absorb 0.5:0.1, SAM 3 names; = E136a current), *probe* (absorb 0.5:0.1, probe names; = E136a dino+sam), *off+probe* (no absorb, probe names), *gated* (probe-gated absorb, probe names), *true gate* (joined iff a's main true object is b's, probe names): the gate's ceiling.
+- **Known-answer check:** with true classes as the gate's names (each object's main true object's class), the gate joins every E130h *piece* and refuses every *object* of another true class; the *true gate* arm joins exactly the pieces. The vectors pooled from the `merge_touching` stage equal E136a's cached ones after the current joins.
+- **Read:** pooled mIoU and PQ things decide; PQ, AP, the reader (strict), per-scene changes next to them. For every candidate pair: E130h's kind (piece / object / other) and whether the gate joined it -> share of pieces joined and of objects refused. Seconds per scene, peak GPU memory.
+- **Splits:** Hypersim dev (3) decides, val (11) checks, test stays unread. Features of the touching-stage objects for dev + val on the 3080 (~10 min), scoring on CPU. `experiments/scripts/e139a_gated_absorb.py`.
+- **Code checks:** *current* and *probe* reproduce E136a (dev pooled mIoU 0.347 / 0.465, val 0.404 / 0.523); *current* with absorb off reproduces E130h's Hypersim off row (dev PQ 0.321).
+- **Predictions:**
+  1. The probe tells parts from objects: the share of *pieces* the gate joins is at least 0.2 above the share of *objects* it joins (dev + val pairs). Refuted if it is not above.
+  2. It pays: on dev, *gated* keeps PQ things within 0.01 of *probe* and is above it on the reader (strict) and on pooled mIoU. Refuted if PQ things is more than 0.01 below *probe* or neither reader nor pooled mIoU is above.
+- **Decision rule:** *gated* replaces *probe* as the candidate default if it passes prediction 2 on dev; val checks it before README or default change. If 1 holds and 2 does not, the gate separates the pairs but too few pairs matter at Hypersim's scale (dev has ~150 candidates, E130h); then the ScanNet++ check (many more merges, E130g) is the next place to look, with a probe fit on its train scenes. Hypersim dev is 3 scenes and absorb's reader change there had sd 2.4 (E130h), so a reader gain below that is within the spread.
+
+## E139a: result -> gating `absorb_parts` by the probe's class loses PQ things, and so does a perfect gate: the step earns its PQ by removing fragments (19.12.)
+
+- Run at 7b7bb1f on the 3080 (`e139a_gated_absorb.py extract` on dev + val, then `score --train=<153 train scenes> --workers=4`): extraction 9-14 s a scene in four processes, under 1 min in all, peak 1.3 GB GPU; scoring dev 1:11 min, val 2:10 min, CPU, both splits at once, peak 1.8 GB a process. Figure: `experiments/figures/e139a_gated_absorb.jpg` (bedroom views 12 and 0 with the joined and refused parts; what the gate joins; matched and false objects per arm).
+- **Checks hold:** *current* / *probe* pooled mIoU dev 0.347 / 0.465, val 0.404 / 0.523 (E136a); *off* dev PQ 0.321, val 0.286 (E130h); pooled vectors equal E136a's cached ones to 1.3e-7; on true classes the gate joins every piece (asserted per scene).
+- **Arms** (pooled mIoU / PQ / PQ things / AP / reader strict; things matched / false positive / missed, summed over scenes):
+
+  | | Hypersim dev (3) | Hypersim val (11) |
+  |---|---|---|
+  | off | .360 / .321 / .193 / .239 / 35.5; 50 / 163 / 116 | .397 / .286 / .198 / .347 / 42.0; 101 / 362 / 343 |
+  | current | .347 / .373 / .244 / .230 / 37.9; 45 / 39 / 121 | .404 / .336 / .252 / .325 / 37.4; 97 / 175 / 347 |
+  | probe | .465 / .410 / **.279** / .256 / 39.8; 45 / 32 / 121 | .523 / .398 / **.337** / .352 / 49.9; 98 / 126 / 346 |
+  | off+probe | .472 / .334 / .191 / .262 / 42.1; 50 / 139 / 116 | .515 / .316 / .225 / .333 / 47.4; 102 / 280 / 342 |
+  | gated | .472 / .378 / .247 / .260 / 45.2; 50 / 88 / 116 | .515 / .353 / .274 / .352 / 50.6; 102 / 187 / 342 |
+  | true gate | .472 / .377 / .244 / .273 / 44.7; 50 / 83 / 116 | .542 / .370 / .295 / .350 / 48.1; 102 / 183 / 342 |
+
+- **Gated minus probe, per scene:** PQ things dev -0.031 (0 up / 3 down), val -0.063 (1 up / 9 down, 1 unchanged); reader dev +5.4, of which one scene is +16.0 and the others 0.0 and +0.2; val +0.7 (2 up / 3 down, 6 unchanged).
+- **Prediction 1 is not met, nor refuted** (dev + val pairs): the gate joins 106 of 242 pieces (0.44) and 18 of 63 objects (0.29), 0.15 apart where 0.2 was asked. The gap comes from fragments: among parts of at least 1000 px over the 20 views it joins 3 of 17 pieces and 4 of 20 objects, no separation. The 1000 px split was chosen after seeing the pairs; it only describes them.
+- **Prediction 2 is refuted:** dev PQ things falls by 0.031 below *probe* (0.01 allowed). The reader (+5.4) and pooled mIoU (+0.007) are above, the reader through one of three scenes. Val agrees on PQ things (-0.063) and not on pooled mIoU (-0.008).
+- **Why:** not joining costs far more than it saves. Against *probe*, *gated* matches 5 / 4 more true things (dev / val) and leaves 56 / 61 more false positives. Of the 390 candidate pairs 265 have parts under 100 px. Joined to a big host such a fragment vanishes at no cost, whatever it truly is; kept, it counts as a false object. So most of `absorb_parts`' PQ gain is clean-up, not joining parts.
+- **A better probe would not change the decision:** the *true gate*, which joins exactly the pieces, also loses PQ things (dev -0.034, val -0.042 against *probe*), because it keeps every fragment of another object. Refitting the probe on objects before the join is therefore not worth a run for this rule.
+- **The bedroom shows both sides:** the gate rightly refuses the large candidates, three pillows (16,000-74,000 px) and a night stand, that `absorb_parts` gives to the bed, and also keeps dozens of slivers of a few pixels.
+- **Decision:** *gated* fails the dev rule; `absorb_parts` stays at 0.5:0.1 with *probe* names (E136a) as the candidate. Scoped: Hypersim, one probe, join iff the two names are equal. Not tested: joining fragments always and gating only large parts. Its size limit would have to be chosen on dev alone, and val has been seen here. Test stays unread.
+
+## E144a: PanSt3R's multi-view panoptic labels against ours, plan (issue #144, 20.12.)
+
+- **Why:** our labels were only ever compared with variants of themselves and with the truth. PanSt3R (Zust et al., ICCV 2025, v2 checkpoint of 26.11.2025) is the published feed-forward method that predicts the same output, instances shared across views and open-vocabulary classes; Hypersim and ScanNet++ nvs_sem_val are held out for it (it trains on ScanNet++ train, ASE, Infinigen, COCO, ADE20k).
+- **Run:** PanSt3R on our 20 views with SAM 3's prompt lists (NYU40 / top100), all views as keyframes, fp32, `standard_v2` post-processing, on a cluster RTX 5090 (`e144a_panst3r_predict.py`; it does not fit next to another job on the 3080). Labels moved back onto our pixels; ScanNet++'s 3 cropped rows at top and bottom copy the nearest predicted row. Scored on Deja View's pixels by E134a's protocol (`e144a_panst3r.py`): pooled mIoU, PQ, PQ things, AP, the reader; arms ours and PanSt3R, each with oracle names, and on Hypersim with E136a's probe names. PanSt3R's own points are scored next to Deja View's as a side note. Hypersim dev + val (14), ScanNet++ dev + val (25); nothing is tuned, test unread.
+- **Known answer:** ours with SAM 3 names, oracle names and probe dino+sam reproduce E136a on Hypersim val (0.404, 0.688, 0.523 pooled mIoU).
+- **Prediction:** on ScanNet++ val, where PanSt3R is in domain, its pooled mIoU beats ours; on Hypersim val it beats ours with SAM 3 names (0.404) but not with probe names (0.523). **Refuted** if PanSt3R loses to ours with SAM 3 names on either val split, or beats the probe on Hypersim val by more than the scene spread.
+
+## E144a: result -> PanSt3R names ScanNet++ better, where it trained, and is no better on Hypersim; its segments tie with ours; the prediction is refuted on Hypersim (20.12.)
+
+- PanSt3R predicted on a cluster RTX 5090 (jobs 6591, 6601): 6.1 s a scene (20 views, fp32, nothing cached), peak 6.3 GB; it ran out of memory on the 3080 next to another job (5.8 GB used when it failed). The first ScanNet++ run stopped at the no-crop assertion (ScanNet++ is 3:2), fixed as planned. Scored at cda788b (dirty: the two scripts) on the 3080: `runs/e144a_{hypersim,scannetpp}_{dev,val}.json`.
+- **Known answer holds:** ours, ours with oracle names and ours with probe dino+sam give 0.347 / 0.569 / 0.465 on Hypersim dev and 0.404 / 0.688 / 0.523 on val, E136a's numbers to three digits; the probe was refit on the same 152 scenes.
+- **Pooled mIoU (PQ; PanSt3R better / worse per scene in mIoU, two-sided sign test):**
+
+  | | Hypersim val (11) | ScanNet++ val (20) |
+  |---|---|---|
+  | ours, SAM 3 names | 0.404 (0.336) | 0.312 (0.281) |
+  | PanSt3R | 0.372 (0.323); 4 / 7, p 0.55 | **0.416** (**0.377**); 19 / 1, p < 0.001 |
+  | ours, probe dino+sam | **0.523** (**0.398**); PanSt3R 1 / 10, p 0.012 | not trained |
+  | PanSt3R, probe dino | 0.455 (0.387); vs ours probe dino (0.508) 4 / 7 | not trained |
+  | ours, oracle names | 0.688 (0.547) | 0.580 (0.440) |
+  | PanSt3R, oracle names | 0.660 (0.517); 2 / 9, p 0.065 | 0.596 (0.471); 7 / 13, p 0.26 |
+
+  Dev agrees in direction (ScanNet++ 0.508 vs 0.324, 4 / 1; Hypersim 0.349 vs 0.347, 1 / 2). Reader, strict, val: Hypersim ours 37.4, PanSt3R 33.9, ours with probe 49.9; ScanNet++ ours 30.7, PanSt3R 36.1. PanSt3R keeps fewer objects (val 27.6 vs 46.8 on Hypersim, 86 vs 136 on ScanNet++).
+- **Prediction:** the ScanNet++ half holds (PanSt3R beats ours, 19 of 20 scenes) and PanSt3R does not beat the probe on Hypersim. The Hypersim half is **refuted**: PanSt3R does not beat ours with SAM 3 names there (0.372 vs 0.404, within the scene spread, sd 0.049).
+- **Reading:** with oracle names the two segmentations tie on ScanNet++ (0.596 vs 0.580, 7 / 13) and ours is slightly ahead on Hypersim (0.688 vs 0.660), so PanSt3R's ScanNet++ gain is naming, not segments. It trained on ScanNet++ train with the same 100 classes we prompt for; on Hypersim, held out for both, it names no better than SAM 3, and E136a's probe (trained on Hypersim) beats it. The fair ScanNet++ comparison is a probe trained on ScanNet++ train scenes (the 150 downloaded on 18.12.), not yet run.
+- **Side note, PanSt3R's own points:** ScanNet++ val Chamfer 9.52 cm vs Deja View's 2.09 (better in 2 of 20; dev 1.80 vs 1.46); on Hypersim 71.7 cm vs 5.09, F1@5 0.06, worse in every scene. That size on Hypersim is not explained and was not looked at; it does not enter the label scores (all on Deja View's pixels).
+- Not tested: PanSt3R's QUBO post-processing, LUDVIG lifting, other prompt lists. Test unread.
+
+## E144b: a 3D network's semantics on Deja View's fused cloud against our labels, plan (issue #144, 20.12.)
+
+- **Why:** E144a compared our labels with a multi-view image method; the other baseline family segments the fused cloud itself. Sonata (Wu et al., CVPR 2025, PTv3, self-supervised on about 140k scenes including ScanNet++ without labels; Hypersim is not among them) with its published ScanNet20 linear probe (`facebook/sonata`, `sonata` + `sonata_linear_prob_head_sc`, fixed before any score), run on the 3080 in its own environment at commit 18c09ff.
+- **Run:** Sonata on two clouds of the same 20 views' GT pixels: Deja View's points after E144a's Sim(3) onto the truth (metres, z up) and the GT points; colours from the views, normals from each cloud's own point maps turned to the camera, thinned to one point per 1 cm cell (Sonata grids at 2 cm), every pixel takes its cell's label (`e144b_sonata.py`). Scored with E144a's arms on the same pixels by semantic mIoU over the 19 ScanNet20 classes but otherfurniture (our prompts leave the catch-alls out); names map to NYU40, ScanNet++'s through ScanNet's label table; truth outside the 19 is void, a prediction outside them is wrong. Semantic only, no PQ or AP. Hypersim dev + val, ScanNet++ dev + val; nothing tuned, test unread.
+- **Known answer:** Sonata's own ScanNet sample gives 0.85 accuracy, 0.68 mIoU with this checkpoint and code (20.12., 5.3 GB peak), so weights, head and transform are wired as published.
+- **Prediction:** on the GT cloud Sonata beats ours with SAM 3 names on both val splits (pooled mIoU, 19 classes); on Deja View's cloud it loses more than 0.05 of that, the domain gap of our reconstruction. **Refuted** if Sonata on GT does not beat ours with SAM 3 names on either val split, or if its loss on Deja View's cloud is under 0.05.
+
+## E144b: result -> Sonata's ScanNet20 probe on our 20-view clouds is far below our labels, even on GT points; the prediction is refuted (20.12.)
+
+- Sonata predicted on the 3080 (35 scenes) and, for 4 Hypersim val scenes that do not fit in 10 GB (spconv out of memory), on a cluster RTX 5090 (job 6617), whose labels on a 3080 scene agree with the 3080's on every point. 1.0 s a Deja View cloud (median 1.75M points after thinning, at most 13.8 s), 0.5 s a GT cloud; Sonata's non-flash attention and its full-resolution feature concatenation needed over 10 GB, so `fused` (scaled_dot_product_attention) and a per-level sum of the linear head's logits replace them; both give the same labels (known-answer sample: 0.856 accuracy, 0.69 mIoU; per-level head: identical labels on two cached clouds). Scored at cda788b (dirty: the scripts) on the 3080: `runs/e144b_{hypersim,scannetpp}_{dev,val}.json`.
+- **Known answer holds:** the rescored ScanNet++ run reproduces the first to three digits; E144a's arms are the same labels (refactored into `scene_arms`; E144a rescored on ScanNet++ dev gives identical scores).
+- **Pooled mIoU over the 19 classes (over classes with truth in the split, post hoc; better / worse than ours per scene):**
+
+  | | Hypersim val (11) | ScanNet++ val (20) |
+  |---|---|---|
+  | ours, SAM 3 names | 0.570 (0.642) | 0.625 (0.625) |
+  | ours, probe dino+sam | **0.685** (**0.685**); 10 / 1 | not trained |
+  | PanSt3R | 0.590 (0.590); 7 / 4 | **0.704** (**0.704**); 15 / 5 |
+  | Sonata on GT | 0.316 (0.375); 0 / 11 | 0.467 (0.560); 1 / 19 |
+  | Sonata on Deja View | 0.239 (0.284); 0 / 11 | 0.421 (0.534); 1 / 19 |
+  | ours, oracle names | 0.826 | 0.795 |
+
+  Dev agrees (Sonata on GT 0.235 / 0.463 against ours 0.514 / 0.686). Truth-class mIoU was added after the first ScanNet++ reading showed Sonata's 0 on counter, desk and bathtub, classes it predicts and ScanNet++'s top100 never maps to; it narrows the gap but does not close it.
+- **Prediction refuted:** Sonata on GT points loses to ours with SAM 3 names on both val splits, by 0.25 on Hypersim and 0.16 on ScanNet++. The domain-gap half holds on Hypersim (GT 0.077 above Deja View, 9 of 11 scenes) and is just under the 0.05 bar on ScanNet++ (0.046, 18 of 20).
+- **Reading:** a 3D network trained on full ScanNet scans does not transfer to a 20-view cloud, even with exact points: on ScanNet++, whose scans are in Sonata's pretraining, it reaches 0.85 on walls, chairs and toilets but near 0 on pictures and bookshelves, which are thin or partly seen. Our reconstruction costs it a further 0.05 to 0.08. The 2D-mask route (ours, PanSt3R) is the one to build on; the 3D-network family is answered for the paper. Not tested: fine-tuning Sonata's probe on ScanNet++ or Hypersim train, full-scene fusion over more views, other point networks. Test unread.
 
 ## E152: what the backbone saw on glass and mirrors, Blueprint 1 kill tests (issue #152, 20.12.)
 Roadmap: `docs/research/joint_3d_panoptic/09_FRONTIER_PORTFOLIO_AND_REVISED_ROADMAP.md`, T1, T9 and Blueprint 1. Scenes: **dev** (3) and the 12 **calibration** train scenes of E128 (`e102af_train.SCENES`) decide everything; the 27 other train scenes (**fresh**) are read once at the end with nothing chosen on them; val and test are not opened. `ai_003_001` is out (black images). ScanNet++: dev (5) only for predictions. 20 views, 504 px, cached Déjà View (K = 16) and LoopMap 768.
