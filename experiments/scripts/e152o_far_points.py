@@ -81,7 +81,7 @@ def main() -> None:
             geo = (
                 refined_geometry(name, scene, data.out)
                 if refined
-                else raw_geometry(name, folder)
+                else raw_geometry(name, folder, data)
             )
             rig, depth = rig_of(geo, refined=refined)
             row[arm] = dropped(lift(depth.float(), rig).double().numpy(), valid, target)

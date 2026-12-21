@@ -131,6 +131,12 @@ class Data:
     things: frozenset[str]
     remap: dict[str, str] | None  # ScanNet++'s raw -> benchmark map; None: as given
     panst3r: dict[str, tuple[Path, Path]]  # arm: (cache, prompts)
+    renamed: dict[str, str]  # backbone: cached file prefix where not `BACKBONES`'
+
+    def cache(self, name: str, folder: Path) -> Path:
+        """A backbone's cached geometry of the scene in `folder`."""
+        prefix = self.renamed.get(name, BACKBONES[name][0])
+        return folder / f"{prefix}_{STEM}.npz"
 
     def names(self, classes: dict[int, str], arm: str = "") -> dict[int, str]:
         """Each id's evaluated class (ScanNet++'s benchmark, Hypersim's NYU40)."""
@@ -164,7 +170,7 @@ def dataset(name: str) -> Data:
         out = Path("runs/e152n")
         return Data(
             name, out, PROMPTS, SEGMENTS, tuple(sorted(things | STUFF)), things, remap,
-            {"5 panst3r": (out / "panst3r", PROMPTS)},
+            {"5 panst3r": (out / "panst3r", PROMPTS)}, {},
         )  # fmt: skip
     assert name == "hypersim", name
     evaluated = tuple(VOCABULARIES["hypersim"])
@@ -176,6 +182,7 @@ def dataset(name: str) -> Data:
             "5 panst3r": (out / "panst3r", NYU40_PROMPTS),
             "5b panst3r top100": (out / "panst3r_top100", PROMPTS),
         },
+        {"loopmap768": "loopmap768v504"},
     )  # fmt: skip
 
 
@@ -261,9 +268,8 @@ def dejaview_predictor() -> Callable[[Views], Geometry]:
     return DejaViewBackbone().predict
 
 
-def backbone(name: str, folders: list[Path], out: Path) -> None:
+def backbone(name: str, folders: list[Path], data: Data) -> None:
     """Predict (or, if cached, re-predict for timing and compare) every scene."""
-    prefix, _ = BACKBONES[name]
     passes: list[int] = []
     predict = dejaview_predictor() if name == "dv" else loopmap_predictor(name, passes)
     warm = Views.load(folders[0] / f"{STEM}.npz")
@@ -271,7 +277,7 @@ def backbone(name: str, folders: list[Path], out: Path) -> None:
     for folder in folders:
         views = Views.load(folder / f"{STEM}.npz")
         geo, seconds, peak = timed(lambda v=views: predict(v))
-        path = folder / f"{prefix}_{STEM}.npz"
+        path = data.cache(name, folder)
         row: dict = {"seconds": seconds, "peak_gb": peak}
         if passes:
             row["passes"] = passes[-1]
@@ -284,19 +290,19 @@ def backbone(name: str, folders: list[Path], out: Path) -> None:
             }
         else:
             geo.save(path)
-        stage_log(out, "backbone", name, folder.name, row)
+        stage_log(data.out, "backbone", name, folder.name, row)
         print(name, folder.name, json.dumps(row), flush=True)
 
 
-def raw_geometry(name: str, folder: Path) -> Geometry:
+def raw_geometry(name: str, folder: Path, data: Data) -> Geometry:
     """A backbone's cached geometry of one scene."""
-    return Geometry.load(folder / f"{BACKBONES[name][0]}_{STEM}.npz")
+    return Geometry.load(data.cache(name, folder))
 
 
 # --- ResDBA v2 ------------------------------------------------------------------------
 
 
-def resdba(name: str, folders: list[Path], out: Path) -> None:
+def resdba(name: str, folders: list[Path], data: Data) -> None:
     """ResDBA v2 on a backbone, as `e152m_geometry.run` calls it; geometry cached."""
     from resdba.cameras import Cameras as RigCameras  # noqa: PLC0415 - third party
     from resdba.config import ResDBAConfig  # noqa: PLC0415
@@ -315,15 +321,15 @@ def resdba(name: str, folders: list[Path], out: Path) -> None:
         return refine(images, depth, k, to_cam, cfg, matches=found)
 
     first = folders[0]
-    run(Views.load(first / f"{STEM}.npz"), raw_geometry(name, first))
+    run(Views.load(first / f"{STEM}.npz"), raw_geometry(name, first, data))
     for folder in folders:
         views = Views.load(folder / f"{STEM}.npz")
         got, seconds, peak = timed(
-            lambda v=views, f=folder: run(v, raw_geometry(name, f))
+            lambda v=views, f=folder: run(v, raw_geometry(name, f, data))
         )
         k = got.k.double().cpu().numpy().copy()
         k[:, :2, 2] += 0.5
-        path = out / "geometry" / name / f"{folder.name}.npz"
+        path = data.out / "geometry" / name / f"{folder.name}.npz"
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
             path,
@@ -334,7 +340,7 @@ def resdba(name: str, folders: list[Path], out: Path) -> None:
             ),
         )
         row = {"seconds": seconds, "peak_gb": peak}
-        stage_log(out, "resdba", name, folder.name, row)
+        stage_log(data.out, "resdba", name, folder.name, row)
         print("resdba", name, folder.name, json.dumps(row), flush=True)
 
 
@@ -508,12 +514,12 @@ def score_scene(folder: Path, data: Data, *, ply: bool) -> dict:
     out["arms"]["0 truth"] = sanity
     masks = folder / data.segments
     for arm, (name, refined) in ARMS.items():
-        if not (folder / f"{BACKBONES[name][0]}_{STEM}.npz").is_file():
+        if not data.cache(name, folder).is_file():
             continue
         geo = (
             refined_geometry(name, scene, data.out)
             if refined
-            else raw_geometry(name, folder)
+            else raw_geometry(name, folder, data)
         )
         rig, depth = rig_of(geo, refined=refined)
         lifted_points = lift(depth.float(), rig).double().numpy()
@@ -746,9 +752,9 @@ def main() -> None:
     scenes = chosen(data, split, given)
     folders = [data.folder(split, s) for s in scenes]
     if command == "backbone":
-        backbone(rest[0], folders, data.out)
+        backbone(rest[0], folders, data)
     elif command == "resdba":
-        resdba(rest[0], folders, data.out)
+        resdba(rest[0], folders, data)
     elif command == "sam3":
         sam3(folders, data)
     elif command == "score":
