@@ -13201,3 +13201,36 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Decision rule:** the candidate replaces SAM 3's names on ScanNet++ if prediction 1 holds, dev gains at least 0.01 pooled mIoU at a PQ loss of at most 0.01 (E136a's rule), and val agrees in sign.
 - **Caveat:** the idea came from val's per-class numbers, so val does not check it cleanly; train's cross-validation is the cleaner reading. Test stays unread.
 - **Cost:** CPU on the 3080 server: 150 fits of up to 35 s in five processes, about 20 min; scoring dev and val about 10 min. `experiments/scripts/e136d_balanced_probe.py`.
+
+## E136d: result -> with classes weighted alike the probe names ScanNet++ objects better than SAM 3: cross-validated train pooled mIoU 0.343 -> 0.399, val 0.312 -> 0.381; both predictions hold (21.12.)
+
+- Run at 487d12a on the 3080 server: cross-validation 26:10 min (150 fits, five processes, CPU), scoring dev 7:07 and val 10:34 min at once. Figure: `experiments/figures/e136d_balanced_probe.jpg` (office views; gains; train's change per class against its training area).
+- **Checks hold:** the tables repeat E136b's counts in all 25 dev and val scenes. Rung 1: every arm names all 34 training objects right (0.867 = *oracle*). Rung 2: 0.589-0.590 against *oracle* 0.560.
+- **Pooled mIoU**, gain over *current* with its 95% interval over scenes, classes never named (lambda 1e-4 for p = 0, 1e-2 for the others):
+
+  | | train, cross-validated (150) | dev (5) | val (20) |
+  |---|---|---|---|
+  | current | .343 | .324 | .312 |
+  | dino p0 | .315, -.028 [-.042, -.013]; 12 | .432, +.107 [.030, .177]; 25 | .320, +.008 [-.023, .050]; 19 |
+  | dino p1/2 | .391, +.048 [.035, .065]; 5 | .460, +.135 [.063, .181]; 19 | .391, +.079 [.035, .111]; 6 |
+  | dino p1 | .396, +.054 [.039, .069]; 4 | .397, +.073 [.027, .141]; 14 | .379, +.067 [.025, .093]; 4 |
+  | dino+sam p0 | .316, -.026 [-.040, -.011]; 9 | .421, +.096 [.043, .156]; 25 | .324, +.012 [-.021, .047]; 16 |
+  | dino+sam p1/2 | .396, +.053 [.039, .070]; 5 | .421, +.097 [.057, .161]; 17 | .389, +.077 [.038, .105]; 5 |
+  | **dino+sam p1** | .399, +.056 [.043, .071]; 3 | .402, +.078 [.027, .144]; 12 | .381, +.069 [.033, .090]; 3 |
+  | labelled | .629, +.287 [.266, .304]; 1 | .610, +.286 [.246, .363]; 23 | .645, +.333 [.287, .366]; 7 |
+
+- **Full scorer** (scene-mean mIoU; PQ / PQ things; reader strict; objects named as their true object):
+
+  | | dev (5) | val (20) |
+  |---|---|---|
+  | current | .378; .403 / .352; 50.4; 50% | .276; .281 / .225; 30.7; 46% |
+  | dino+sam p0 | .451; .423 / .364; 46.0; 58% | .320; .280 / .220; 25.0; 56% |
+  | dino+sam p1/2 | .471; .464 / .415; 56.1; 58% | .358; .327 / .272; 35.9; 57% |
+  | **dino+sam p1** | .449; .448 / .397; 57.6; 53% | .334; .310 / .258; 35.3; 50% |
+
+- **Prediction 1 holds:** *dino+sam p1*, the best cross-validated arm, is 0.056 above *current* and 0.082 above p = 0 (interval .067 to .097). **Prediction 2 holds:** +0.069 on val, 18 of 20 scenes up.
+- **Decision:** *dino+sam p1* passes all three parts of the rule (train, dev +0.078 at a PQ gain of 0.045, val) and replaces SAM 3's names on ScanNet++. It closes 21% of the gap to *labelled* on val.
+- **What the weight does** (cross-validated train, mean IoU of the 87 classes in thirds by training area; SAM 3 / p0 / p1, *dino+sam*): largest .506 / .579 / .624, middle .366 / .321 / .423, smallest .156 / .049 / .149. So the small classes are no longer lost, but they do not gain either; the gain sits in the large and middle ones (monitor .08 -> .87, tv .14 -> .78, office chair .33 -> .67). 56 classes rise, 28 fall, most: pan .38 -> .02, bed .51 -> .35. `otherprop` takes 11% of the objects instead of 37%, which is why the reader no longer drops.
+- **Two causes in E136b, not one:** its lambda (1e-2, by area accuracy) cost as much as its weight. On val *dino+sam* goes .279 (E136b) -> .324 (lambda by pooled mIoU) -> .381 (p = 1). p = 0 chose the edge of the grid (1e-4), so it was also tried at 1e-5 and 1e-6 after the run: .319 and .310 on train, still below *current*.
+- **p = 1 against p = 1/2 is open:** they do not differ on train (interval of the difference -.009 to .013), and p = 1/2 is ahead on val and dev in pooled mIoU, PQ and scene mean. The rule fixed p = 1 before dev and val were read, so it stays; choosing p = 1/2 now would be a choice on val. SAM 3's class as an input does not matter either (*dino+sam p1* - *dino p1*: -.007 to .012).
+- **Limits:** val's per-class numbers prompted the idea, so its +0.069 is not clean; train's +0.056 is, up to picking the best of six arms and to Déjà View having likely trained on these scenes. One linear probe, one dataset. Test stays unread.

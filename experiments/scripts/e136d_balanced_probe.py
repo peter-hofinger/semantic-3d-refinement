@@ -19,7 +19,7 @@ scores on the same scenes; `... check --split=<dev|val> <folder> ...` compares t
 tables with E136b's record; `... cv [--workers=<n>] <folder> ...` writes
 runs/e136d_cv; `... score --train=<f1,f2,...> --split=<dev|val> [--workers=<n>]
 <folder> ...` fits every arm with the lambda of the cross-validation and runs the full
-scorer into runs/e136d_<split>.
+scorer into runs/e136d_<split>; `... figure` draws all three.
 """
 
 import json
@@ -31,6 +31,7 @@ from functools import lru_cache, partial
 from itertools import product
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 import torch
 
@@ -38,8 +39,9 @@ from experiments.scripts import e134a_naming, e136a_pooled, e136b_scannetpp_prob
 from experiments.scripts.e130a_label_errors import STEM, STUFF
 from experiments.scripts.e130c_scannetpp import benchmark, vocabulary
 from experiments.scripts.e136a_pooled import Probe
-from experiments.scripts.e141a_probe_readouts import Table, parts
+from experiments.scripts.e141a_probe_readouts import Table, coloured, parts
 from src.analysis.scene_eval import git_hash
+from src.loaders import Views
 from src.loaders.ground_truth import GroundTruth
 from src.segmentation.base import NO_INSTANCE, count_pairs
 from src.segmentation.linked import TOP100
@@ -312,12 +314,123 @@ def score(folders: list[Path], flags: dict[str, str]) -> None:
     (out / "e136d.json").write_text(json.dumps(log), encoding="utf-8")
 
 
+def maps(folder: Path, scene: dict, arm: str) -> dict[str, tuple[np.ndarray, dict]]:
+    """Label map and benchmark names: SAM 3, area-weighted, the arm and the truth."""
+    with np.load(e136b_scannetpp_probe.CACHE / f"{folder.name}.npz") as f:
+        ids, objects, current = f["ids"], f["objects"].tolist(), f["current"].tolist()
+    gt = GroundTruth.load(folder / f"gt_{STEM}.npz")
+    given = {
+        "SAM 3's names (current)": current,
+        "probe, weighted by area (p0)": scene["names"][arm_name(ARMS[arm][0], 0.0)],
+        f"probe, this experiment ({arm})": scene["names"][arm],
+    }
+    out = {k: (ids, dict(zip(objects, v, strict=True))) for k, v in given.items()}
+    out["true objects"] = (gt.instance_ids, dict(gt.classes))
+    return {k: (i, benchmark(c, *vocabulary())) for k, (i, c) in out.items()}
+
+
+def figure(shown: tuple[int, ...] = (14, 11)) -> None:
+    """The office's names, each arm's gain per split, and train's change per class."""
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    folder = e136b_scannetpp_probe.OFFICE
+    cv = json.loads((CV / "e136d.json").read_text(encoding="utf-8"))
+    logs = {
+        s: json.loads(Path(f"runs/e136d_{s}/e136d.json").read_text(encoding="utf-8"))
+        for s in ("dev", "val")
+    }
+    arm = max(
+        (a for a, (_, p) in ARMS.items() if p > 0),
+        key=lambda a: cv["report"][a]["pooled"],
+    )
+    drawn = maps(folder, logs["dev"]["scenes"][folder.name], arm)
+    area: dict[str, int] = {}
+    for ids, names in drawn.values():
+        some, n = np.unique(ids[list(shown)], return_counts=True)
+        for o, a in zip(some.tolist(), n.tolist(), strict=True):
+            if names.get(o) in classes():
+                area[names[o]] = area.get(names[o], 0) + a
+    palette = [*mpl.colormaps["tab20"].colors, *mpl.colormaps["tab20b"].colors]
+    largest = sorted(area, key=area.__getitem__, reverse=True)[: len(palette)]
+    colours = dict(zip(largest, palette, strict=False))
+    fig = plt.figure(figsize=(20, 3.4 * len(shown) + 6.8))
+    grid = fig.add_gridspec(
+        len(shown) + 2, 1, height_ratios=[3.4] * len(shown) + [1, 5], hspace=0.12
+    )
+    images = Views.load(folder / f"{STEM}.npz").images
+    for row, v in enumerate(shown):
+        axes = grid[row].subgridspec(1, 5, wspace=0.03).subplots()
+        axes[0].imshow(images[v])
+        axes[0].set_title(f"ScanNet++ office, view {v}")
+        for ax, (title, (ids, names)) in zip(axes[1:], drawn.items(), strict=True):
+            ax.imshow(coloured(ids[v], names, colours))
+            ax.set_title(title)
+        for ax in axes:
+            ax.axis("off")
+    key = fig.add_subplot(grid[len(shown)])
+    key.axis("off")
+    patches = [mpl.patches.Patch(color=c, label=k) for k, c in colours.items()]
+    key.legend(handles=patches, ncol=10, loc="center", frameon=False)
+    ax, right = grid[len(shown) + 1].subgridspec(1, 2, wspace=0.12).subplots()
+    reports = {
+        "train, cross-validated (150 scenes)": cv["report"],
+        "dev (5)": logs["dev"]["report"],
+        "val (20)": logs["val"]["report"],
+    }
+    for j, (split, got) in enumerate(reports.items()):
+        for i, k in enumerate(ARMS):
+            x = i + (j - 1) * 0.28
+            ax.bar(x, got[k]["gain"], 0.26, color=f"C{j}",
+                   label=f"{split}, SAM 3 {got['current']['pooled']:.3f}"
+                   if i == 0 else None)  # fmt: skip
+            ax.plot([x, x], got[k]["interval"], color="k", lw=1.5)
+            ax.text(x, max(got[k]["interval"][1], 0) + 0.004, f"{got[k]['gain']:+.3f}",
+                    ha="center", fontsize=8)  # fmt: skip
+    ax.axhline(0, color="grey", lw=0.8)
+    ax.set_xticks(range(len(ARMS)), list(ARMS))
+    ax.set_ylim(bottom=-0.11)
+    ax.set_ylabel("pooled mIoU, arm - SAM 3's names")
+    ax.set_title("Gain over SAM 3's names, line: 95% over scenes")
+    ax.legend(loc="lower right")
+    rows = as_rows(
+        [{k: c[i] for k, c in cv["counts"].items()} for i in range(len(cv["scenes"]))]
+    )
+    share = e136b_scannetpp_probe.shares([folder.parent / s for s in cv["scenes"]])
+    floor = min(share.values())
+    before = e136b_scannetpp_probe.class_iou(rows, "current")
+    for k, colour in ((arm_name(ARMS[arm][0], 0.0), "C7"), (arm, "C3")):
+        after = e136b_scannetpp_probe.class_iou(rows, k)
+        change = {c: after.get(c, 0.0) - b for c, b in before.items()}
+        right.scatter([share.get(c, floor) for c in change], list(change.values()),
+                      s=22, color=colour, label=k)  # fmt: skip
+        if k == arm:
+            for c, d in change.items():
+                if abs(d) > 0.35:
+                    right.annotate(c, (share.get(c, floor), d), fontsize=8)
+    right.axhline(0, color="grey", lw=0.8)
+    right.set_xscale("log")
+    right.set_xlabel("share of the training area, %")
+    right.set_ylabel("IoU of a class, probe - SAM 3")
+    right.set_title("Each class on train, cross-validated")
+    right.legend(loc="lower right")
+    fig.suptitle(
+        "E136d: same objects, only their names change. Colour: class; white: none",
+        y=0.92,
+    )
+    path = Path("experiments/figures/e136d_balanced_probe.jpg")
+    fig.savefig(path, dpi=100, bbox_inches="tight", pil_kwargs={"quality": 88})
+    print(path)
+
+
 def main() -> None:
-    """Run a rung, the table check, the cross-validation or the scoring of a split."""
+    """Run a rung, the table check, the cross-validation, a split or the figure."""
     command, rest = sys.argv[1], sys.argv[2:]
     flags = dict(a[2:].split("=", 1) for a in rest if a.startswith("--"))
     folders = [Path(a) for a in rest if not a.startswith("--")]
-    if command == "rung":
+    if command == "figure":
+        figure()
+    elif command == "rung":
         rung(folders)
     elif command == "check":
         check(folders, flags["split"])
