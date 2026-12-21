@@ -13183,3 +13183,21 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 - **Hypersim did not show it** (E136a, same weighting, 40 classes instead of 87); its per-class changes were not looked at. The area weighting was E136a's choice "since mIoU counts points", which holds inside a class but not across classes.
 - **The probe's fit:** area-weighted accuracy 0.92 on its own 150 train scenes, 0.81 on the held-out ones: more overfitting than on Hypersim (0.98 / 0.87 there), again no lack of capacity.
 - **Not yet working,** not "fails": the loss does not match the metric. What is missing is the same probe with every class weighted alike, chosen on held-out train scenes and dev. Val's per-class numbers have now been seen, so a gain there would need test, once, to confirm it. Test stays unread.
+
+## E136d: the naming probe with classes weighted alike, plan (follow-up of issue #136, 21.12.)
+
+- **Why:** E136b's probe loses ScanNet++ val pooled mIoU (0.312 -> 0.279) while 15 of 20 scenes improve: it never names 38 of 86 classes. Its loss weights objects by area, pooled mIoU is a mean over classes.
+- **Change:** the weight of object i in the loss, w_i = a_i / A(y_i)^p, with a_i its pixels and A(c) the training area of class c. p = 0 is E136b, p = 1 gives every class the same total weight (area still counts inside a class), p = 1/2 lies between, in case p = 1 overshoots: some classes have 2-5 training objects. Objects, features, targets (`otherprop` included), solver and train scenes are E136b's.
+- **Second change, applied to every p alike:** lambda is chosen by pooled mIoU instead of area accuracy, from {1e-4 .. 1}. The value 1 is new, because reweighting may move the optimum. p = 0 under this rule is the control: what it gains over E136b's recorded probe is due to lambda, what p > 0 gains over it is due to the weight.
+- **Pooled mIoU without the scorer:** E136b's caches hold each object's pixels, so E141a's table (scored points of each class under each object) gives the exact counts of any naming.
+- **Cross-validation on train:** 5 folds (scene i in fold i mod 5) over the 150 train scenes; each scene is named by a probe fit on the other folds. lambda for a fold is the best on the other four folds' held-out names, so no fold chooses its own. This replaces dev as the place where arms are chosen: 150 scenes instead of 5, and unlike val nobody has read their per-class numbers. Déjà View likely trained on these scenes, so its geometry may be cleaner there; SAM 3's names are scored on the same scenes.
+- **Arms:** *current* (SAM 3's names), {*dino*, *dino+sam*} x p {0, 1/2, 1}, *labelled* (ceiling, E141a). The arm with the best cross-validated pooled mIoU is the candidate; lambda for the final fits is the best over all five folds.
+- **Ladder:** rung 1, fit and scored on the kitchen 5ee7c22ba0 (lambda 1e-4): every training object named right for each p. Rung 2, fit and scored on dev: pooled mIoU at least *oracle*'s (0.560) minus 0.01. Then train.
+- **Code check:** the tables give E136b's recorded per-class counts for *current*, *dino*, *dino+sam* and *labelled* in all 25 dev and val scenes (asserted).
+- **Read:** pooled mIoU with the 95% interval of the gain over *current* (scenes resampled), classes never named; on dev and val also PQ, PQ things, reader and scene-mean mIoU from the full scorer.
+- **Predictions:**
+  1. Cross-validated on train, the best p > 0 arm is at least 0.02 above *current* and above p = 0 of the same features. Refuted if either fails or the interval of the gain over *current* reaches 0.
+  2. On val the candidate is at least 0.02 above *current* (0.312) with the interval above 0. Refuted if it is not above *current*; in between it is undecided.
+- **Decision rule:** the candidate replaces SAM 3's names on ScanNet++ if prediction 1 holds, dev gains at least 0.01 pooled mIoU at a PQ loss of at most 0.01 (E136a's rule), and val agrees in sign.
+- **Caveat:** the idea came from val's per-class numbers, so val does not check it cleanly; train's cross-validation is the cleaner reading. Test stays unread.
+- **Cost:** CPU on the 3080 server: 150 fits of up to 35 s in five processes, about 20 min; scoring dev and val about 10 min. `experiments/scripts/e136d_balanced_probe.py`.
