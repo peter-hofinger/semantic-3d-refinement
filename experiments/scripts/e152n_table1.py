@@ -21,7 +21,7 @@ backbone exactly as `e152m_geometry` calls it. PanSt3R v2 (`e144a_panst3r_predic
 own environment) is scored on the same pixels with the same code.
 
 Every arm is scored as in E152m: Chamfer distance (cm) by E128's `scorer` (one Sim(3)
-on every GT pixel), pose AUC@3 / @5 (VGGT's protocol) against ScanNet++'s poses, PQ all /
+on every GT pixel), pose AUC@3 / @30 (VGGT's protocol, the evaluator's `AUC_DEG`) against ScanNet++'s poses, PQ all /
 things / stuff and mIoU on the true cloud, and the exact (strict) reader's count score
 on the arm's own aligned points. Stage times are wall-clock with the GPU synchronized,
 peaks are `torch.cuda.max_memory_allocated` reset per scene; the first scene of a stage
@@ -95,14 +95,16 @@ ARMS = {  # Table 1 row: backbone, refined by ResDBA
     "4x loopmap-accel resdba": ("loopmapaccel768", True),
 }
 E152M = {"1 dv raw": "2 dv A size", "2 dv resdba": "3 resdba A size"}
-KEYS = ("chamfer", "auc3", "auc5", "pq", "pq_th", "pq_st", "miou", "strict count")
+KEYS = ("chamfer", "auc3", "auc30", "pq", "pq_th", "pq_st", "miou", "strict count")
 
 
 def scenes_of(split: str) -> list[str]:
-    """The split's scenes from configs/scannetpp.yaml; test is refused."""
+    """The split's scene ids as strings (YAML reads 5942004064 as an int); no test."""
     assert split in ("dev", "val"), f"{split}: E152n reads dev, and val once"
     cfg = yaml.safe_load(Path("configs/scannetpp.yaml").read_text())
-    return list(cfg["splits"][split])
+    scenes = [str(s) for s in cfg["splits"][split]]
+    assert all(len(s) == 10 for s in scenes), scenes
+    return scenes
 
 
 def timed(fn: Callable[[], Any]) -> tuple[Any, float, float]:
@@ -130,8 +132,11 @@ def stage_read(stage: str, name: str, scene: str) -> dict:
 # --- backbones ------------------------------------------------------------------------
 
 
-def loopmap_predictor(name: str) -> Callable[[Views], Geometry]:
-    """LoopMap at 768 px wide, plain (8 fixed passes) or accelerated (its defaults)."""
+def loopmap_predictor(name: str, passes: list[int]) -> Callable[[Views], Geometry]:
+    """LoopMap at 768 px wide, plain (8 fixed passes) or accelerated (its defaults).
+
+    Each call appends the passes the loop ran (`stop_step`) to `passes`.
+    """
     from loopmap import LoopMapper  # noqa: PLC0415 - third party, per-process path
 
     from src.backbone.loopmap import CHECKPOINT, REVISION, to_geometry  # noqa: PLC0415
@@ -156,6 +161,7 @@ def loopmap_predictor(name: str) -> Callable[[Views], Geometry]:
             result = mapper.loop(images, max_steps=PASSES, adaptive_stopping=False)
         else:
             result = mapper.loop(images)
+        passes.append(int(result.stop_step))
         out = result.primary.to_numpy()
         return to_geometry(
             out["depth"], out["intrinsics"], out["camera_to_world"], (height, width)
@@ -174,7 +180,8 @@ def dejaview_predictor() -> Callable[[Views], Geometry]:
 def backbone(name: str, scenes: list[str]) -> None:
     """Predict (or, if cached, re-predict for timing and compare) every scene."""
     prefix, _ = BACKBONES[name]
-    predict = dejaview_predictor() if name == "dv" else loopmap_predictor(name)
+    passes: list[int] = []
+    predict = dejaview_predictor() if name == "dv" else loopmap_predictor(name, passes)
     warm = Views.load(ROOT / scenes[0] / f"{STEM}.npz")
     predict(warm)
     for scene in scenes:
@@ -182,6 +189,8 @@ def backbone(name: str, scenes: list[str]) -> None:
         geo, seconds, peak = timed(lambda v=views: predict(v))
         path = ROOT / scene / f"{prefix}_{STEM}.npz"
         row: dict = {"seconds": seconds, "peak_gb": peak}
+        if passes:
+            row["passes"] = passes[-1]
         if path.is_file():
             cached = Geometry.load(path)
             change = np.abs(np.log(geo.depth / cached.depth))
@@ -353,8 +362,14 @@ def score_scene(scene: str) -> dict:
     ctx = base | {"aligned": sc.points}
     row = measured(truth, ctx)
     row.pop("names")
-    sanity = {"chamfer": chamfer(sc.points, target), **row}
-    assert sanity["pq"] == 1.0 and sanity["miou"] == 1.0, sanity
+    own = pose_auc(views.cam_to_world, views.cam_to_world)
+    sanity = {
+        "chamfer": chamfer(sc.points, target),
+        "auc3": own["pose_auc_3"],
+        "auc30": own["pose_auc_30"],
+        **row,
+    }
+    assert sanity["pq"] == sanity["miou"] == sanity["auc3"] == 1.0, sanity
     assert sanity["chamfer"] < 1e-6, sanity["chamfer"]
     out["arms"]["0 truth"] = sanity
     for arm, (name, refined) in ARMS.items():
@@ -371,7 +386,7 @@ def score_scene(scene: str) -> dict:
         out["arms"][arm] = {
             "chamfer": chamfer(lifted_points, target),
             "auc3": pose_auc(poses, views.cam_to_world)["pose_auc_3"],
-            "auc5": pose_auc(poses, views.cam_to_world)["pose_auc_5"],
+            "auc30": pose_auc(poses, views.cam_to_world)["pose_auc_30"],
             "lift seconds": seconds,
             **row,
         }
@@ -386,7 +401,7 @@ def score_scene(scene: str) -> dict:
         out["arms"]["5 panst3r"] = {
             "chamfer": chamfer(points, target),
             "auc3": pose_auc(poses, views.cam_to_world)["pose_auc_3"],
-            "auc5": pose_auc(poses, views.cam_to_world)["pose_auc_5"],
+            "auc30": pose_auc(poses, views.cam_to_world)["pose_auc_30"],
             **row,
             "meta": json.loads(meta),
         }
@@ -484,7 +499,7 @@ def table(scenes: list[str], split: str) -> dict:
     }
     arms = [a for a in rows[scenes[0]] if all(a in r for r in rows.values())]
     per = {
-        a: {k: np.array([rows[s][a][k] for s in scenes], float) for k in KEYS}
+        a: {k: np.array([rows[s][a].get(k, np.nan) for s in scenes]) for k in KEYS}
         for a in arms
     }
     time = {
