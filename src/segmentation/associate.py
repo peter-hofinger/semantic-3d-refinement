@@ -33,6 +33,7 @@ from src.geometry import Geometry
 from src.loaders import Views
 from src.loaders.ground_truth import GroundTruth
 from src.segmentation.base import ID_STRIDE, NO_INSTANCE, Segmentation
+from src.segmentation.multicut import multicut as solve_multicut
 
 log = logging.getLogger(__name__)
 
@@ -135,13 +136,47 @@ class Associator:
             {m: seg.scores[m] for m in keep},
         )
 
-    def associate(self, seg: Segmentation, geometry: Geometry) -> Segmentation:
-        """Give masks that show the same object one shared id."""
+    def associate(
+        self,
+        seg: Segmentation,
+        geometry: Geometry,
+        overlap: dict[tuple[int, int], float] | None = None,
+        *,
+        multicut: bool = False,
+    ) -> Segmentation:
+        """Give masks that show the same object one shared id.
+
+        `overlap` replaces the reprojection overlaps (E152m's match votes); `multicut`
+        clusters by `src.segmentation.multicut` instead of greedy union.
+        """
         for i, view_ids in enumerate(seg.instance_ids):
             local = np.unique(view_ids[view_ids >= 0]) // ID_STRIDE
             assert np.all(local == i), f"ids in view {i} are not view-local"  # noqa: S101
         seg = self._drop_low(seg)
-        overlap = self.overlaps(seg, geometry)
+        if overlap is None:
+            overlap = self.overlaps(seg, geometry)
+        group = (self._cut if multicut else self._greedy)(seg, overlap)
+        views: dict[int, set[int]] = defaultdict(set)
+        for m, r in group.items():
+            views[r].add(m // ID_STRIDE)
+        roots = {
+            m: r
+            for m, r in group.items()
+            if len(views[r]) > 1 or seg.scores.get(m, 1.0) > self.keep_linked_below
+        }
+        new_id = {r: n for n, r in enumerate(sorted(set(roots.values())))}
+        lookup = np.full(max(seg.classes) + 2, NO_INSTANCE, dtype=np.int32)
+        for m, r in roots.items():
+            lookup[m] = new_id[r]
+        ids = lookup[seg.instance_ids]  # NO_INSTANCE = -1 indexes the last slot
+        return Segmentation(
+            ids, *object_labels(seg, {m: new_id[r] for m, r in roots.items()})
+        )
+
+    def _greedy(
+        self, seg: Segmentation, overlap: dict[tuple[int, int], float]
+    ) -> dict[int, int]:
+        """Mask -> group root by greedy union, strongest link first, one mask a view."""
         pairs = {(min(a, b), max(a, b)) for a, b in overlap}
         edges = sorted(
             (
@@ -166,21 +201,31 @@ class Associator:
             if ra != rb and not views[ra] & views[rb]:
                 parent[rb] = ra
                 views[ra] |= views.pop(rb)
+        return {m: root(m) for m in seg.classes}
 
-        roots = {
-            m: r
-            for m in seg.classes
-            if len(views[r := root(m)]) > 1
-            or seg.scores.get(m, 1.0) > self.keep_linked_below
-        }
-        new_id = {r: n for n, r in enumerate(sorted(set(roots.values())))}
-        lookup = np.full(max(seg.classes) + 2, NO_INSTANCE, dtype=np.int32)
-        for m, r in roots.items():
-            lookup[m] = new_id[r]
-        ids = lookup[seg.instance_ids]  # NO_INSTANCE = -1 indexes the last slot
-        return Segmentation(
-            ids, *object_labels(seg, {m: new_id[r] for m, r in roots.items()})
-        )
+    def _cut(
+        self, seg: Segmentation, overlap: dict[tuple[int, int], float]
+    ) -> dict[int, int]:
+        """Mask -> group by a minimum cost multicut, one mask a view (E152m, Link-C).
+
+        A pair overlapping in both directions gets w = logit(s) - logit(theta), s the
+        smaller direction clipped to [0.01, 0.99] and theta the overlap greedy needs, so
+        an edge alone is joined exactly when greedy would join it; inside a group the
+        weak overlaps now count against it. A pair seen from one side only carries no
+        edge: the other side was not visible enough to judge.
+        """
+        masks = sorted(seg.classes)
+        index = {m: k for k, m in enumerate(masks)}
+        weights: dict[tuple[int, int], float] = {}
+        for (a, b), forward in overlap.items():
+            if a < b and (b, a) in overlap:
+                theta = self._needed(seg.classes.get(a) == seg.classes.get(b))
+                if np.isfinite(theta):
+                    s = float(np.clip(min(forward, overlap[b, a]), 0.01, 0.99))
+                    w = np.log(s / (1 - s)) - np.log(theta / (1 - theta))
+                    weights[index[a], index[b]] = float(w)
+        labels = solve_multicut(len(masks), weights, [m // ID_STRIDE for m in masks])
+        return {m: masks[labels.index(labels[index[m]])] for m in masks}
 
 
 def touch_shares(
