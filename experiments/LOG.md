@@ -13033,6 +13033,14 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 ### E128v2: the release commit 774fa91 at 10 to 100 views (17.12., 11:17)
 - One run of `refine()`, living room, median of 3: 3.8, 8.5, 17.3, 26.7, 37.1 and 47.7 s at 10, 20, 40, 60, 80 and 100 views; peak 4.7, 5.0, 5.7, 6.4, 7.0 and 7.7 GB; the Chamfer distances equal the development tree's. Slide 2 shows these.
 
+### E128y: what LoopMap's large errors have in common (17.12., 13:40)
+- **Looked at, not predicted:** LoopMap is worse than Déjà View in 9 of 53 rooms. In three of the five largest gaps (ai_005_005, ai_004_004, ai_004_010; val, for diagnosis only) its error sits on one flat surface, and its points there lie behind the surface: 83, 50 and 11 % of the surface's pixels, by 2.07, 3.51 and 1.43 m (medians). One Sim(3) fitted without that surface leaves the rest of each room 2.9, 2.4 and 2.2 cm off.
+- **Glass door, ai_004_004:** LoopMap sees through it. In view 18 its depth is 4.3 cm (median) from the true room behind the door, where the 20 views saw that room (61 % of the pixels). Hypersim labels the pane, so part of this error is a question of definition.
+- **Glass wall, ai_004_010:** the pool behind the pane is in no true depth map, so whether LoopMap's depth is right there cannot be tested.
+- **Glossy wall, ai_005_005: LoopMap rebuilds the reflection.** In view 13 its depth is 19 cm from the mirrored room, and 7.9 cm if the mirror's plane is 12.5 cm in front of the labeled wall (chosen for the best fit); the wall itself is 1.5 m nearer. This **corrects E128m's reading**: its test stands, the matches do point at the wall, but "not a mirror" holds for the matches only.
+- The other six rooms are not explained by this: ai_026_017 (+2.4 cm) has a dim slanted wall, and ai_047_008 fails with both backbones.
+- `experiments/scripts/e128_failures.py`, figure `e128_loopmap_failures`. `e128_architecture.py` draws ResDBA v0.2 from one run of the release on the living room; 99 of its 190 view pairs are matched.
+
 ## E139a: the E136a probe decides which objects `absorb_parts` joins, plan (issue #139, 19.12.)
 
 - **Why:** E130h: `absorb_parts` 0.5:0.1 raises Hypersim val PQ things by 0.054 over off but lowers the reader (strict) by 4.5, because it also joins separate objects; no size ratio, contact share or class pair separates the parts it should join from the objects it should not. E136a: a linear probe on pooled DINOv3 features plus SAM 3's class names objects better than SAM 3 (Hypersim val pooled mIoU 0.404 -> 0.523). A part SAM 3 named by a near-synonym ("desk" on a table) should get its host's class from the probe; a separate object (keyboard on a table) its own.
