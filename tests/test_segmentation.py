@@ -15,7 +15,10 @@ from src.segmentation.associate import (
     absorb_parts,
     absorbed_pairs,
     claim_unclaimed,
+    coarse,
+    hierarchy_json,
     merge_touching,
+    part_tree,
 )
 from src.segmentation.base import ID_STRIDE, NO_INSTANCE, count_pairs
 from src.segmentation.linked import LinkedSegmenter
@@ -323,3 +326,43 @@ def test_absorbed_pairs_name_the_joins_absorb_parts_makes() -> None:
     assert host == 0
     assert 0.5 <= share <= 1
     assert 0 < ratio <= 0.05
+
+
+def test_part_tree_keeps_absorbs_joins_as_edges_and_both_cuts() -> None:
+    """A desk with a lamp at its edge and two books, a sofa with pillows, a chair."""
+    h, w = 10, 40
+    k = np.array([[[20.0, 0, w / 2], [0, 20.0, h / 2], [0, 0, 1]]])
+    geometry = Geometry(np.full((1, h, w), 2.0), np.ones((1, h, w)), k, np.eye(4)[None])
+    ids = np.full((1, h, w), NO_INSTANCE, dtype=np.int32)
+    ids[0, :, :20] = 0  # desk
+    ids[0, 8:, 18:22] = 1  # lamp, half over the desk's edge
+    ids[0, 4:6, 5:7] = 2  # book
+    ids[0, 4:6, 10:12] = 3  # book
+    ids[0, :, 26:] = 4  # sofa
+    ids[0, 2:4, 28:30] = 5  # pillow
+    ids[0, 2:4, 33:35] = 6  # pillow
+    ids[0, :, 22:25] = 7  # chair beside the desk, too large to be its part
+    names = ("table", "table lamp", "book", "book", "sofa", "pillow", "pillow", "chair")
+    seg = Segmentation(ids, dict(enumerate(names)))
+    side, absorb = 2.0 / 20, (0.5, 0.1)
+    tree = part_tree(seg, geometry, side, absorb)
+    assert tree == {
+        1: (0, "part_of"),
+        2: (0, "contained_in"),
+        3: (0, "contained_in"),
+        5: (4, "contained_in"),
+        6: (4, "contained_in"),
+    }
+    whole = coarse(seg, tree)
+    merged = absorb_parts(seg, geometry, side, absorb)
+    assert (whole.instance_ids == merged.instance_ids).all()
+    assert whole.classes == merged.classes
+    assert sorted(whole.classes.values()) == ["chair", "sofa", "table"]
+    listed = hierarchy_json(seg, tree, geometry.world_points())
+    assert len(listed) == 8
+    assert {o["name"]: o["parent"] for o in listed if o["id"] in (0, 1, 7)} == {
+        "table": None,
+        "table lamp": 0,
+        "chair": None,
+    }
+    assert sum(o["edge"] == "part_of" for o in listed) == 1
