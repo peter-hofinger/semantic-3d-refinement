@@ -12,7 +12,8 @@ precision of the masks, and the same recall with the linked and merged objects' 
 over all views at once.
 
 `... segment --arm=<arm> <folder> ...` runs SAM 3 and caches its masks next to the views;
-`... score --arms=<a,b,...> [--workers=<n>] --out=<dir> <folder> ...` scores the caches
+`... score --arms=<a,b,...> [--workers=<n>] --out=<dir> <folder> ...` scores the caches;
+`... report <score dir> ...` pools and draws them, with masks from `data/processed`
 (`uv run python -m experiments.scripts.e140a_prompt_lists`). The VLM's lists come from
 `vlm-vocabulary --checkpoint Qwen/Qwen3.8-27B --max-new-tokens 64` (E28).
 """
@@ -25,6 +26,7 @@ from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 import torch
 
@@ -42,6 +44,7 @@ from src.evaluation.instances import (
 from src.geometry import Geometry
 from src.loaders import Views
 from src.loaders.ground_truth import STUFF_BASE, GroundTruth
+from src.loaders.scannetpp.config import load_config
 from src.segmentation.associate import absorb_parts, merge_touching
 from src.segmentation.base import Segmentation
 from src.segmentation.linked import TOP100, working_associator
@@ -82,6 +85,17 @@ ABSTRACT = frozenset(
     ]
 )
 ARMS = ("top100", "vlm", "vlm-filtered", "top100+vlm", "top100+vlm-filtered", "own")
+CHOSEN = "vlm-filtered"  # by precision on ScanNet++ dev, recall within 0.01
+LABELS = {
+    "top100": "top100",
+    CHOSEN: "VLM's list",
+    f"top100+{CHOSEN}": "top100 + VLM's list",
+    "own": "own classes",
+}
+SHOWN = frozenset(LABELS)
+COLOURS = ("#9a9a9a", "#257de0", "#7b5bc4", "#2a9d4b")
+GROUPS = ("KITTI-360 country", "KITTI-360 town", "ScanNet++ val", "ScanNet++ dev")
+FIGURE = Path("experiments/figures/e140a_prompt_lists.jpg")
 
 
 def concrete(names: list[str]) -> list[str]:
@@ -242,14 +256,162 @@ def run(folders: list[Path], arms: list[str], out: Path, workers: int) -> None:
             (out / "e140a.json").write_text(json.dumps(log, indent=1))
 
 
+def pooled(runs: list[Path]) -> dict[str, dict[str, dict[str, dict]]]:
+    """Group of scenes -> arm -> scene -> scores, from several `score` folders."""
+    val = set(load_config(Path("configs/scannetpp.yaml")).scenes(["val"]))
+    out: dict = {g: {} for g in GROUPS}
+    for path in runs:
+        for arm, got in json.loads((path / "e140a.json").read_text())["arms"].items():
+            for name, scene in got["scenes"].items():
+                if name.startswith("0003_"):
+                    group = "KITTI-360 country"
+                elif name.startswith("0010_"):
+                    group = "KITTI-360 town"
+                else:
+                    group = "ScanNet++ val" if name in val else "ScanNet++ dev"
+                out[group].setdefault(arm, {})[name] = scene
+    for group, arms in out.items():
+        assert len({frozenset(s) for s in arms.values()}) <= 1, (group, "scenes differ")
+    return out
+
+
+def thing_recall(scene: dict, *, outside: bool = False) -> tuple[int, int]:
+    """One scene's found and scored things, all or only those outside top100."""
+    rows = [r for r in scene["rows"] if r["thing"]]
+    return recall([r for r in rows if not (outside and r["in top100"])])
+
+
+def middle(arms: dict[str, dict[str, dict]]) -> str:
+    """The scene whose gain in recall, VLM's list over top100, is the median one."""
+
+    def gain(name: str) -> float:
+        (a, n), (b, _) = (thing_recall(arms[k][name]) for k in ("top100", CHOSEN))
+        return (b - a) / max(n, 1)
+
+    order = sorted(arms[CHOSEN], key=lambda name: (gain(name), name))
+    return order[len(order) // 2]
+
+
+def drawn(
+    image: np.ndarray, truth: np.ndarray, mask: np.ndarray, things: set[int]
+) -> tuple[np.ndarray, int]:
+    """The view with each found thing's best mask in the thing's colour, and how many."""
+    out = 0.35 * image.astype(np.float64) + 0.65 * 255 * 0.85
+    g, p, inter = overlap_counts(truth, mask)
+    iou = inter / np.maximum(inter.sum(1)[:, None] + inter.sum(0) - inter, 1)
+    iou[:, p < 0] = 0
+    hits = 0
+    for i, row in zip(g.tolist(), iou, strict=True):
+        if i in things and row.max() >= IOU_MATCH:
+            colour = np.random.default_rng(i).uniform(0, 1, 3)
+            colour = 255 * (colour - colour.min()) / np.ptp(colour)
+            here = mask == p[row.argmax()]
+            out[here] = 0.4 * image[here] + 0.6 * colour
+            hits += 1
+    return out.astype(np.uint8), hits
+
+
+def report(runs: list[Path], out: Path) -> None:
+    """Print each group's pooled scores and draw them above one median scene each."""
+    groups = pooled(runs)
+    for group, arms in groups.items():
+        for arm, scenes in arms.items():
+            print(group, arm, json.dumps(summary(scenes)))
+        if CHOSEN in arms:
+            pairs = [
+                [thing_recall(arms[a][s], outside=True) for a in ("top100", CHOSEN)]
+                for s in arms[CHOSEN]
+            ]
+            diff = [b[0] - a[0] for a, b in pairs if a[1]]
+            print(
+                group,
+                f"outside top100, {CHOSEN} against top100 per scene:",
+                f"more {sum(d > 0 for d in diff)}, equal {diff.count(0)},",
+                f"fewer {sum(d < 0 for d in diff)} of {len(diff)}",
+            )
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415  # the backend is set first
+
+    shown = [g for g in GROUPS if g != "ScanNet++ dev" and set(groups[g]) >= SHOWN]
+    assert shown, "no group has every arm"
+    fig = plt.figure(figsize=(17, 3.6 + 2.9 * len(shown)), layout="constrained")
+    top, bottom = fig.subfigures(2, 1, height_ratios=[3.4, 2.9 * len(shown)])
+    labels = [a for a in LABELS if a in SHOWN]
+    for ax, (title, key) in zip(
+        top.subplots(1, 2),
+        [
+            ("Objects found (recall, IoU >= 0.5 in any view)", "things"),
+            ("Precision of the masks (mean of scenes)", "precision"),
+        ],
+        strict=True,
+    ):
+        for k, arm in enumerate(labels):
+            values = [summary(groups[g][arm])[key] for g in shown]
+            heights = [v[0] / v[1] if isinstance(v, tuple) else v for v in values]
+            x = np.arange(len(shown)) + (k - 1.5) * 0.2
+            bars = ax.bar(x, heights, 0.19, color=COLOURS[k], label=LABELS[arm])
+            ax.bar_label(bars, fmt="%.2f", fontsize=8)
+        ax.set_xticks(range(len(shown)), shown)
+        ax.set_ylim(0, 1)
+        ax.set_title(title, fontsize=11)
+        ax.spines[["top", "right"]].set_visible(False)
+    top.axes[1].legend(frameon=False, fontsize=9)
+    axes = bottom.subplots(len(shown), 1 + len(labels), squeeze=False)
+    for line, group in zip(axes, shown, strict=True):
+        name = middle(groups[group])
+        root = "kitti360" if group.startswith("KITTI") else "scannetpp"
+        folder = Path("data/processed") / root / name
+        gt = GroundTruth.load(folder / f"gt_{stem(folder)}.npz")
+        images = Views.load(folder / f"{stem(folder)}.npz").images
+        least = MIN_AREA * gt.instance_ids[0].size
+        scored = [
+            {
+                i
+                for i, n in zip(*np.unique(v, return_counts=True), strict=True)
+                if i >= 0 and n >= least and is_thing(int(i), gt.classes[int(i)])
+            }
+            for v in gt.instance_ids
+        ]
+        v = int(np.argmax([len(s) for s in scored]))
+        truth = gt.instance_ids[v]
+        for ax, arm in zip(line, ["truth", *labels], strict=True):
+            mask = truth
+            if arm != "truth":
+                mask = Segmentation.load(masks_path(folder, arm)).instance_ids[v]
+            picture, hits = drawn(images[v], truth, mask, scored[v])
+            ax.imshow(picture)
+            ax.axis("off")
+            title = f"{LABELS.get(arm, 'true objects')}: {hits}"
+            ax.set_title(title + (f" of {len(scored[v])}" if mask is not truth else ""))
+        line[0].text(
+            -0.03,
+            0.5,
+            f"{group}\n{name[:15]}",
+            rotation=90,
+            va="center",
+            ha="right",
+            transform=line[0].transAxes,
+        )
+    bottom.suptitle(
+        "The median scene of each group by gain over top100, its view with most "
+        "objects: masks that find an object, in that object's colour",
+        fontsize=11,
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=110, pil_kwargs={"quality": 88})
+    print(out)
+
+
 def main() -> None:
-    """Dispatch `segment` and `score`."""
+    """Dispatch `segment`, `score` and `report`."""
     command, *rest = sys.argv[1:]
     options = dict(a[2:].split("=", 1) for a in rest if a.startswith("--"))
     folders = [Path(a) for a in rest if not a.startswith("--")]
-    assert folders, "no scene folders given"
+    assert folders, "no folders given"
     if command == "segment":
         segment(folders, options["arm"])
+    elif command == "report":
+        report(folders, FIGURE)
     else:
         assert command == "score", command
         workers = int(options.get("workers", "4"))

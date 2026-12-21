@@ -1,6 +1,14 @@
 import numpy as np
 
-from experiments.scripts.e140a_prompt_lists import concrete, found, is_thing, summary
+from experiments.scripts.e140a_prompt_lists import (
+    CHOSEN,
+    concrete,
+    drawn,
+    found,
+    is_thing,
+    middle,
+    summary,
+)
 from src.loaders.ground_truth import NO_MESH, STUFF_BASE
 from src.segmentation.base import NO_INSTANCE
 
@@ -50,3 +58,25 @@ def test_summary_pools_objects_over_scenes() -> None:
     assert got["things"] == got["things outside top100"] == (1, 4)
     assert got["things in top100"] == (0, 0)
     assert got["things, scene IoU"] == (0, 4)
+
+
+def test_middle_picks_the_scene_with_the_median_gain() -> None:
+    def scene(hits: int) -> dict:
+        row = {"thing": True, "in top100": False}
+        return {"rows": [row | {"view IoU": float(k < hits)} for k in range(4)]}
+
+    arms = {
+        "top100": {"a": scene(1), "b": scene(0), "c": scene(2)},
+        CHOSEN: {"a": scene(3), "b": scene(4), "c": scene(2)},
+    }
+    assert middle(arms) == "a"
+
+
+def test_only_found_things_are_drawn() -> None:
+    truth = np.array([[1, 1, 2, 2, 3, 3]])
+    masks = np.array([[5, 5, 6, NO_INSTANCE, 7, 7]])
+    image = np.zeros((1, 6, 3), dtype=np.uint8)
+    picture, hits = drawn(image, truth, np.where(masks == 6, 7, masks), {1, 2, 3})
+    assert hits == 2
+    assert (picture[0, 3] == picture[0, 3, 0]).all()
+    assert (picture[0, 0] != picture[0, 4]).any()
