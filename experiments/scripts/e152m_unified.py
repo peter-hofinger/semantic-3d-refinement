@@ -263,16 +263,22 @@ def errors(ids: np.ndarray, truth: tuple, things: set) -> dict:
     }
 
 
-def measured(labels: Labels, scores: dict, sc, points: np.ndarray) -> dict:  # noqa: ANN001 - E152e's Scene
-    """PQ all / things / stuff, mIoU, the exact reader and split / merge counts."""
+def measured(
+    labels: Labels,
+    scores: dict,
+    sc,  # noqa: ANN001 - E152e's Scene
+    points: np.ndarray,
+    things: frozenset[str] | None = None,
+) -> dict:
+    """PQ all / things / stuff, mIoU, class-agnostic AP, the reader, splits / merges."""
     valid = sc.truth[2]
     ids = labels[0][sc.cloud.pixels].astype(np.int64)
     m = label_metrics(
         sc.cloud, np.where(ids >= 0, ids, NONE), labels[1], scores, sc.evaluated
     )
-    _, things = vocabulary()
+    things = vocabulary()[1] if things is None else things
     return {
-        **{k: float(m[k]) for k in ("pq", "pq_th", "pq_st", "miou")},
+        **{k: float(m[k]) for k in ("pq", "pq_th", "pq_st", "miou", "ap_agnostic")},
         "strict": read(labels, sc, points, valid, {})["strict"],
         **errors(labels[0], sc.truth, set(things)),
     }
@@ -281,13 +287,15 @@ def measured(labels: Labels, scores: dict, sc, points: np.ndarray) -> dict:  # n
 # --- Gemini ---------------------------------------------------------------------------
 
 
-def response_path(scene: str, arm: str, text: str, images: list[bytes]) -> Path:
+def response_path(
+    scene: str, arm: str, text: str, images: list[bytes], cache: Path = CACHE
+) -> Path:
     """Cache key: model, level, scene, arm, hash of the prompt and every image."""
     h = hashlib.sha256(f"{MODEL}|{LEVEL}|{text}".encode())
     for b in images:
         h.update(hashlib.sha256(b).digest())
     return (
-        CACHE
+        cache
         / MODEL
         / LEVEL
         / f"{scene}__{arm.replace(' ', '_')}__{h.hexdigest()[:16]}.json"
@@ -302,9 +310,9 @@ def cost(usage: dict) -> float:
     ) / 1e6
 
 
-def spent() -> float:
-    """Dollars of every response in `CACHE`, failed ones included."""
-    return sum(cost(json.loads(p.read_text())["usage"]) for p in CACHE.rglob("*.json"))
+def spent(cache: Path = CACHE) -> float:
+    """Dollars of every response in a cache, failed ones included."""
+    return sum(cost(json.loads(p.read_text())["usage"]) for p in cache.rglob("*.json"))
 
 
 def parsed_vocab(text: str) -> dict[str, list[str]] | None:
@@ -337,17 +345,18 @@ def usable(arm: str, record: dict) -> bool:
 class Gemini:
     """Gemini Helium at MINIMAL thinking, capped output, cached, hard $ cap."""
 
-    def __init__(self) -> None:
-        """A client; the key comes from GEMINI_API_KEY (.env)."""
+    def __init__(self, cache: Path = CACHE, cap: float = CAP) -> None:
+        """A client spending at most `cap` $ over `cache`; key from GEMINI_API_KEY."""
         from google import genai  # noqa: PLC0415 - only where the API is asked
 
         self.client = genai.Client()
+        self.cache, self.cap = cache, cap
 
     def _call(self, scene: str, arm: str, text: str, images: list[bytes]) -> dict:
         """One response, from the cache or asked (three tries on API errors)."""
         from google.genai import types  # noqa: PLC0415
 
-        path = response_path(scene, arm, text, images)
+        path = response_path(scene, arm, text, images, self.cache)
         if path.is_file():
             return json.loads(path.read_text())
         kind = arm.split(maxsplit=1)[0]
@@ -397,8 +406,8 @@ class Gemini:
         """A usable response; an unusable one moves to failed/ (still spent), asked once more."""
         record = self._call(scene, arm, text, images)
         if not usable(arm, record):
-            path = response_path(scene, arm, text, images)
-            failed = CACHE / "failed" / f"{time.time_ns()}_{path.name}"
+            path = response_path(scene, arm, text, images, self.cache)
+            failed = self.cache / "failed" / f"{time.time_ns()}_{path.name}"
             failed.parent.mkdir(parents=True, exist_ok=True)
             path.rename(failed)
             print("unusable, asked again:", scene, arm, record["finish"], flush=True)
@@ -407,15 +416,15 @@ class Gemini:
 
     def ask(self, jobs: list[tuple[str, str, str, list[bytes]]], each: float) -> list:
         """Answers in order; refuses if spent + uncached x `each` would pass `CAP`."""
-        todo = [j for j in jobs if not response_path(*j).is_file()]
-        now = spent()
+        todo = [j for j in jobs if not response_path(*j, self.cache).is_file()]
+        now = spent(self.cache)
         projected = now + len(todo) * each
         print(
             f"{len(jobs)} calls, {len(todo)} uncached at ${each:.4f}; spent ${now:.4f},"
-            f" projected ${projected:.4f} (cap ${CAP:.2f})",
+            f" projected ${projected:.4f} (cap ${self.cap:.2f})",
             flush=True,
         )
-        if projected > CAP:
+        if projected > self.cap:
             msg = "projected spend over the cap: ask before running"
             raise SystemExit(msg)
         with ThreadPoolExecutor(4) as pool:

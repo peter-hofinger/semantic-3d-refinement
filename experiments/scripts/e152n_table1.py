@@ -27,7 +27,18 @@ on the arm's own aligned points. Stage times are wall-clock with the GPU synchro
 peaks are `torch.cuda.max_memory_allocated` reset per scene; the first scene of a stage
 is run once untimed to warm the kernels.
 
-`uv run python -m experiments.scripts.e152n_table1 <command> --split=dev`, with command
+E152p runs the same arms on Hypersim (`--dataset=hypersim`): NYU40 classes as
+`scene_eval` reads them, no synonym groups (E144a), SAM 3's NYU40 masks (E130a), and
+PanSt3R twice, with the NYU40 prompts SAM 3 gets and with its own top-100 list mapped
+to NYU40 by ScanNet v2's `raw_category -> nyu40class` table (`to_nyu40`).
+
+Next to E152n's scores every arm gets the exact reader's size, distance and overall,
+class-agnostic PQ things (every evaluated object class read as one, `agnostic`) and
+`label_metrics`' class-agnostic AP; each scene's object lists and E152h's questions are
+written for Gemini (`e152o_gemini`). `.ply` clouds only for the scenes in `--ply=`.
+
+`uv run python -m experiments.scripts.e152n_table1 <command> --split=dev
+[--dataset=scannetpp|hypersim] [--scenes=<id>,...] [--ply=<id>,...]`, with command
 `backbone <name>` (LoopMap needs PYTHONPATH=data/third_party/<loopmap|loopmap_accel>),
 `resdba <name>`, `sam3`, `score`, `table`; `sweep` runs every stage in order, each in
 its own process, and `--dry` prints the commands without running them.
@@ -39,6 +50,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -53,15 +65,20 @@ sys.path[:0] = [
 
 from experiments.scripts import e152m_unified as m
 from experiments.scripts.e128_helpers import fast_rig
+from experiments.scripts.e130a_label_errors import SEGMENTS as NYU40_SEGMENTS
 from experiments.scripts.e130a_label_errors import STEM, STUFF
 from experiments.scripts.e130c_scannetpp import SEGMENTS, benchmark, vocabulary
+from experiments.scripts.e130e_vocabulary import nyu40
 from experiments.scripts.e152e_alignment import scene_of
-from experiments.scripts.e152h_frontier import boxes
-from src.analysis.scene_eval import git_hash
+from experiments.scripts.e152h_frontier import boxes, questions
+from src.analysis.scene_eval import VOCABULARIES, git_hash
 from src.evaluation.labeled import (
+    BACKGROUND,
+    NONE,
     LabeledCloud,
     align_output,
     ground_truth_cloud,
+    label_metrics,
     nearest_distances,
     pose_auc,
     surface_scores,
@@ -76,9 +93,8 @@ from src.segmentation.base import Segmentation
 from src.segmentation.sam3 import Sam3ImageSegmenter, load_prompts
 
 ROOT = Path("data/processed/scannetpp")
-OUT = Path("runs/e152n")
-PANST3R = OUT / "panst3r"
 PROMPTS = Path("data/scannetpp/metadata/semantic_benchmark/top100.txt")
+NYU40_PROMPTS = Path("configs/prompts/nyu40.txt")
 THRESHOLD = 0.3  # SAM 3's detection score, as the cached top-100 masks
 BACKBONES = {  # name: cached file prefix, third-party path (None: repo environment)
     "dv": ("dejaview_k16", None),
@@ -94,13 +110,81 @@ ARMS = {  # Table 1 row: backbone, refined by ResDBA
     "3x loopmap-accel raw": ("loopmapaccel768", False),
     "4x loopmap-accel resdba": ("loopmapaccel768", True),
 }
+SIDE = ("loopmapaccel768",)  # side readouts, run on ScanNet++ dev only (E152n)
 E152M = {"1 dv raw": "2 dv A size", "2 dv resdba": "3 resdba A size"}
-KEYS = ("chamfer", "auc3", "auc30", "pq", "pq_th", "pq_st", "miou", "strict count")
+KEYS = (
+    *("chamfer", "auc3", "auc30", "pq", "pq_th", "pq_st", "miou", "strict count"),
+    *("strict size", "strict distance", "strict overall", "pq_agnostic", "ap_agnostic"),
+)
+KINDS = ("count", "size", "distance")
 
 
-def scenes_of(split: str) -> list[str]:
-    """The split's scene ids as strings (YAML reads 5942004064 as an int); no test."""
-    assert split in ("dev", "val"), f"{split}: E152n reads dev, and val once"
+@dataclass(frozen=True)
+class Data:
+    """One dataset as the runner reads it: where, which classes, which PanSt3R arms."""
+
+    name: str
+    out: Path
+    prompts: Path
+    segments: str
+    evaluated: tuple[str, ...]
+    things: frozenset[str]
+    remap: dict[str, str] | None  # ScanNet++'s raw -> benchmark map; None: as given
+    panst3r: dict[str, tuple[Path, Path]]  # arm: (cache, prompts)
+
+    def names(self, classes: dict[int, str], arm: str = "") -> dict[int, str]:
+        """Each id's evaluated class (ScanNet++'s benchmark, Hypersim's NYU40)."""
+        if self.remap is not None:
+            return benchmark(classes, self.remap, self.things)
+        if arm.startswith("5b"):
+            return {i: to_nyu40(c, nyu40(), self.evaluated) for i, c in classes.items()}
+        return dict(classes)
+
+    def folder(self, split: str, scene: str) -> Path:
+        """Where a scene's views, ground truth and caches are."""
+        if self.name == "scannetpp":
+            return ROOT / scene
+        return (
+            Path("data/processed")
+            / ("hypersim_val" if split == "val" else "hypersim")
+            / scene
+        )
+
+
+def to_nyu40(cls: str, table: dict[str, str], evaluated: tuple[str, ...]) -> str:
+    """A ScanNet(++) class name's NYU40 class by ScanNet's table; *otherprop* if none."""
+    out = table.get(cls, "otherprop")
+    return out if out in evaluated else "otherprop"
+
+
+def dataset(name: str) -> Data:
+    """ScanNet++ (E152n, E152o) or Hypersim (E152p)."""
+    if name == "scannetpp":
+        remap, things = vocabulary()
+        out = Path("runs/e152n")
+        return Data(
+            name, out, PROMPTS, SEGMENTS, tuple(sorted(things | STUFF)), things, remap,
+            {"5 panst3r": (out / "panst3r", PROMPTS)},
+        )  # fmt: skip
+    assert name == "hypersim", name
+    evaluated = tuple(VOCABULARIES["hypersim"])
+    out = Path("runs/e152p")
+    return Data(
+        name, out, NYU40_PROMPTS, NYU40_SEGMENTS, evaluated,
+        frozenset(evaluated) - STUFF, None,
+        {
+            "5 panst3r": (out / "panst3r", NYU40_PROMPTS),
+            "5b panst3r top100": (out / "panst3r_top100", PROMPTS),
+        },
+    )  # fmt: skip
+
+
+def scenes_of(data: Data, split: str) -> list[str]:
+    """The split's scene ids (ScanNet++ as strings: YAML reads 5942004064 as an int)."""
+    assert split in ("dev", "val"), f"{split}: E152n reads dev, E152o-p val once"
+    if data.name == "hypersim":
+        cfg = yaml.safe_load(Path("configs/hypersim.yaml").read_text())["splits"]
+        return [f"{s}_{cam}" for s, cam in cfg[split].items()]
     cfg = yaml.safe_load(Path("configs/scannetpp.yaml").read_text())
     scenes = [str(s) for s in cfg["splits"][split]]
     assert all(len(s) == 10 for s in scenes), scenes
@@ -117,16 +201,16 @@ def timed(fn: Callable[[], Any]) -> tuple[Any, float, float]:
     return out, time.perf_counter() - start, torch.cuda.max_memory_allocated() / 1e9
 
 
-def stage_log(stage: str, name: str, scene: str, row: dict) -> None:
+def stage_log(out: Path, stage: str, name: str, scene: str, row: dict) -> None:
     """Write one stage's timing and checks of one scene."""
-    path = OUT / "stages" / stage / name / f"{scene}.json"
+    path = out / "stages" / stage / name / f"{scene}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"git": git_hash(), **row}, indent=1))
 
 
-def stage_read(stage: str, name: str, scene: str) -> dict:
+def stage_read(out: Path, stage: str, name: str, scene: str) -> dict:
     """Read what `stage_log` wrote."""
-    return json.loads((OUT / "stages" / stage / name / f"{scene}.json").read_text())
+    return json.loads((out / "stages" / stage / name / f"{scene}.json").read_text())
 
 
 # --- backbones ------------------------------------------------------------------------
@@ -177,17 +261,17 @@ def dejaview_predictor() -> Callable[[Views], Geometry]:
     return DejaViewBackbone().predict
 
 
-def backbone(name: str, scenes: list[str]) -> None:
+def backbone(name: str, folders: list[Path], out: Path) -> None:
     """Predict (or, if cached, re-predict for timing and compare) every scene."""
     prefix, _ = BACKBONES[name]
     passes: list[int] = []
     predict = dejaview_predictor() if name == "dv" else loopmap_predictor(name, passes)
-    warm = Views.load(ROOT / scenes[0] / f"{STEM}.npz")
+    warm = Views.load(folders[0] / f"{STEM}.npz")
     predict(warm)
-    for scene in scenes:
-        views = Views.load(ROOT / scene / f"{STEM}.npz")
+    for folder in folders:
+        views = Views.load(folder / f"{STEM}.npz")
         geo, seconds, peak = timed(lambda v=views: predict(v))
-        path = ROOT / scene / f"{prefix}_{STEM}.npz"
+        path = folder / f"{prefix}_{STEM}.npz"
         row: dict = {"seconds": seconds, "peak_gb": peak}
         if passes:
             row["passes"] = passes[-1]
@@ -200,19 +284,19 @@ def backbone(name: str, scenes: list[str]) -> None:
             }
         else:
             geo.save(path)
-        stage_log("backbone", name, scene, row)
-        print(name, scene, json.dumps(row), flush=True)
+        stage_log(out, "backbone", name, folder.name, row)
+        print(name, folder.name, json.dumps(row), flush=True)
 
 
-def raw_geometry(name: str, scene: str) -> Geometry:
+def raw_geometry(name: str, folder: Path) -> Geometry:
     """A backbone's cached geometry of one scene."""
-    return Geometry.load(ROOT / scene / f"{BACKBONES[name][0]}_{STEM}.npz")
+    return Geometry.load(folder / f"{BACKBONES[name][0]}_{STEM}.npz")
 
 
 # --- ResDBA v2 ------------------------------------------------------------------------
 
 
-def resdba(name: str, scenes: list[str]) -> None:
+def resdba(name: str, folders: list[Path], out: Path) -> None:
     """ResDBA v2 on a backbone, as `e152m_geometry.run` calls it; geometry cached."""
     from resdba.cameras import Cameras as RigCameras  # noqa: PLC0415 - third party
     from resdba.config import ResDBAConfig  # noqa: PLC0415
@@ -230,33 +314,33 @@ def resdba(name: str, scenes: list[str]) -> None:
         )
         return refine(images, depth, k, to_cam, cfg, matches=found)
 
-    first = scenes[0]
-    run(Views.load(ROOT / first / f"{STEM}.npz"), raw_geometry(name, first))
-    for scene in scenes:
-        views = Views.load(ROOT / scene / f"{STEM}.npz")
-        out, seconds, peak = timed(
-            lambda v=views, s=scene: run(v, raw_geometry(name, s))
+    first = folders[0]
+    run(Views.load(first / f"{STEM}.npz"), raw_geometry(name, first))
+    for folder in folders:
+        views = Views.load(folder / f"{STEM}.npz")
+        got, seconds, peak = timed(
+            lambda v=views, f=folder: run(v, raw_geometry(name, f))
         )
-        k = out.k.double().cpu().numpy().copy()
+        k = got.k.double().cpu().numpy().copy()
         k[:, :2, 2] += 0.5
-        path = OUT / "geometry" / name / f"{scene}.npz"
+        path = out / "geometry" / name / f"{folder.name}.npz"
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
             path,
-            depth=out.depth.float().cpu().numpy(),
+            depth=got.depth.float().cpu().numpy(),
             intrinsics=k.astype(np.float32),
-            cam_to_world=np.linalg.inv(out.world_to_cam.double().cpu().numpy()).astype(
+            cam_to_world=np.linalg.inv(got.world_to_cam.double().cpu().numpy()).astype(
                 np.float32
             ),
         )
         row = {"seconds": seconds, "peak_gb": peak}
-        stage_log("resdba", name, scene, row)
-        print("resdba", name, scene, json.dumps(row), flush=True)
+        stage_log(out, "resdba", name, folder.name, row)
+        print("resdba", name, folder.name, json.dumps(row), flush=True)
 
 
-def refined_geometry(name: str, scene: str) -> Geometry:
+def refined_geometry(name: str, scene: str, out: Path) -> Geometry:
     """ResDBA's cached geometry on a backbone, a pinhole per view."""
-    with np.load(OUT / "geometry" / name / f"{scene}.npz") as f:
+    with np.load(out / "geometry" / name / f"{scene}.npz") as f:
         depth, k, pose = f["depth"], f["intrinsics"], f["cam_to_world"]
     assert np.isfinite(depth).all() and (depth > 0).all(), scene
     return Geometry(depth, np.ones_like(depth), k, pose)
@@ -265,29 +349,29 @@ def refined_geometry(name: str, scene: str) -> Geometry:
 # --- SAM 3 ----------------------------------------------------------------------------
 
 
-def sam3(scenes: list[str]) -> None:
-    """Time SAM 3 with the top-100 prompts and check it against the cached masks."""
-    synonyms = load_prompts([PROMPTS])
+def sam3(folders: list[Path], data: Data) -> None:
+    """Time SAM 3 with the dataset's prompts and check it against the cached masks."""
+    synonyms = load_prompts([data.prompts])
     segmenter = Sam3ImageSegmenter(
         prompts=tuple(synonyms), synonyms=synonyms, threshold=THRESHOLD
     )
-    segmenter.segment(Views.load(ROOT / scenes[0] / f"{STEM}.npz"))
-    for scene in scenes:
-        views = Views.load(ROOT / scene / f"{STEM}.npz")
+    segmenter.segment(Views.load(folders[0] / f"{STEM}.npz"))
+    for folder in folders:
+        views = Views.load(folder / f"{STEM}.npz")
         seg, seconds, peak = timed(lambda v=views: segmenter.segment(v))
-        cached = Segmentation.load(ROOT / scene / SEGMENTS)
+        cached = Segmentation.load(folder / data.segments)
         same = float((seg.instance_ids == cached.instance_ids).mean())
         row = {"seconds": seconds, "peak_gb": peak, "pixels as cached": same}
-        stage_log("sam3", "top100", scene, row)
-        print("sam3", scene, json.dumps(row), flush=True)
+        stage_log(data.out, "sam3", data.prompts.stem, folder.name, row)
+        print("sam3", folder.name, json.dumps(row), flush=True)
 
 
 # --- scoring --------------------------------------------------------------------------
 
 
-def lifted(scene: str, geo: Geometry, valid: np.ndarray) -> Segmentation:
+def lifted(masks: Path, geo: Geometry, valid: np.ndarray) -> Segmentation:
     """Cached SAM 3 masks -> Link-A -> merge_touching -> absorb children under 500 px."""
-    bench = Segmentation.load(ROOT / scene / SEGMENTS)
+    bench = Segmentation.load(masks)
     touching, pairs, px, _ = m.fragments(
         m.linked(bench, geo, "A", {}), geo, valid, STUFF
     )
@@ -321,47 +405,96 @@ def onto_truth(points: np.ndarray, truth: np.ndarray, valid: np.ndarray) -> np.n
 
 
 def export(scene: str, arm: str, seg: Segmentation, names: dict, ctx: dict) -> list:
-    """The arm's labelled cloud (.ply, valid pixels) and percentile list; the list."""
-    valid, points = ctx["valid"], ctx["aligned"]
+    """The arm's percentile list (and .ply of valid pixels if asked); the list."""
+    valid, points, out = ctx["valid"], ctx["aligned"], ctx["data"].out
     labels = (seg.instance_ids, names)
     listed = boxes(labels, points, valid, pct=True)
     order = sorted(set(names.values()))
-    ids = seg.instance_ids[valid]
-    cls = np.array([order.index(names[i]) if i in names else -1 for i in ids.tolist()])
     tag = f"{scene}__{arm.replace(' ', '_')}"
-    m.ply(OUT / "ply" / f"{tag}.ply", points[valid], ctx["image"][valid], ids, cls)
-    (OUT / "lists" / f"{tag}.json").parent.mkdir(parents=True, exist_ok=True)
-    (OUT / "lists" / f"{tag}.json").write_text(
+    if ctx["ply"]:
+        ids = seg.instance_ids[valid]
+        cls = np.array(
+            [order.index(names[i]) if i in names else -1 for i in ids.tolist()]
+        )
+        m.ply(out / "ply" / f"{tag}.ply", points[valid], ctx["image"][valid], ids, cls)
+    (out / "lists" / f"{tag}.json").parent.mkdir(parents=True, exist_ok=True)
+    (out / "lists" / f"{tag}.json").write_text(
         json.dumps({"classes": order, "objects": listed}, indent=1)
     )
     return listed
 
 
-def measured(seg: Segmentation, ctx: dict) -> dict:
-    """E152m's PQ / mIoU / exact reader / split counts with the benchmark names."""
-    names = benchmark(seg.classes, *ctx["vocab"])
-    row = m.measured((seg.instance_ids, names), seg.scores, ctx["sc"], ctx["aligned"])
-    row["strict count"] = 100 * float(np.mean(row.pop("strict")["count"]))
+def agnostic(
+    cloud: LabeledCloud,
+    evaluated: list[str],
+    ids: np.ndarray,
+    names: dict,
+    scores: dict,
+) -> float:
+    """PQ things with every evaluated object class read as one (wall etc. kept)."""
+
+    def one(c: dict[int, str]) -> dict[int, str]:
+        return {
+            i: "object" if n in evaluated and n not in BACKGROUND else n
+            for i, n in c.items()
+        }
+
+    truth = LabeledCloud(cloud.points, cloud.instance, one(cloud.classes), cloud.pixels)
+    kept = ["object", *(c for c in evaluated if c in BACKGROUND)]
+    at = ids[cloud.pixels].astype(np.int64)
+    got = label_metrics(truth, np.where(at >= 0, at, NONE), one(names), scores, kept)
+    return float(got["pq_th"])
+
+
+def reader_means(strict: dict[str, list[float]]) -> dict[str, float]:
+    """The exact reader's mean per kind (percent) and their mean; nan if none asked."""
+    out = {
+        f"strict {k}": 100 * float(np.mean(strict[k])) if strict[k] else float("nan")
+        for k in KINDS
+    }
+    out["strict overall"] = float(np.nanmean(list(out.values())))
+    return out
+
+
+def measured(seg: Segmentation, ctx: dict, arm: str = "") -> dict:
+    """E152m's PQ / mIoU / exact reader / split counts, class-agnostic PQ / AP."""
+    data, sc = ctx["data"], ctx["sc"]
+    names = data.names(seg.classes, arm)
+    row = m.measured(
+        (seg.instance_ids, names), seg.scores, sc, ctx["aligned"], data.things
+    )
+    row |= reader_means(row.pop("strict"))
+    row["pq_agnostic"] = agnostic(
+        sc.cloud, sc.evaluated, seg.instance_ids, names, seg.scores
+    )
     return row | {"names": names}
 
 
-def score_scene(scene: str) -> dict:
+def score_scene(folder: Path, data: Data, *, ply: bool) -> dict:
     """Every Table 1 arm of one scene with the truth as a sanity arm."""
-    folder = ROOT / scene
+    scene = folder.name
     views = Views.load(folder / f"{STEM}.npz")
     gt = GroundTruth.load(folder / f"gt_{STEM}.npz")
-    remap, things = vocabulary()
-    sc = scene_of(gt, views, benchmark(gt.classes, remap, things))
+    if data.remap is None:
+        sc = scene_of(gt, views, data.names(gt.classes), {}, list(data.evaluated))
+    else:
+        sc = scene_of(gt, views, data.names(gt.classes))
     valid = sc.truth[2]
     target = ground_truth_cloud(
         gt.depth, gt.instance_ids, gt.classes, views.intrinsics, views.cam_to_world
     )
-    base = {"sc": sc, "valid": valid, "image": views.images, "vocab": (remap, things)}
-    out: dict = {"arms": {}}
+    base = {"sc": sc, "valid": valid, "image": views.images, "data": data, "ply": ply}
+    out: dict = {"arms": {}, "questions": questions(sc)}
     truth = Segmentation(gt.instance_ids, dict(gt.classes))
     ctx = base | {"aligned": sc.points}
     row = measured(truth, ctx)
-    row.pop("names")
+    true_list = boxes((gt.instance_ids, row.pop("names")), sc.points, valid, pct=False)
+    (data.out / "lists" / f"{scene}__0_truth.json").parent.mkdir(
+        parents=True, exist_ok=True
+    )
+    (data.out / "lists" / f"{scene}__0_truth.json").write_text(
+        json.dumps({"objects": true_list}, indent=1)
+    )
     own = pose_auc(views.cam_to_world, views.cam_to_world)
     sanity = {
         "chamfer": chamfer(sc.points, target),
@@ -370,17 +503,23 @@ def score_scene(scene: str) -> dict:
         **row,
     }
     assert sanity["pq"] == sanity["miou"] == sanity["auc3"] == 1.0, sanity
+    assert sanity["pq_agnostic"] == 1.0, sanity
     assert sanity["chamfer"] < 1e-6, sanity["chamfer"]
     out["arms"]["0 truth"] = sanity
+    masks = folder / data.segments
     for arm, (name, refined) in ARMS.items():
         if not (folder / f"{BACKBONES[name][0]}_{STEM}.npz").is_file():
             continue
-        geo = refined_geometry(name, scene) if refined else raw_geometry(name, scene)
+        geo = (
+            refined_geometry(name, scene, data.out)
+            if refined
+            else raw_geometry(name, folder)
+        )
         rig, depth = rig_of(geo, refined=refined)
         lifted_points = lift(depth.float(), rig).double().numpy()
         poses = torch.linalg.inv(rig.world_to_cam.double()).numpy()
         ctx = base | {"aligned": onto_truth(geo.world_points(), sc.points, valid)}
-        seg, seconds, _ = timed(lambda c=ctx, g=geo: lifted(scene, g, c["valid"]))
+        seg, seconds, _ = timed(lambda c=ctx, g=geo: lifted(masks, g, c["valid"]))
         row = measured(seg, ctx)
         export(scene, arm, seg, row.pop("names"), ctx)
         out["arms"][arm] = {
@@ -390,22 +529,25 @@ def score_scene(scene: str) -> dict:
             "lift seconds": seconds,
             **row,
         }
-    path = PANST3R / f"{scene}.npz"
-    if path.is_file():
+    for arm, (cache, _) in data.panst3r.items():
+        path = cache / f"{scene}.npz"
+        if not path.is_file():
+            continue
         seg = Segmentation.load(path)
         with np.load(path) as f:
             points, poses, meta = f["points"], f["cam_to_world"], str(f["meta"])
         ctx = base | {"aligned": onto_truth(points, sc.points, valid)}
-        row = measured(seg, ctx)
-        export(scene, "5 panst3r", seg, row.pop("names"), ctx)
-        out["arms"]["5 panst3r"] = {
+        row = measured(seg, ctx, arm)
+        export(scene, arm, seg, row.pop("names"), ctx)
+        out["arms"][arm] = {
             "chamfer": chamfer(points, target),
             "auc3": pose_auc(poses, views.cam_to_world)["pose_auc_3"],
             "auc30": pose_auc(poses, views.cam_to_world)["pose_auc_30"],
             **row,
             "meta": json.loads(meta),
         }
-    reproduced(scene, out["arms"])
+    if data.name == "scannetpp" and Path(f"runs/e152m/score/{scene}.json").is_file():
+        reproduced(scene, out["arms"], data.out)
     print(
         scene,
         json.dumps({a: round(r["pq_th"], 3) for a, r in out["arms"].items()}),
@@ -414,8 +556,8 @@ def score_scene(scene: str) -> dict:
     return out
 
 
-def reproduced(scene: str, arms: dict) -> None:
-    """Arms 1 and 2 against E152m's arms 2 and 3: identical, or how far off and why."""
+def reproduced(scene: str, arms: dict, out: Path) -> None:
+    """Arms 1 and 2 against E152m's arms 2 and 3 (dev): identical, or how far off."""
     e152m = json.loads(Path(f"runs/e152m/score/{scene}.json").read_text())["arms"]
     geometry = json.loads(Path("runs/e152m/geometry/log.json").read_text())["scenes"]
     for arm, old in E152M.items():
@@ -426,24 +568,24 @@ def reproduced(scene: str, arms: dict) -> None:
         if arm == "1 dv raw":
             assert same, f"{scene}: arm 1 does not reproduce E152m's labels"
             assert abs(new["chamfer"] - cm) < 1e-4, (scene, new["chamfer"], cm)
-        if arm == "2 dv resdba" and same_geometry(scene):
+        if arm == "2 dv resdba" and same_geometry(scene, out):
             assert same, f"{scene}: same ResDBA geometry, other labels"
 
 
-def same_geometry(scene: str) -> bool:
+def same_geometry(scene: str, out: Path) -> bool:
     """Whether this run's ResDBA on Déjà View equals E152m's to the last bit."""
     with (
-        np.load(OUT / "geometry" / "dv" / f"{scene}.npz") as a,
+        np.load(out / "geometry" / "dv" / f"{scene}.npz") as a,
         np.load(Path("runs/e152m/geometry") / f"{scene}.npz") as b,
     ):
         return bool(np.array_equal(a["depth"], b["depth"]))
 
 
-def score(scenes: list[str], split: str) -> None:
-    """Score every scene of a split into runs/e152n/score/<split>/<scene>.json."""
-    for scene in scenes:
-        row = {"git": git_hash(), **score_scene(scene)}
-        path = OUT / "score" / split / f"{scene}.json"
+def score(folders: list[Path], split: str, data: Data, ply: set[str]) -> None:
+    """Score every scene into <out>/score/<split>/<scene>.json."""
+    for folder in folders:
+        row = {"git": git_hash(), **score_scene(folder, data, ply=folder.name in ply)}
+        path = data.out / "score" / split / f"{folder.name}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(row, indent=1))
 
@@ -451,18 +593,18 @@ def score(scenes: list[str], split: str) -> None:
 # --- table ----------------------------------------------------------------------------
 
 
-def seconds_of(arm: str, scene: str, row: dict) -> dict[str, float]:
+def seconds_of(arm: str, scene: str, row: dict, data: Data) -> dict[str, float]:
     """Wall-clock per stage of one arm and scene, and the stage peak GB."""
-    if arm == "5 panst3r":
+    if arm in data.panst3r:
         meta = row["meta"]
         return {"total": meta["seconds"], "peak_gb": meta["peak_gb"]}
     name, refined = ARMS[arm]
     stages = {
-        "backbone": stage_read("backbone", name, scene),
-        "sam3": stage_read("sam3", "top100", scene),
+        "backbone": stage_read(data.out, "backbone", name, scene),
+        "sam3": stage_read(data.out, "sam3", data.prompts.stem, scene),
     }
     if refined:
-        stages["resdba"] = stage_read("resdba", name, scene)
+        stages["resdba"] = stage_read(data.out, "resdba", name, scene)
     out = {k: v["seconds"] for k, v in stages.items()} | {"lift": row["lift seconds"]}
     out["total"] = sum(out.values())
     out["peak_gb"] = max(v["peak_gb"] for v in stages.values())
@@ -488,13 +630,15 @@ CONTRASTS = (
     ("4x loopmap-accel resdba", "4 loopmap resdba"),
     ("2 dv resdba", "5 panst3r"),
     ("4 loopmap resdba", "5 panst3r"),
+    ("3 loopmap raw", "5 panst3r"),
+    ("5 panst3r", "5b panst3r top100"),
 )
 
 
-def table(scenes: list[str], split: str) -> dict:
+def table(scenes: list[str], split: str, data: Data) -> dict:
     """Means per arm, medians of time, max of peak GB, the contrasts; printed."""
     rows = {
-        s: json.loads((OUT / "score" / split / f"{s}.json").read_text())["arms"]
+        s: json.loads((data.out / "score" / split / f"{s}.json").read_text())["arms"]
         for s in scenes
     }
     arms = [a for a in rows[scenes[0]] if all(a in r for r in rows.values())]
@@ -503,10 +647,13 @@ def table(scenes: list[str], split: str) -> dict:
         for a in arms
     }
     time = {
-        a: [seconds_of(a, s, rows[s][a]) for s in scenes] for a in arms if a[0] != "0"
+        a: [seconds_of(a, s, rows[s][a], data) for s in scenes]
+        for a in arms
+        if a[0] != "0"
     }
     summary = {
         "git": git_hash(),
+        "dataset": data.name,
         "split": split,
         "scenes": scenes,
         "means": {a: {k: float(v.mean()) for k, v in per[a].items()} for a in arms},
@@ -524,7 +671,7 @@ def table(scenes: list[str], split: str) -> dict:
             for k in KEYS
         },
     }
-    path = OUT / f"table1_{split}.json"
+    path = data.out / f"table1_{split}.json"
     path.write_text(json.dumps(summary, indent=1))
     head = "| arm | " + " | ".join(KEYS) + " | median s | peak GB |"
     print(head, "\n|" + "---|" * (len(KEYS) + 3), sep="")
@@ -538,59 +685,75 @@ def table(scenes: list[str], split: str) -> dict:
 # --- sweep ----------------------------------------------------------------------------
 
 
-def sweep(split: str, *, dry: bool) -> None:
-    """Every stage of Table 1 on a split, each in its own process, in order."""
+def sweep(data: Data, split: str, flags: list[str], *, dry: bool) -> None:
+    """Every stage of a table on a split, each in its own process, in order."""
     me = [sys.executable, "-m", "experiments.scripts.e152n_table1"]
-    flag = f"--split={split}"
-    folders = [str(ROOT / s) for s in scenes_of(split)]
+    folders = [str(data.folder(split, s)) for s in chosen(data, split, flags)]
+    run = {
+        n: p
+        for n, (_, p) in BACKBONES.items()
+        if n not in SIDE or (data.name, split) == ("scannetpp", "dev")
+    }
     steps: list[tuple[list[str], dict[str, str]]] = [
-        ([*me, "backbone", name, flag], {"PYTHONPATH": path} if path else {})
-        for name, (_, path) in BACKBONES.items()
+        ([*me, "backbone", name, *flags], {"PYTHONPATH": path} if path else {})
+        for name, path in run.items()
     ]
-    steps += [([*me, "resdba", name, flag], {}) for name in BACKBONES]
+    steps += [([*me, "resdba", name, *flags], {}) for name in run]
+    steps += [([*me, "sam3", *flags], {})]
     steps += [
-        ([*me, "sam3", flag], {}),
         (
             [
                 "data/third_party/panst3r/.venv/bin/python",
                 "experiments/scripts/e144a_panst3r_predict.py",
-                f"--prompts={PROMPTS}",
-                f"--out={PANST3R}",
+                f"--prompts={prompts}",
+                f"--out={cache}",
                 *folders,
             ],
             {},
-        ),
-        ([*me, "score", flag], {}),
-        ([*me, "table", flag], {}),
+        )
+        for cache, prompts in data.panst3r.values()
     ]
+    steps += [([*me, "score", *flags], {}), ([*me, "table", *flags], {})]
     for cmd, env in steps:
         print(" ".join(f"{k}={v}" for k, v in env.items()), *cmd, flush=True)
         if not dry:
             subprocess.run(cmd, env=os.environ | env, check=True)  # noqa: S603 - own commands
 
 
+def chosen(data: Data, split: str, flags: list[str]) -> list[str]:
+    """The split's scenes, or those of it named by `--scenes=`."""
+    every = scenes_of(data, split)
+    named = [f[9:].split(",") for f in flags if f.startswith("--scenes=")]
+    if not named:
+        return every
+    assert set(named[0]) <= set(every), f"{named[0]} not all in {split}"
+    return [s for s in every if s in named[0]]
+
+
 def main() -> None:
     """Dispatch one command (see the module docstring)."""
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    flags = dict(
-        [*a[2:].split("=", 1), ""][:2] for a in sys.argv[1:] if a.startswith("--")
-    )
+    given = [a for a in sys.argv[1:] if a.startswith("--") and a != "--dry"]
+    flags = dict([*a[2:].split("=", 1), ""][:2] for a in sys.argv[1:] if a[:2] == "--")
     split = flags.get("split", "dev")
+    data = dataset(flags.get("dataset", "scannetpp"))
     command, rest = args[0], args[1:]
     if command == "sweep":
-        sweep(split, dry="dry" in flags)
+        sweep(data, split, given, dry="dry" in flags)
         return
-    scenes = scenes_of(split)
+    scenes = chosen(data, split, given)
+    folders = [data.folder(split, s) for s in scenes]
     if command == "backbone":
-        backbone(rest[0], scenes)
+        backbone(rest[0], folders, data.out)
     elif command == "resdba":
-        resdba(rest[0], scenes)
+        resdba(rest[0], folders, data.out)
     elif command == "sam3":
-        sam3(scenes)
+        sam3(folders, data)
     elif command == "score":
-        score(scenes, split)
+        ply = set(flags["ply"].split(",")) if flags.get("ply") else set()
+        score(folders, split, data, ply)
     elif command == "table":
-        table(scenes, split)
+        table(scenes, split, data)
     else:
         sys.exit(f"unknown command {command}")
 

@@ -1,14 +1,24 @@
-"""E152n's runner: Sim(3) onto the truth, Chamfer invariance, PanSt3R's class names."""
+"""E152n-p's runner: Sim(3), Chamfer, class names, agnostic PQ, the reader."""
 
 import ast
 from pathlib import Path
 
 import numpy as np
+import pytest
 from scipy.spatial.transform import Rotation
 
 from experiments.scripts.e130c_scannetpp import VAGUE_NAME, benchmark
-from experiments.scripts.e152n_table1 import chamfer, onto_truth
-from src.evaluation.labeled import ground_truth_cloud
+from experiments.scripts.e130e_vocabulary import TABLE, nyu40
+from experiments.scripts.e152n_table1 import (
+    PROMPTS,
+    agnostic,
+    chamfer,
+    onto_truth,
+    reader_means,
+    to_nyu40,
+)
+from src.analysis.scene_eval import VOCABULARIES
+from src.evaluation.labeled import ground_truth_cloud, label_metrics
 from src.segmentation.sam3 import load_prompts
 
 PREDICT = Path("experiments/scripts/e144a_panst3r_predict.py")
@@ -78,3 +88,49 @@ def test_benchmark_maps_both_methods_alike() -> None:
     panst3r = {7: "office chair", 8: "wall", 9: "plant"}
     a, b = benchmark(sam3, remap, things), benchmark(panst3r, remap, things)
     assert list(a.values()) == list(b.values()) == ["chair", "wall", VAGUE_NAME]
+
+
+@pytest.mark.skipif(
+    not (TABLE.is_file() and PROMPTS.is_file()), reason="ScanNet tables not on disk"
+)
+def test_top100_maps_into_hypersims_classes() -> None:
+    """Every top-100 class lands in Hypersim's NYU40 list; 88 by ScanNet's table."""
+    evaluated = tuple(VOCABULARIES["hypersim"])
+    table = nyu40()
+    classes = set(load_prompts([PROMPTS]).values())
+    mapped = {c: to_nyu40(c, table, evaluated) for c in classes}
+    assert len(classes) == 100, len(classes)
+    assert set(mapped.values()) <= set(evaluated)
+    for same in ("wall", "floor", "ceiling", "chair"):
+        assert mapped[same] == same, mapped[same]
+    missing = sorted(c for c in classes if c not in table)
+    assert len(missing) == 12, missing
+    assert to_nyu40("no such class", table, evaluated) == "otherprop"
+
+
+def test_agnostic_pq_ignores_names_but_not_segments() -> None:
+    """Truth scores 1; renamed objects keep agnostic PQ at 1; a merge lowers it."""
+    depth, k, pose = scene()
+    ids = np.zeros(depth.shape, np.int64)
+    ids[:, :, 4:] = 1
+    ids[:, :2] = 2
+    names = {0: "chair", 1: "table", 2: "wall"}
+    evaluated = ["chair", "table", "wall"]
+    cloud = ground_truth_cloud(depth, ids, names, k, pose)
+    scores = {0: 1.0, 1: 1.0, 2: 1.0}
+    assert agnostic(cloud, evaluated, ids, names, scores) == 1.0
+    swapped = {0: "table", 1: "chair", 2: "wall"}
+    at = ids[cloud.pixels]
+    assert label_metrics(cloud, at, swapped, scores, evaluated)["pq_th"] == 0.0
+    assert agnostic(cloud, evaluated, ids, swapped, scores) == 1.0
+    merged = np.where(ids == 1, 0, ids)
+    assert agnostic(cloud, evaluated, merged, names, scores) < 1.0
+
+
+def test_reader_means_average_the_asked_kinds() -> None:
+    """Per kind the mean in percent; overall the mean of the kinds asked."""
+    got = reader_means({"count": [1.0, 0.5], "size": [0.0], "distance": []})
+    assert got["strict count"] == 75.0
+    assert got["strict size"] == 0.0
+    assert np.isnan(got["strict distance"])
+    assert got["strict overall"] == 37.5

@@ -271,13 +271,19 @@ class Scene:
     evaluated: list[str]
 
 
-def scene_of(gt: GroundTruth, views: Views, names: dict[int, str]) -> Scene:
-    """The truth of one scene, read once by each rule."""
+def scene_of(
+    gt: GroundTruth,
+    views: Views,
+    names: dict[int, str],
+    group: dict[str, str] | None = None,
+    evaluated: list[str] | None = None,
+) -> Scene:
+    """The truth of one scene, read once by each rule (default: ScanNet++'s classes)."""
     _, things = vocabulary()
     valid = gt.depth > 0
     truth = (gt.instance_ids, names, valid)
     points = gt_geometry(views, gt).world_points().astype(np.float64)
-    group = grouping(things, nyu40())
+    group = grouping(things, nyu40()) if group is None else group
     rules, _ = ruled((gt.instance_ids, names), truth, group)
     real = {
         r: objects(*rules[k][1][:2], points, valid)
@@ -286,7 +292,8 @@ def scene_of(gt: GroundTruth, views: Views, names: dict[int, str]) -> Scene:
     cloud = ground_truth_cloud(
         gt.depth, gt.instance_ids, names, views.intrinsics, views.cam_to_world
     )
-    return Scene(truth, points, cloud, group, real, sorted(things | STUFF))
+    kept = sorted(things | STUFF) if evaluated is None else evaluated
+    return Scene(truth, points, cloud, group, real, kept)
 
 
 def read(
