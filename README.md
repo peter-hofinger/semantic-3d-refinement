@@ -135,6 +135,16 @@ Each `.npz` holds `images` (N, H, W, 3), `intrinsics` (N, 3, 3) and `cam_to_worl
 OpenCV camera, same world frame as the laser-scan mesh). Load it with
 `src.loaders.Views.load(path)`.
 
+Our ScanNet++ scenes come from its `nvs_sem_val` split (`configs/scannetpp.yaml`). Déjà
+View's training mix holds both our evaluation datasets and two other indoor ones: per epoch,
+ScanNet 6.23 %, ScanNet++ 3.96 %, Replica 0.95 % and Hypersim 0.69 % of its training images
+(its Tab. 7, 29 datasets). For its own ScanNet++ benchmark the paper enforces "a clean
+scene-level split between the training and evaluation data" (Sec. 4.1), but it names neither
+those scenes nor the official split it trained on, and the same holds for Hypersim. Whether
+our `nvs_sem_val` scenes were among its training scenes is therefore unknown: treat every
+ScanNet++ and Hypersim number here as possibly in-distribution for Déjà View, which favours
+it and, through it, every refiner built on it.
+
 ## Data (Hypersim)
 
 Scenes and settings live in `configs/hypersim.yaml`, split into four sets of one camera
@@ -167,8 +177,9 @@ Hypersim's per-pixel maps, so `eval-instances` works unchanged. Notes:
 - Class names are NYU40 (many small objects are `otherprop`).
 - Ground-truth depth of a mirror is the mirror surface; Déjà View partly predicts the
   reflected room there.
-- 0.69% of Déjà View's training data is Hypersim and its scene split is not published,
-  so results on Hypersim may be slightly optimistic.
+- 0.69 % of Déjà View's training data is Hypersim and its scene split is not published,
+  so results on Hypersim may be slightly optimistic (full mix under
+  [Data (ScanNet++)](#data-scannet)).
 
 ## Pipeline
 
