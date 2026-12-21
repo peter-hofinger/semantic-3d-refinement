@@ -13313,3 +13313,166 @@ Roadmap: `docs/research/joint_3d_panoptic/09_FRONTIER_PORTFOLIO_AND_REVISED_ROAD
 - **E152f killed:** a non-destructive tree keeps absorb's PQ exactly (coarse cut) and absorb off's reader exactly (fine cut), but its in-between export is -0.04 against off on val; it is a storage format, not a gain for these readers.
 - **E152g killed:** DINOv3 groups better than SigLIP 2 (+0.058 V) but only +0.036 over SAM 3's names, and its canonical names count worse than independent ones.
 - **Composition:** the plan reads E152f + E152g together only if both pass; neither did, so the combined export was not read. For the paper, the one positive and portable result is E152e's: which readers forgive which errors, measured on one object list.
+
+## E141a: a fairer ceiling and a learning curve for the E136a probe, plan (issue #141, 20.12.)
+
+- **Why:** two open questions on reading E136a (*dino+sam*, Hypersim val pooled mIoU 0.404 -> 0.523). (1) E134a's *oracle* (val 0.688) is no ceiling: an object lying mostly on unlabelled pixels keeps SAM 3's class there although it covers labelled points, so the probes fit on dev passed it (0.617-0.618 vs 0.569, E136a rung 2). "Closes 42% of the gap" rests on it. (2) Is the probe limited by its number of training scenes? If so, more scenes (e.g. named by a VLM, #140) are worth preparing.
+- **One table per scene:** n(o, c), the scored ground-truth points of class c that object o covers, and g(c), all scored points of c. With S_c the objects named c, IoU_c = sum_{o in S_c} n(o, c) / (g(c) + sum_{o in S_c} (n(o) - n(o, c))), n(o) = sum_c n(o, c). So the mIoU of any naming follows from the tables without touching pixels. Objects and pixels stay as E134a / E136a; only the class changes.
+- **Ceilings:**
+  - *oracle*: E134a's, the class of the object under most of the valid pixels, unlabelled ones voting too.
+  - *labelled*: the same vote over labelled pixels only; an object on no labelled pixel keeps SAM 3's class.
+  - *greedy*: start from *labelled* and from *oracle*, rename one object at a time to the class that raises mIoU most, until no rename helps; the better end. Reached by a real naming, so a lower bound on the best one. For the pooled mIoU it runs on the split's pooled counts, for a scene's mIoU on that scene alone.
+  - *bound*: the mean over the classes in the ground truth of max_S IoU_c(S), each class choosing its objects alone. Not in the issue, which says no provable maximum is at hand: for one class the maximum is exact (object o helps iff n(o, c) / n(o) exceeds the IoU reached, so the best S is a prefix of the objects sorted by that share), and letting an object serve several classes can only raise the mean. So greedy <= best naming <= bound.
+- **Learning curve:** E136a's *dino+sam* probe, lambda 1e-2 as chosen there, fit on 10, 20, 40, 80 and all 152 train scenes. A draw is a seeded permutation of the 152 scenes and each size its first n, so sizes are nested within a draw. 10 draws (seeds 0-9) instead of the issue's 3: a fit takes seconds and a spread from 3 is poor. All 152 is one fit; it has no spread.
+- **Checks (known answers):** the tables give E136a's recorded *current*, *oracle* and *dino+sam* per-scene and pooled mIoU (the first two exactly, the probe within 0.002, it is refit); *bound* >= *greedy* >= every other arm on pooled mIoU.
+- **Predictions:**
+  1. The old oracle understates the ceiling: *labelled* is above *oracle* by at least 0.01 pooled mIoU on val, and no E136a probe is above *greedy* in any scene. Refuted if *labelled* is not above *oracle* on val. (The second half holds unless greedy stops in a bad local maximum; it checks the method.)
+  2. The probe is still limited by data: on val the mean gain from 80 to 152 scenes exceeds the sd over the draws at 80. Refuted if it does not; then more Hypersim-like scenes will not help this probe much.
+- **Read:** Hypersim dev (3) and val (11) pooled mIoU per arm; the share of the gap from *current* that *dino+sam* closes, against each ceiling; for the curve mean and sd per size, and the scenes up / down from 80 to 152. Nothing is chosen here, so val is only read. Test stays unread. Limits known now: lambda is fixed at the value chosen for 121 scenes, which may suit the small sizes less; draws of 80 out of 152 overlap, so their sd understates the spread between independent sets.
+- **Cost:** CPU only, 3080 server, from E136a's feature caches; tables need E134a's labelling again (~45 s a scene, 14 scenes in 4 processes), fits minutes. `experiments/scripts/e141a_probe_readouts.py`.
+
+## E141a: result -> the best names reach 0.719-0.724 on Hypersim val, so the probe closes 38% of the gap, and more train scenes do not raise it; prediction 1 holds, 2 is refuted (20.12.)
+
+- Run at c5be799 on the 3080 server, CPU only (`e141a_probe_readouts.py tables --workers=4`, then `score` on dev and val at once): tables 1:17 min for 14 scenes (4 processes, peak 2.0 GB each), scoring 1:39 min a split (41 fits, 7 s for all 152 scenes, peak 1.3 GB). A first run (f2165f7, which crashed in its last print, after saving) gave the same numbers to the last digit. Figure: `experiments/figures/e141a_probe_readouts.jpg` (bedroom views 18 and 12 by class; ceilings; learning curve).
+- **Checks hold:** from the tables alone, *current* and *oracle* equal E136a's recorded mIoU, pooled and per scene; the probe refit on all 152 scenes is within 0.002 of E136a's in every scene; *bound* >= *greedy* >= every other arm. In the tests the tables give `iou_counts`' counts, and brute force over every naming of small tables confirms greedy <= best <= bound.
+- **Ceilings** (pooled mIoU; in brackets the share of the gap from *current* that *dino+sam* closes):
+
+  | | Hypersim dev (3) | Hypersim val (11) |
+  |---|---|---|
+  | current | 0.347 | 0.404 |
+  | dino+sam (E136a) | 0.465 | 0.523 |
+  | oracle (E134a) | 0.569 (53%) | 0.688 (42%) |
+  | labelled | 0.619 (44%) | 0.717 (38%) |
+  | greedy | 0.619 (44%) | 0.719 (38%) |
+  | bound | 0.622 (43%) | 0.724 (37%) |
+
+- **Prediction 1 holds:** *labelled* is 0.029 above *oracle* on val (0.01 asked) and 0.050 on dev. No E136a probe is above *labelled* or *greedy* in any of the 14 scenes; *dino* and *dino+sam* were above *oracle* in one (ai_005_005: 0.515, *oracle* 0.489, *labelled* 0.638).
+- **The ceiling is now pinned:** the best naming of these objects lies between *greedy* and *bound*, 0.719-0.724 on val and 0.619-0.622 on dev. *labelled* is within 0.007 of it, so voting on labelled pixels is the oracle to use from here on. E136a's "closes 42% of the gap" reads 38%. What is above 0.724 on val cannot be reached by names; it needs other masks.
+- **Learning curve** (*dino+sam*, pooled mIoU, mean and sd over 10 draws):
+
+  | train scenes | 10 | 20 | 40 | 80 | 152 |
+  |---|---|---|---|---|---|
+  | dev | 0.352 (0.069) | 0.412 (0.043) | 0.455 (0.039) | 0.467 (0.019) | 0.465 |
+  | val | 0.330 (0.062) | 0.427 (0.051) | 0.497 (0.026) | 0.526 (0.019) | 0.523 |
+  | training objects | 374 | 748 | 1558 | 3226 | 6031 |
+
+- **Prediction 2 is refuted:** from 80 to 152 scenes val pooled mIoU changes by -0.003 (sd over the draws at 80: 0.019), dev by -0.002. Against the mean of the draws at 80, 5 of 11 val scenes are up and 6 down; 7 of the 10 draws at 80 score above the fit on all 152. The mean of val's per-scene mIoU still rises by 0.008 (0.473 -> 0.481), also small. Up to 40 scenes data matters: below 20 the probe is no better than SAM 3's names on val (0.404).
+- **Reading:** this probe has the Hypersim scenes it needs at about 80. The 0.20 left to the ceiling on val is not for lack of such scenes; features, the linear form, the loss (area-weighted cross-entropy, not mIoU) or label ambiguity are the candidates, not separated here. In the bedroom the probe corrects the chest of drawers (SAM 3: dresser, true: cabinet) and calls the open wardrobe a bookshelf (true: dresser), a confusion of near classes.
+- **Decision:** no more Hypersim-like training scenes for this probe, named by a VLM (#140) or otherwise. Scoped: one domain, one linear probe, lambda fixed at 1e-2. All 152 is a single fit, so a gain of about the draw spread (0.02) cannot be excluded. It says nothing about training scenes from the target domain, such as ScanNet++. Test stays unread.
+
+## E136b: the E136a probe fit on ScanNet++, plan (follow-up of issue #136, 20.12.)
+
+- **Why:** E136a: a linear probe on pooled DINOv3 features plus SAM 3's class raises Hypersim val pooled mIoU from 0.404 to 0.523. ScanNet++ has as much room (E134a: val 0.312, true names 0.580) but had no train scenes. E141a: more Hypersim scenes do not help the probe, so the open question is the target domain, real captures with 87 classes instead of synthetic ones with 40.
+- **Train scenes, first use:** the 150 scenes of the `train` split in `configs/scannetpp.yaml`, a seeded draw from ScanNet++'s nvs_sem_train made before any result. Prepared 19.12. by `e130d_prepare.sh train` as the other splits: 20 uniform views at 504 px, ground truth, Déjà View K16, SAM 3 top100 t0.3 (2:25 h on the 3080, all 150 complete). Déjà View likely trained on them, so its geometry, and with it the linking, may be cleaner there than on val. They fit the probe and choose lambda, and are never scored.
+- **Change:** only the dataset. Objects (E134a's working labels, from top100 masks), DINOv3 pooling, area-weighted logistic regression and the lambda rule (best accuracy on every 5th train scene, {1e-4 .. 1e-1}) are E136a's. The one-hot has the 100 prompts. Targets are benchmark classes (84 instance classes, wall, floor, ceiling); objects mainly over no true object or over one named outside the benchmark do not train, since the metric ignores those points. (Changed below.)
+- **Arms:** *current*, *oracle* (E134a); *dino*, *dino+sam*; *labelled*, the ceiling E141a settled on: the vote over pixels that carry a benchmark class. No SigLIP arm: it was weaker in E136a and costs a third of a scene's time.
+- **Ladder:** rung 1, fit and scored on the kitchen 5ee7c22ba0 (lambda 1e-4); rung 2, fit and scored on dev (5). Each probe must reach *oracle*'s pooled mIoU there within 0.01. Only then the 150 train scenes.
+- **Code check:** *current* and *oracle* equal E134a's recorded per-class counts on every scene (asserted; dev 0.324 / 0.560, val 0.312 / 0.580).
+- **Read:** pooled mIoU decides, with a 95% interval of the gain over *current* from resampling scenes (2000 draws); scenes up / down, PQ, PQ things, AP, reader, naming accuracy next to it. The probe's accuracy on its own train scenes against the held-out ones says whether a stronger model has anything to fit.
+- **Splits:** train fits; dev (5) decides; val (20) checks; test stays unread.
+- **Predictions:**
+  1. *dino+sam* raises ScanNet++ val pooled mIoU by at least 0.05 over *current*. Refuted if the gain is below 0.02 or its interval reaches 0.
+  2. SAM 3's class does not hurt: *dino+sam* is within 0.01 of *dino* or better on dev. Refuted if it is lower by more than 0.01.
+- **Amended after rung 1, before any train scene was read:** rung 1 first gave 0.854 for both probes against *oracle*'s 0.867, outside the 0.01, although the probes named every training object right (accuracy 1.000). The gap is the 16 objects without a target: 0.003 from those over an object outside the benchmark (a copy machine called refrigerator), the other 0.010 from those over no label, where *oracle* keeps SAM 3's name. The first kind now trains as `otherprop`, as E136a kept NYU40's catch-alls; the second kind stays untrained, also as E136a. So rung 1 is read as: training accuracy 1.000, and the gap to *oracle* comes only from objects over no label.
+- **Decision rule:** E136a's: an arm replaces *current* on ScanNet++ if on dev it gains at least 0.01 pooled mIoU and loses at most 0.01 PQ; val checks it.
+- **Cost:** 3080 server, 175 scenes in four processes (about 1.3 GB GPU each), well under the 75 min that one process would need; scoring about 1 min a scene on CPU, four at once. `experiments/scripts/e136b_scannetpp_probe.py`.
+
+## E136c: a nonlinear probe on the E136a features, plan (follow-up of issue #136, 20.12.)
+
+- **Why:** E141a left 0.20 pooled mIoU between the E136a probe (Hypersim val 0.523) and the ceiling (0.719-0.724) and showed it is not for lack of scenes. The linear form is the next candidate.
+- **Measured first** (E136a's caches, *dino+sam*, fit on 121 train scenes, read on the 31 held-out train scenes, area-weighted accuracy): at lambda 1e-2 train 0.983, held-out 0.870; at 1e-3 0.998 / 0.856; at 1e-1 0.930 / 0.855. The linear probe already fits its training objects, so it lacks generalization, not capacity.
+- **Change:** one hidden layer (256, GELU) instead of a linear map; inputs, targets, area weights, L2 penalty and train scenes as E136a. Full-batch Adam, rate 1e-3, up to 400 steps.
+- **Tuned as much as the linear probe or more:** dropout {0, 0.5} x lambda {1e-4, 1e-3, 1e-2} and the number of steps, by E136a's rule (area-weighted accuracy on every 5th train scene). Refit on all 152 scenes with 5 seeds.
+- **Known answer:** it learns XOR, which a linear probe cannot (test); on the 121 fit scenes it reaches the linear probe's training accuracy.
+- **Read:** Hypersim pooled mIoU on dev and val from E141a's tables, mean and sd over seeds, against the linear probe refit in the same run (recorded 0.465 / 0.523). Test stays unread.
+- **Prediction:** no gain: the mean over seeds is within 0.02 of the linear probe on val (0.019 is E141a's sd over train draws at 80 scenes). Refuted if it is at least 0.02 above.
+- **Decision rule:** the network replaces the linear probe if it is at least 0.02 above on dev and val agrees in sign; otherwise the simpler model stays.
+- **Cost:** CPU, about 2 min. `experiments/scripts/e136c_mlp_probe.py`.
+
+## E136c: result -> a hidden layer does not beat the linear probe; the prediction holds and the linear probe stays (20.12.)
+
+- Run at 1ac5504 on the 3080's CPU (`e136c_mlp_probe.py`, 2:26 min, 1.5 GB). Figure: `experiments/figures/e136c_mlp_probe.jpg` (held-out accuracy while training; each scene against the linear probe).
+- **Known answer reached:** the network learns XOR (test), and on the 121 fit scenes passes the linear probe's training accuracy (0.983) in the settings with lambda up to 1e-3 (0.997-1.000).
+- **Choice on held-out train scenes** (area-weighted accuracy; linear 0.870): the six settings reach 0.868-0.879; best is dropout 0.5, lambda 1e-2, 340 steps. The best point is picked from 120 readings of 31 scenes, so part of its 0.009 is selection.
+- **Pooled mIoU, Hypersim:**
+
+  | | dev (3) | val (11) |
+  |---|---|---|
+  | linear (refit, E136a) | 0.465 | 0.523 |
+  | network, mean of 5 seeds (sd) | 0.453 (0.012) | 0.534 (0.009) |
+
+- **Prediction holds:** +0.011 on val, under the 0.02 asked for, with 6 scenes up, 4 down and 1 unchanged; -0.012 on dev (1 up, 2 down). The signs disagree and both changes are about one seed sd.
+- **Decision:** the linear probe stays. With E141a, neither more Hypersim scenes nor a nonlinear map on these vectors closes the 0.20 left to the ceiling. Left as candidates: the features, what is pooled, the loss, and ambiguous neighbouring classes. Scoped: one width (256), one rate, the accuracy rule of E136a; test stays unread.
+
+## E136b: result -> fit on ScanNet++, the area-weighted probe corrects large classes and never names small ones: val pooled mIoU 0.312 -> 0.279; both predictions are refuted, SAM 3's names stay (21.12.)
+
+- Run at feb2751 on the 3080 (`e136b_scannetpp_probe.py`): extraction of 170 scenes 14:23 min in four processes (12-31 s a scene, 1.2 GB GPU each); scoring on CPU, both splits at once, dev 7:49, val 11:42 min, peak 3.6 GB. lambda 1e-2 for both probes. Figure: `experiments/figures/e136b_scannetpp_probe.jpg` (office views; gains; val's change per class against its training area).
+- **Checks hold:** *current* and *oracle* repeat E134a's counts in all 25 scenes. Rung 1 after the amendment: both probes 0.867 = *oracle*. Rung 2: 0.589 against *oracle* 0.560.
+- **Arms** (pooled mIoU, gain with its 95% interval over scenes; scene-mean mIoU; PQ / PQ things; reader strict):
+
+  | | ScanNet++ dev (5) | ScanNet++ val (20) |
+  |---|---|---|
+  | current | .324; .378; .403 / .352; 50.4 | .312; .276; .281 / .225; 30.7 |
+  | dino | .409, +.085 [.055, .128]; .429; .406 / .339; 41.9 | .282, -.030 [-.060, .021]; .325; .275 / .205; 21.8 |
+  | dino+sam | .385, +.060 [.050, .114]; .431; .411 / .343; 41.7 | .279, -.032 [-.058, .021]; .330; .283 / .214; 23.3 |
+  | oracle | .560, +.236; .596; .507 / .485; 59.8 | .580, +.268; .556; .440 / .396; 48.3 |
+  | labelled | .610, +.286; .664; .533 / .485; 54.8 | .645, +.333; .625; .459 / .409; 49.3 |
+
+- **Prediction 1 is refuted:** *dino+sam* changes val pooled mIoU by -0.032, and the interval holds 0. **Prediction 2 is refuted:** *dino+sam* is 0.024 below *dino* on dev (val: 0.003 below).
+- **Decision:** both probes pass the dev rule and neither survives val, so SAM 3's names stay on ScanNet++. Dev has 5 scenes and 70 classes in play against val's 86: it did not show the loss on rare classes.
+- **Why pooled mIoU falls while scenes improve:** *dino+sam* raises the scene-mean mIoU by 0.053 (15 scenes up, 5 down) and names 57% of the objects right against 46%. But it never names 38 of the 86 classes on val. Those are small things (light switch, cup, kettle, headphones), which SAM 3 names with a summed IoU of 6.21, worth 0.072 of the pooled mean. The loss weights objects by area: 126 light switches are 0.02% of the training area, wall alone 34.5%. Pooled mIoU weights every class alike. Large classes gain (monitor .09 -> .88, picture .04 -> .78, storage cabinet .00 -> .50, office chair .27 -> .36). This reading was made after the result, on val; it is a hypothesis for the next run, not a finding about a fix.
+- **A second loss, not separated:** the probe calls 1322 of val's 2713 objects `otherprop`, which removes them from every class and from the reader (30.7 -> 23.3).
+- **Hypersim did not show it** (E136a, same weighting, 40 classes instead of 87); its per-class changes were not looked at. The area weighting was E136a's choice "since mIoU counts points", which holds inside a class but not across classes.
+- **The probe's fit:** area-weighted accuracy 0.92 on its own 150 train scenes, 0.81 on the held-out ones: more overfitting than on Hypersim (0.98 / 0.87 there), again no lack of capacity.
+- **Not yet working,** not "fails": the loss does not match the metric. What is missing is the same probe with every class weighted alike, chosen on held-out train scenes and dev. Val's per-class numbers have now been seen, so a gain there would need test, once, to confirm it. Test stays unread.
+
+## E136d: the naming probe with classes weighted alike, plan (follow-up of issue #136, 21.12.)
+
+- **Why:** E136b's probe loses ScanNet++ val pooled mIoU (0.312 -> 0.279) while 15 of 20 scenes improve: it never names 38 of 86 classes. Its loss weights objects by area, pooled mIoU is a mean over classes.
+- **Change:** the weight of object i in the loss, w_i = a_i / A(y_i)^p, with a_i its pixels and A(c) the training area of class c. p = 0 is E136b, p = 1 gives every class the same total weight (area still counts inside a class), p = 1/2 lies between, in case p = 1 overshoots: some classes have 2-5 training objects. Objects, features, targets (`otherprop` included), solver and train scenes are E136b's.
+- **Second change, applied to every p alike:** lambda is chosen by pooled mIoU instead of area accuracy, from {1e-4 .. 1}. The value 1 is new, because reweighting may move the optimum. p = 0 under this rule is the control: what it gains over E136b's recorded probe is due to lambda, what p > 0 gains over it is due to the weight.
+- **Pooled mIoU without the scorer:** E136b's caches hold each object's pixels, so E141a's table (scored points of each class under each object) gives the exact counts of any naming.
+- **Cross-validation on train:** 5 folds (scene i in fold i mod 5) over the 150 train scenes; each scene is named by a probe fit on the other folds. lambda for a fold is the best on the other four folds' held-out names, so no fold chooses its own. This replaces dev as the place where arms are chosen: 150 scenes instead of 5, and unlike val nobody has read their per-class numbers. Déjà View likely trained on these scenes, so its geometry may be cleaner there; SAM 3's names are scored on the same scenes.
+- **Arms:** *current* (SAM 3's names), {*dino*, *dino+sam*} x p {0, 1/2, 1}, *labelled* (ceiling, E141a). The arm with the best cross-validated pooled mIoU is the candidate; lambda for the final fits is the best over all five folds.
+- **Ladder:** rung 1, fit and scored on the kitchen 5ee7c22ba0 (lambda 1e-4): every training object named right for each p. Rung 2, fit and scored on dev: pooled mIoU at least *oracle*'s (0.560) minus 0.01. Then train.
+- **Code check:** the tables give E136b's recorded per-class counts for *current*, *dino*, *dino+sam* and *labelled* in all 25 dev and val scenes (asserted).
+- **Read:** pooled mIoU with the 95% interval of the gain over *current* (scenes resampled), classes never named; on dev and val also PQ, PQ things, reader and scene-mean mIoU from the full scorer.
+- **Predictions:**
+  1. Cross-validated on train, the best p > 0 arm is at least 0.02 above *current* and above p = 0 of the same features. Refuted if either fails or the interval of the gain over *current* reaches 0.
+  2. On val the candidate is at least 0.02 above *current* (0.312) with the interval above 0. Refuted if it is not above *current*; in between it is undecided.
+- **Decision rule:** the candidate replaces SAM 3's names on ScanNet++ if prediction 1 holds, dev gains at least 0.01 pooled mIoU at a PQ loss of at most 0.01 (E136a's rule), and val agrees in sign.
+- **Caveat:** the idea came from val's per-class numbers, so val does not check it cleanly; train's cross-validation is the cleaner reading. Test stays unread.
+- **Cost:** CPU on the 3080 server: 150 fits of up to 35 s in five processes, about 20 min; scoring dev and val about 10 min. `experiments/scripts/e136d_balanced_probe.py`.
+
+## E136d: result -> with classes weighted alike the probe names ScanNet++ objects better than SAM 3: cross-validated train pooled mIoU 0.343 -> 0.399, val 0.312 -> 0.381; both predictions hold (21.12.)
+
+- Run at 487d12a on the 3080 server: cross-validation 26:10 min (150 fits, five processes, CPU), scoring dev 7:07 and val 10:34 min at once. Figure: `experiments/figures/e136d_balanced_probe.jpg` (office views; gains; train's change per class against its training area).
+- **Checks hold:** the tables repeat E136b's counts in all 25 dev and val scenes. Rung 1: every arm names all 34 training objects right (0.867 = *oracle*). Rung 2: 0.589-0.590 against *oracle* 0.560.
+- **Pooled mIoU**, gain over *current* with its 95% interval over scenes, classes never named (lambda 1e-4 for p = 0, 1e-2 for the others):
+
+  | | train, cross-validated (150) | dev (5) | val (20) |
+  |---|---|---|---|
+  | current | .343 | .324 | .312 |
+  | dino p0 | .315, -.028 [-.042, -.013]; 12 | .432, +.107 [.030, .177]; 25 | .320, +.008 [-.023, .050]; 19 |
+  | dino p1/2 | .391, +.048 [.035, .065]; 5 | .460, +.135 [.063, .181]; 19 | .391, +.079 [.035, .111]; 6 |
+  | dino p1 | .396, +.054 [.039, .069]; 4 | .397, +.073 [.027, .141]; 14 | .379, +.067 [.025, .093]; 4 |
+  | dino+sam p0 | .316, -.026 [-.040, -.011]; 9 | .421, +.096 [.043, .156]; 25 | .324, +.012 [-.021, .047]; 16 |
+  | dino+sam p1/2 | .396, +.053 [.039, .070]; 5 | .421, +.097 [.057, .161]; 17 | .389, +.077 [.038, .105]; 5 |
+  | **dino+sam p1** | .399, +.056 [.043, .071]; 3 | .402, +.078 [.027, .144]; 12 | .381, +.069 [.033, .090]; 3 |
+  | labelled | .629, +.287 [.266, .304]; 1 | .610, +.286 [.246, .363]; 23 | .645, +.333 [.287, .366]; 7 |
+
+- **Full scorer** (scene-mean mIoU; PQ / PQ things; reader strict; objects named as their true object):
+
+  | | dev (5) | val (20) |
+  |---|---|---|
+  | current | .378; .403 / .352; 50.4; 50% | .276; .281 / .225; 30.7; 46% |
+  | dino+sam p0 | .451; .423 / .364; 46.0; 58% | .320; .280 / .220; 25.0; 56% |
+  | dino+sam p1/2 | .471; .464 / .415; 56.1; 58% | .358; .327 / .272; 35.9; 57% |
+  | **dino+sam p1** | .449; .448 / .397; 57.6; 53% | .334; .310 / .258; 35.3; 50% |
+
+- **Prediction 1 holds:** *dino+sam p1*, the best cross-validated arm, is 0.056 above *current* and 0.082 above p = 0 (interval .067 to .097). **Prediction 2 holds:** +0.069 on val, 18 of 20 scenes up.
+- **Decision:** *dino+sam p1* passes all three parts of the rule (train, dev +0.078 at a PQ gain of 0.045, val) and replaces SAM 3's names on ScanNet++. It closes 21% of the gap to *labelled* on val.
+- **What the weight does** (cross-validated train, mean IoU of the 87 classes in thirds by training area; SAM 3 / p0 / p1, *dino+sam*): largest .506 / .579 / .624, middle .366 / .321 / .423, smallest .156 / .049 / .149. So the small classes are no longer lost, but they do not gain either; the gain sits in the large and middle ones (monitor .08 -> .87, tv .14 -> .78, office chair .33 -> .67). 56 classes rise, 28 fall, most: pan .38 -> .02, bed .51 -> .35. `otherprop` takes 11% of the objects instead of 37%, which is why the reader no longer drops.
+- **Two causes in E136b, not one:** its lambda (1e-2, by area accuracy) cost as much as its weight. On val *dino+sam* goes .279 (E136b) -> .324 (lambda by pooled mIoU) -> .381 (p = 1). p = 0 chose the edge of the grid (1e-4), so it was also tried at 1e-5 and 1e-6 after the run: .319 and .310 on train, still below *current*.
+- **p = 1 against p = 1/2 is open:** they do not differ on train (interval of the difference -.009 to .013), and p = 1/2 is ahead on val and dev in pooled mIoU, PQ and scene mean. The rule fixed p = 1 before dev and val were read, so it stays; choosing p = 1/2 now would be a choice on val. SAM 3's class as an input does not matter either (*dino+sam p1* - *dino p1*: -.007 to .012).
+- **Limits:** val's per-class numbers prompted the idea, so its +0.069 is not clean; train's +0.056 is, up to picking the best of six arms and to Déjà View having likely trained on these scenes. One linear probe, one dataset. Test stays unread.
