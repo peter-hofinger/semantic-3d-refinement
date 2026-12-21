@@ -42,6 +42,7 @@ from src.analysis.scene_eval import git_hash
 from src.geometry import Geometry
 from src.loaders import Views
 from src.loaders.ground_truth import GroundTruth
+from src.loaders.scannetpp.config import load_config
 from src.segmentation.base import Segmentation
 from src.segmentation.linked import TOP100
 from src.segmentation.sam3 import load_prompts
@@ -50,7 +51,7 @@ CACHE = Path("runs/e136b_features")
 ARMS = ("dino", "dino+sam")
 SHOWN = ("current", *ARMS, "oracle", "labelled")
 RESAMPLES = 2000
-KITCHEN = Path("data/processed/scannetpp/5ee7c22ba0")
+OFFICE = Path("data/processed/scannetpp/7b6477cb95")
 
 
 def voted(
@@ -191,8 +192,31 @@ def score(folders: list[Path], flags: dict[str, str]) -> None:
                   flush=True)  # fmt: skip
 
 
-def figure(folder: Path = KITCHEN, shown: tuple[int, ...] = (4, 12)) -> None:
-    """The kitchen's names per arm, and each split's pooled and per-scene mIoU gains."""
+def class_iou(rows: list[dict], arm: str) -> dict[str, float]:
+    """IoU of each class pooled over the scenes; its mean is the pooled mIoU."""
+    counts: dict[str, list[int]] = {}
+    for r in rows:
+        for c, n in r["arms"][arm]["iou_counts"].items():
+            both = counts.setdefault(c, [0, 0])
+            both[0] += n["intersection"]
+            both[1] += n["union"]
+    return {c: i / u for c, (i, u) in counts.items() if u}
+
+
+def shares(folders: list[Path]) -> dict[str, float]:
+    """Each target class's share of the area the probe is fit on, in percent."""
+    area: dict[str, float] = {}
+    for f in folders:
+        cache = load(f)
+        for c, a in zip(cache["target"].tolist(), cache["area"].tolist(), strict=True):
+            if c != NONE:
+                area[c] = area.get(c, 0.0) + a
+    whole = sum(area.values())
+    return {c: 100 * a / whole for c, a in area.items()}
+
+
+def figure(folder: Path = OFFICE, shown: tuple[int, ...] = (14, 11)) -> None:
+    """The office's names per arm, each split's gains, and val's change per class."""
     mpl.use("Agg")
     import matplotlib.pyplot as plt  # noqa: PLC0415
 
@@ -231,7 +255,7 @@ def figure(folder: Path = KITCHEN, shown: tuple[int, ...] = (4, 12)) -> None:
     for row, v in enumerate(shown):
         axes = grid[row].subgridspec(1, 5, wspace=0.03).subplots()
         axes[0].imshow(views.images[v])
-        axes[0].set_title(f"ScanNet++ kitchen, view {v}")
+        axes[0].set_title(f"ScanNet++ office, view {v}")
         for ax, (title, (ids, names)) in zip(axes[1:], maps.items(), strict=True):
             ax.imshow(coloured(ids[v], names, colours))
             ax.set_title(title)
@@ -241,7 +265,7 @@ def figure(folder: Path = KITCHEN, shown: tuple[int, ...] = (4, 12)) -> None:
     key.axis("off")
     patches = [mpl.patches.Patch(color=c, label=k) for k, c in colours.items()]
     key.legend(handles=patches, ncol=10, loc="center", frameon=False)
-    ax = fig.add_subplot(grid[len(shown) + 1])
+    ax, right = grid[len(shown) + 1].subgridspec(1, 2, wspace=0.12).subplots()
     for j, (split, log) in enumerate(logs.items()):
         rows = list(log["scenes"].values())
         base = e134a_naming.pooled(rows, "current")
@@ -262,12 +286,32 @@ def figure(folder: Path = KITCHEN, shown: tuple[int, ...] = (4, 12)) -> None:
     ax.axhline(0, color="grey", lw=0.8)
     ax.set_xticks(range(len(SHOWN) - 1), SHOWN[1:])
     ax.set_ylabel("mIoU, arm - SAM 3's names")
-    ax.set_title(
-        "Bars: pooled mIoU gain, line: 95% interval over resampled scenes, dots: scenes"
-    )
+    ax.set_title("Bars: pooled mIoU gain, line: 95% over scenes, dots: scenes")
     ax.legend(loc="upper left")
+    rows = list(logs["val"]["scenes"].values())
+    before, after = class_iou(rows, "current"), class_iou(rows, "dino+sam")
+    split = load_config(Path("configs/scannetpp.yaml")).splits["train"]
+    share = shares([folder.parent / k for k in split])
+    used = {n for r in rows for n in r["names"]["dino+sam"]}
+    floor = min(share.values())
+    for never, colour in ((False, "C0"), (True, "C3")):
+        some = [c for c in before if (c not in used) == never]
+        change = [after.get(c, 0.0) - before[c] for c in some]
+        label = "never named by the probe" if never else "named by the probe"
+        right.scatter([share.get(c, floor) for c in some], change, s=22, color=colour,
+                      label=f"{label}: {len(some)} classes")  # fmt: skip
+        for c, d in zip(some, change, strict=True):
+            if abs(d) > 0.3:
+                right.annotate(c, (share.get(c, floor), d), fontsize=8)
+    right.axhline(0, color="grey", lw=0.8)
+    right.set_xscale("log")
+    right.set_xlabel("share of the training area, % (the weight in the probe's loss)")
+    right.set_ylabel("IoU of a class, probe (dino+sam) - SAM 3")
+    right.set_title("Val: large classes gain, small ones are never named")
+    right.legend(loc="upper left")
     fig.suptitle(
-        "E136b: same objects, only their names change. Colour: class; white: none",
+        "E136b: same objects, only their names change. Colour: class; white: none. "
+        "The two office views with the most renamed pixels",
         y=0.92,
     )
     path = Path("experiments/figures/e136b_scannetpp_probe.jpg")

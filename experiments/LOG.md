@@ -13161,3 +13161,25 @@ Runs (all cached RoMa v2 matches, zero fresh matching, `src/refinement/schur_ba.
 
 - **Prediction holds:** +0.011 on val, under the 0.02 asked for, with 6 scenes up, 4 down and 1 unchanged; -0.012 on dev (1 up, 2 down). The signs disagree and both changes are about one seed sd.
 - **Decision:** the linear probe stays. With E141a, neither more Hypersim scenes nor a nonlinear map on these vectors closes the 0.20 left to the ceiling. Left as candidates: the features, what is pooled, the loss, and ambiguous neighbouring classes. Scoped: one width (256), one rate, the accuracy rule of E136a; test stays unread.
+
+## E136b: result -> fit on ScanNet++, the area-weighted probe corrects large classes and never names small ones: val pooled mIoU 0.312 -> 0.279; both predictions are refuted, SAM 3's names stay (21.12.)
+
+- Run at feb2751 on the 3080 (`e136b_scannetpp_probe.py`): extraction of 170 scenes 14:23 min in four processes (12-31 s a scene, 1.2 GB GPU each); scoring on CPU, both splits at once, dev 7:49, val 11:42 min, peak 3.6 GB. lambda 1e-2 for both probes. Figure: `experiments/figures/e136b_scannetpp_probe.jpg` (office views; gains; val's change per class against its training area).
+- **Checks hold:** *current* and *oracle* repeat E134a's counts in all 25 scenes. Rung 1 after the amendment: both probes 0.867 = *oracle*. Rung 2: 0.589 against *oracle* 0.560.
+- **Arms** (pooled mIoU, gain with its 95% interval over scenes; scene-mean mIoU; PQ / PQ things; reader strict):
+
+  | | ScanNet++ dev (5) | ScanNet++ val (20) |
+  |---|---|---|
+  | current | .324; .378; .403 / .352; 50.4 | .312; .276; .281 / .225; 30.7 |
+  | dino | .409, +.085 [.055, .128]; .429; .406 / .339; 41.9 | .282, -.030 [-.060, .021]; .325; .275 / .205; 21.8 |
+  | dino+sam | .385, +.060 [.050, .114]; .431; .411 / .343; 41.7 | .279, -.032 [-.058, .021]; .330; .283 / .214; 23.3 |
+  | oracle | .560, +.236; .596; .507 / .485; 59.8 | .580, +.268; .556; .440 / .396; 48.3 |
+  | labelled | .610, +.286; .664; .533 / .485; 54.8 | .645, +.333; .625; .459 / .409; 49.3 |
+
+- **Prediction 1 is refuted:** *dino+sam* changes val pooled mIoU by -0.032, and the interval holds 0. **Prediction 2 is refuted:** *dino+sam* is 0.024 below *dino* on dev (val: 0.003 below).
+- **Decision:** both probes pass the dev rule and neither survives val, so SAM 3's names stay on ScanNet++. Dev has 5 scenes and 70 classes in play against val's 86: it did not show the loss on rare classes.
+- **Why pooled mIoU falls while scenes improve:** *dino+sam* raises the scene-mean mIoU by 0.053 (15 scenes up, 5 down) and names 57% of the objects right against 46%. But it never names 38 of the 86 classes on val. Those are small things (light switch, cup, kettle, headphones), which SAM 3 names with a summed IoU of 6.21, worth 0.072 of the pooled mean. The loss weights objects by area: 126 light switches are 0.02% of the training area, wall alone 34.5%. Pooled mIoU weights every class alike. Large classes gain (monitor .09 -> .88, picture .04 -> .78, storage cabinet .00 -> .50, office chair .27 -> .36). This reading was made after the result, on val; it is a hypothesis for the next run, not a finding about a fix.
+- **A second loss, not separated:** the probe calls 1322 of val's 2713 objects `otherprop`, which removes them from every class and from the reader (30.7 -> 23.3).
+- **Hypersim did not show it** (E136a, same weighting, 40 classes instead of 87); its per-class changes were not looked at. The area weighting was E136a's choice "since mIoU counts points", which holds inside a class but not across classes.
+- **The probe's fit:** area-weighted accuracy 0.92 on its own 150 train scenes, 0.81 on the held-out ones: more overfitting than on Hypersim (0.98 / 0.87 there), again no lack of capacity.
+- **Not yet working,** not "fails": the loss does not match the metric. What is missing is the same probe with every class weighted alike, chosen on held-out train scenes and dev. Val's per-class numbers have now been seen, so a gain there would need test, once, to confirm it. Test stays unread.
