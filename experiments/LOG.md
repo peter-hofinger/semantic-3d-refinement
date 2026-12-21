@@ -13665,3 +13665,71 @@ Roadmap: `docs/research/joint_3d_panoptic/09_FRONTIER_PORTFOLIO_AND_REVISED_ROAD
   - P4 Segments, not names: class-agnostic PQ of DV + ResDBA and PanSt3R (NYU40) differ by less than 0.05 on the mean (E144a with oracle names: 0.688 vs 0.660). Refuted if the gap is larger, either way.
   - P5 Taxonomy: 5b (top-100 mapped) has lower mIoU than 5 (NYU40 prompts) on the mean. Refuted if it is higher.
 - **Figure:** `experiments/figures/e152p_hypersim_ood.png`, the same four rows and columns as E152o, on the presentation bedroom `ai_006_007` (CLAUDE.md, issue #7). The bedroom is a Hypersim **dev** scene, not val: it is not in Table 2, and every arm is run on it only to draw the figure; the caption says so. No val scene is a presentation scene.
+
+## E152o: result -> on ScanNet++ val the decoupled arms win geometry on 19-20 of 20 scenes and PanSt3R v2 wins labels on 19 of 20; Gemini Helium reads both alike (overall 36.0 vs 36.2); O1-O4 hold, O4 only by the letter (21.12.)
+
+- Run at 3817a25 (plan) + 17ea7a7 (runner), the 3080 alone, one process per stage: ScanNet++ val prediction stages about 30 min in five processes, scoring in two chunks of 10 scenes (about 24 and 36 min by file times: the second ran about 6 min over the 30-min rule on larger scenes). Déjà View re-predicts its cache exactly (log-depth change 0); SAM 3 re-runs match the cached masks on 99.99 % of pixels on 18 scenes, 99.3 % and 98.5 % on 578511c8a9 and c49a8c6cff (the cached ones are scored); LoopMap 768 x 512 was not cached for val and was predicted here (8 passes, 22.7 s, 7.81 GB). PanSt3R v2 ran on all 20 (13.3 s median, 5.98 GB). The truth row scores 1 everywhere (asserted). Before val, the changed runner re-scored dev to E152n's numbers on every arm and key (lifting seconds re-timed). `runs/e152n/score/val/`, `runs/e152n/table1_val.json`; Gemini `runs/e152o/gemini_summary.json`, responses `runs/e152o_gemini/`.
+- **Table 1, ScanNet++ val (20 scenes), means; time = median per-scene sum of stages (s), peak = largest stage (GB):**
+
+  | arm | Chamfer (cm) | AUC@3 | AUC@30 | PQ | PQ th | PQ st | mIoU | agn. PQ th | agn. AP | exact reader count / size / dist / overall | s | GB |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | 0 truth | 0.00 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 100 / 100 / 100 / 100 | | |
+  | 1 Déjà View raw | 1.94 | 0.825 | 0.979 | 0.286 | 0.232 | 0.738 | 0.283 | 0.360 | 0.177 | 37.2 / 40.1 / 29.8 / 35.7 | 61.9 | 3.27 |
+  | 2 Déjà View + ResDBA | 1.73 | 0.950 | 0.994 | 0.282 | 0.232 | 0.725 | 0.281 | 0.365 | 0.182 | 37.4 / 44.1 / 31.2 / 37.6 | 66.7 | 4.50 |
+  | 3 LoopMap raw | **1.23** | **0.963** | 0.995 | 0.291 | 0.240 | 0.725 | 0.282 | 0.381 | **0.191** | 37.6 / 40.4 / 30.9 / 36.3 | 80.7 | 7.81 |
+  | 4 LoopMap + ResDBA | 1.39 | 0.954 | 0.994 | 0.284 | 0.232 | 0.726 | 0.283 | 0.370 | 0.180 | 38.8 / **44.7** / **31.6** / **38.4** | 87.6 | 7.81 |
+  | 5 PanSt3R v2 | 9.58 | 0.490 | 0.893 | **0.374** | **0.307** | **0.833** | **0.383** | **0.413** | 0.171 | **45.1** / 40.7 / 24.7 / 36.8 | **13.3** | 5.98 |
+
+  Median Chamfer: 1.69 / 1.51 / 1.17 / 1.16 / 2.57 cm. PanSt3R's mean carries one failed scene, 27dd4da69e at 133.9 cm. Stage times (median): Déjà View 0.94 s, LoopMap 22.7 s, ResDBA 7.9 s, SAM 3 38.7 s, lifting 18-21 s (E152n dev: 11-14 s; val scenes are larger).
+- **Gemini Helium (MINIMAL), MRA on the same 20 scenes:**
+
+  | arm | count | size | distance | size + distance | overall |
+  |---|---|---|---|---|---|
+  | 0 truth | 100.0 | 100.0 | 99.3 | 99.6 | 99.8 |
+  | 1 Déjà View raw | 37.6 | 39.2 | 26.5 | 32.8 | 34.4 |
+  | 2 Déjà View + ResDBA | 37.9 | **41.7** | 28.4 | **35.1** | 36.0 |
+  | 3 LoopMap raw | 37.6 | 39.8 | 28.3 | 34.1 | 35.3 |
+  | 4 LoopMap + ResDBA | 39.1 | 38.0 | **28.7** | 33.4 | 35.3 |
+  | 5 PanSt3R v2 | **45.7** | 38.5 | 24.4 | 31.5 | **36.2** |
+
+  **Spend:** 120 calls (12 of them the dry run), 0 failed or truncated, 353,879 input / 30,785 output / 38,715 thought tokens, **$1.052** of the $2.00 cap at $1.50 / $7.50 per M (dry run projected $1.068). `model_version` gemini-helium on every response. Known answer: the truth's list read 99.5 overall on the two dry-run scenes (gate 95), 99.8 on all 20.
+- **O1 holds.** ResDBA on Déjà View: Chamfer -0.21 cm (sd 0.47), lower on 17 / 20; AUC@3 0.825 -> 0.950, up on 19 / 20. On LoopMap it makes Chamfer worse, +0.16 cm (sd 0.37), worse on 16 / 20, and AUC@3 -0.009 (5 up / 13 down): flat-or-worse, as on dev (E152n P2).
+- **O2 holds.** Against PanSt3R, Déjà View + ResDBA has lower Chamfer on 19 / 20 and higher AUC@3 on 20 / 20; LoopMap raw on 20 / 20 and 20 / 20.
+- **O3 holds.** PanSt3R's mIoU is higher on 19 / 20 (+0.102, sd 0.077), PQ things +0.075 (15 / 20), class-agnostic PQ things +0.047 (13 / 20); class-agnostic AP is ours by +0.011 (14 / 20). **Breakdown (read-only, `runs/e152o/breakdown.json`):** our labels name 79 % of true *monitor* pixels *tv* (PanSt3R 0 %) and leave 26 % of true *floor* not *floor* (PanSt3R 5 %). The rule fixed in the plan: dropping the 8 scenes where either share differs by more than 0.3 leaves the mIoU gap at +0.088 on the other 12 (all: +0.102), PQ things +0.062: **the gap is not explained by tv / floor**; it is wider naming (PanSt3R trained on these 100 classes) and the agnostic PQ gap says part of it is segments too.
+- **O4 holds by the letter, not beyond the spread.** Gemini's size + distance: Déjà View + ResDBA - PanSt3R +3.6 (sd 18.3), 11 scenes up, 9 down; LoopMap raw +2.6 (13 / 7). Count -7.8 (6 / 13), overall -0.2 (12 / 8). **Answer to Part B: no.** A 5-8x better Chamfer and AUC@3 does not become a clear spatial-QA lead, because a size or distance question about a class an arm misnames or misses scores 0, and PanSt3R names more of the asked classes. The exact rule reader agrees (overall +0.7 for Déjà View + ResDBA, 11 / 9).
+- **Side diagnostic (not pre-registered, after seeing the table):** PanSt3R's point maps hold a few points far outside the room; dropping points farther than 10x the 90th-percentile radius from the median (0.0009 % on 27dd4da69e, none on most scenes; no point of arms 1-4 on any scene) takes PanSt3R's val Chamfer to 5.40 cm mean / 2.43 median, still above every arm of ours (`experiments/scripts/e152o_far_points.py`, `runs/e152o/far_points_scannetpp.json`). The table keeps the protocol's number.
+- **Figure** `experiments/figures/e152o_scannetpp_val.png` (looked at): f3d64c30f8 by the plan's median rule; walls and chairs are alike across rows, PanSt3R's points spread off the side walls, and no predicted row names the floor in this room. `.ply` clouds only for this scene (`runs/e152n/ply/f3d64c30f8__*`).
+- Val was read once here, after the reads listed in the plan; nothing was changed after reading it. Test unread.
+
+## E152p: result -> on Hypersim val the decoupled arms keep the geometry lead (11 / 11) and edge PanSt3R v2 on labels (mIoU +0.023, 8 / 11); PanSt3R's points carry far outliers (71.6 cm Chamfer, 16.3 without them); P1, P3, P4, P5 hold, P2's LoopMap half refuted (21.12.)
+
+- Same run and code as E152o, `--dataset=hypersim`, 11 val scenes; scoring in one command of about 25 min. Déjà View and SAM 3 (NYU40) reproduce their caches (log-depth 0; masks 100 % / >= 99.999 %). **LoopMap's cache does not:** `loopmap768` on Hypersim was written by E102af from Hypersim's original 1024 x 768 frames, while this runner feeds the 504 x 378 views upsampled; re-running changes log-depth by 0.3-4.7 % (median per scene). The runner keeps the cache, which the plan named, so **Table 2's LoopMap rows score E102af's predictions from the original frames** (sharper input than Déjà View and PanSt3R get) and its time is the re-run's (27.0 s, 8.20 GB). PanSt3R ran twice (NYU40 and top-100 prompts, 14 s, 6.31 GB). The truth row scores 1 (asserted). `runs/e152p/score/val/`, `runs/e152p/table1_val.json`.
+- **Table 2, Hypersim val (11 scenes), means** (PQ stuff over 10 scenes, ai_003_010 has none evaluated; reader size over 10, distance over 8, scenes without such questions left out as E130a):
+
+  | arm | Chamfer (cm) | AUC@3 | AUC@30 | PQ | PQ th | PQ st | mIoU | agn. PQ th | agn. AP | exact reader count / size / dist / overall | s | GB |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | 0 truth | 0.00 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 100 / 100 / 100 / 100 | | |
+  | 1 Déjà View raw | 5.10 | 0.963 | 0.996 | 0.339 | 0.256 | 0.684 | **0.386** | 0.329 | 0.187 | **41.1** / 57.0 / 26.8 / **40.3** | 34.3 | 3.59 |
+  | 2 Déjà View + ResDBA | **3.94** | 0.988 | 0.999 | 0.338 | 0.253 | 0.684 | **0.386** | 0.334 | 0.189 | 36.5 / 55.4 / **30.4** / 39.0 | 44.5 | 4.53 |
+  | 3 LoopMap raw | 6.19 | 0.988 | 0.999 | 0.340 | 0.256 | 0.684 | 0.385 | 0.331 | 0.193 | 38.8 / 53.3 / 21.5 / 37.1 | 59.3 | 8.20 |
+  | 4 LoopMap + ResDBA | 4.05 | 0.988 | 0.999 | **0.347** | **0.266** | 0.684 | 0.385 | **0.340** | **0.195** | 40.5 / **57.5** / 25.9 / 40.2 | 68.2 | 8.20 |
+  | 5 PanSt3R v2, NYU40 | 71.57 | 0.615 | 0.937 | 0.320 | 0.230 | 0.633 | 0.363 | 0.307 | 0.134 | 31.6 / 17.2 / 0.7 / 17.5 | **14.3** | 6.31 |
+  | 5b PanSt3R v2, top-100 -> NYU40 | 71.57 | 0.615 | 0.937 | 0.312 | 0.219 | 0.633 | 0.361 | 0.277 | 0.092 | 27.1 / 15.7 / 0.4 / 15.4 | 14.1 | 6.31 |
+
+  Median Chamfer: 3.97 / 3.46 / 3.91 / 3.51 cm for arms 1-4. SAM 3 with 39 NYU40 prompts takes 16.6 s (top-100: 38.7 s).
+- **P1 holds.** Déjà View + ResDBA, LoopMap raw and LoopMap + ResDBA beat PanSt3R on Chamfer and AUC@3 on 11 / 11 each.
+- **P2: the Déjà View half holds, the LoopMap half is refuted.** ResDBA lowers Déjà View's Chamfer on 9 / 11 (-1.17 cm, sd 2.48; AUC@3 up on 11 / 11). On LoopMap it lowers mean Chamfer by 2.14 cm (sd 6.44, 8 / 11 down), mostly on ai_005_005 where raw LoopMap fails (28.9 -> 7.5 cm); 8 / 11 is just under the plan's 15 / 20 share, but a 2 cm mean gain is not "flat", so the boundary seen on ScanNet++ (where LoopMap's poses are near-saturated) does not carry to Hypersim, where raw LoopMap's mean is worse than raw Déjà View's (6.19 vs 5.10 cm) because of that scene, though it is lower on 7 / 11.
+- **P3 holds.** Ours (Déjà View + ResDBA) is at or above PanSt3R (NYU40) on mIoU, +0.023 (sd 0.049, 8 / 11), and PQ things, +0.023 (8 / 11). Out of its domain PanSt3R's naming lead from ScanNet++ is gone, as in E144a (0.404 vs 0.372 pooled).
+- **P4 holds.** Class-agnostic PQ things differs by 0.028 (ours 0.334, PanSt3R 0.307; bar 0.05); class-agnostic AP 0.189 vs 0.134 (9 / 11).
+- **P5 holds, barely.** The top-100 prompts mapped by ScanNet's table (88 of 100 classes listed, 12 -> *otherprop*) give mIoU 0.361 vs 0.363 (5 up / 6 down): the taxonomy costs almost no mIoU; it costs agnostic PQ (-0.029) and AP (-0.042), i.e. PanSt3R keeps fewer objects when prompted with classes that are not Hypersim's.
+- **PanSt3R's geometry on Hypersim (explains E144a's unexplained 71.7 cm):** its point maps reach about 800x the room's 90th-percentile radius (16 m room, 1500-unit extent), from at most 0.0045 % of its points; the least-squares Sim(3) follows them. On ai_003_010, 19 of 20 views each fit the truth to 3-23 cm median by their own Sim(3) (one view 1.7 m). Diagnostic as in E152o (not pre-registered): dropping those points gives PanSt3R 16.3 cm mean / 11.0 median, still worse than every arm on 11 / 11; arms 1-4 lose no point. The exact reader's distance score (0.7) shows what the outliers do to its boxes. `runs/e152o/far_points_hypersim.json`.
+- **Figure** `experiments/figures/e152p_hypersim_ood.png` (looked at): the presentation bedroom ai_006_007 (Hypersim **dev**, run for the figure only, not in Table 2); PanSt3R's floor and left wall break into ray-like streaks (27.1 cm there), and every predicted row scatters the bed's points into the room. `.ply` clouds for this scene only (`runs/e152p/ply/`).
+- Val read once after the plan; test unread; $0.00 API.
+
+## E152o-p: verdict (21.12.)
+
+- **Decoupled vs monolithic, in domain (ScanNet++ val, 20):** our arms win geometry decisively (Chamfer 1.23-1.73 vs 9.58 cm mean, 1.16-1.51 vs 2.57 median; AUC@3 0.95-0.96 vs 0.49; 19-20 / 20 scenes) and lose labels decisively (mIoU 0.28 vs 0.38, 19 / 20). PanSt3R is 5-6x faster (13 s vs 67-88 s, SAM 3 alone 39 s) and trained on ScanNet++ train.
+- **Out of domain (Hypersim val, 11):** our arms keep the geometry lead (11 / 11) and edge PanSt3R on labels (mIoU +0.023, PQ things +0.023, agnostic AP +0.055; inside the spread for mIoU and PQ). The ScanNet++ label gap is a domain effect.
+- **ResDBA's regime:** it pays where the backbone's poses are weak (Déjà View: AUC@3 +0.125 on ScanNet++, Chamfer better on 17 / 20 and 9 / 11) and costs on LoopMap when LoopMap is already good (ScanNet++, +0.16 cm, 16 / 20 worse); on Hypersim it rescues LoopMap's failures (ai_005_005). Raw LoopMap is the best ScanNet++ geometry and the worst Hypersim mean of our arms; the two ResDBA arms are good on both (Déjà View 1.73 and 3.94 cm, LoopMap 1.39 and 4.05 cm).
+- **Frontier reader:** better geometry does not become better spatial QA for Gemini Helium on ScanNet++ (size + distance +3.6, sd 18; overall -0.2): naming dominates the answers. On Hypersim only the rule reader was run: PanSt3R reads 17.5 overall against our 37-40, its distances near 0 (0.7).
+- **Caveats:** both val splits were read before (plan); LoopMap's training data is unnamed; Hypersim's LoopMap rows use E102af's original-frame predictions; PanSt3R's Chamfer is dominated by a handful of far points under the protocol's Sim(3) (diagnostic: still worst without them).

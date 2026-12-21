@@ -612,8 +612,8 @@ def seconds_of(arm: str, scene: str, row: dict, data: Data) -> dict[str, float]:
 
 
 def contrast(a: np.ndarray, b: np.ndarray) -> dict:
-    """Mean, sd, scenes up / down of a - b."""
-    d = a - b
+    """Mean, sd, scenes up / down of a - b, over scenes where both have a value."""
+    d = (a - b)[np.isfinite(a - b)]
     return {
         "mean": float(d.mean()),
         "sd": float(d.std(ddof=1)),
@@ -636,7 +636,7 @@ CONTRASTS = (
 
 
 def table(scenes: list[str], split: str, data: Data) -> dict:
-    """Means per arm, medians of time, max of peak GB, the contrasts; printed."""
+    """Means per arm (over scenes that have the value), medians of time, peak GB."""
     rows = {
         s: json.loads((data.out / "score" / split / f"{s}.json").read_text())["arms"]
         for s in scenes
@@ -656,7 +656,9 @@ def table(scenes: list[str], split: str, data: Data) -> dict:
         "dataset": data.name,
         "split": split,
         "scenes": scenes,
-        "means": {a: {k: float(v.mean()) for k, v in per[a].items()} for a in arms},
+        "means": {
+            a: {k: float(np.nanmean(v)) for k, v in per[a].items()} for a in arms
+        },
         "time": {
             a: {
                 k: float(np.median([t[k] for t in ts])) for k in ts[0] if k != "peak_gb"

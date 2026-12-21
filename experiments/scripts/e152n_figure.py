@@ -20,6 +20,7 @@ the room height removed so the ceiling does not hide the room.
 
 import json
 import sys
+import textwrap
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -49,8 +50,13 @@ ROWS = {
     "3 loopmap raw": "LoopMap raw",
 }
 LOOK = {
-    "e152o": "",
-    "e152p": "",
+    "e152o": "Look at: the side walls (PanSt3R's points spread off them), the chairs"
+    " round the table (green = chair in every row) and the floor, gray or wall-coloured"
+    " in every predicted row: no method names it floor here (truth: olive).",
+    "e152p": "Look at: PanSt3R's floor and left wall, which break into ray-like streaks"
+    " (Chamfer 27 cm), against the straight walls of the other rows; the bed's points"
+    " (gold) scattered into the room in every predicted row; the close-up sits inside"
+    " the bed, where the truth is one gold surface.",
 }
 
 
@@ -131,10 +137,10 @@ def caption(which: str, scene: str) -> str:
             " truth and PanSt3R: monitor)."
         )
     where = (
-        f"{which.upper()}, ScanNet++ val scene {scene} (debug figure; chosen by the"
+        f"E{which[1:]}, ScanNet++ val scene {scene} (debug figure; chosen by the"
         " pre-registered rule: median Chamfer gap PanSt3R - Déjà View + ResDBA)"
         if which == "e152o"
-        else f"{which.upper()}, Hypersim bedroom {scene} (presentation scene; a dev"
+        else f"E{which[1:]}, Hypersim bedroom {scene} (presentation scene; a dev"
         " scene, not in Table 2's val numbers)"
     )
     return (
@@ -198,7 +204,10 @@ def main() -> None:
                 f"\nPQ things {s['pq_th']:.3f}, mIoU {s['miou']:.3f}"
             )
         axes[r, 0].set_ylabel(text, fontsize=9)
-    fig.suptitle(caption(which, scene), fontsize=11)
+    text = "\n".join(
+        textwrap.fill(line, 190) for line in caption(which, scene).split("\n")
+    )
+    fig.suptitle(text, fontsize=11)
     fig.tight_layout()
     names = {"e152n": "e152n_table1_comparison", "e152o": "e152o_scannetpp_val"}
     out = FIGURES / f"{names.get(which, 'e152p_hypersim_ood')}.png"
