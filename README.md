@@ -28,6 +28,61 @@ Noise floor 0.036 cm (E40).
 In the current energy the segments only switch off part of the cross-view term (E8a-E8c);
 `experiments/LOG.md` holds every setting we kept and why.
 
+### One frozen pipeline against PanSt3R v2 (E152o-p)
+
+Our decoupled pipeline: a frozen backbone (Déjà View or LoopMap), optionally refined by
+[ResDBA v2](https://github.com/peter-hofinger/resdba) (774fa91), then SAM 3 masks
+linked across views. We compare it with PanSt3R v2, one network that predicts both
+points and panoptic labels. All arms get the same 20 views, the same alignment (one
+Sim(3) per scene) and the same scorer. Means over scenes. Chamfer in cm, lower is
+better; AUC@3 is pose accuracy. Spatial QA is Gemini Helium (MRA, 0-100) answering
+count, size and distance questions from each arm's object list. The true list scores
+99.8; 120 calls cost $1.05. `experiments/scripts/e152n_table1.py`, LOG E152o and E152p.
+
+**Table 1, ScanNet++ val, 20 scenes, PanSt3R's training domain†‡**
+
+| | Chamfer | AUC@3 | mIoU | PQ things | spatial QA | s / scene |
+|---|---|---|---|---|---|---|
+| Déjà View | 1.94 | 0.825 | 0.283 | 0.232 | 34.4 | 62 |
+| Déjà View + ResDBA | 1.73 | 0.950 | 0.281 | 0.232 | 36.0 | 67 |
+| LoopMap | **1.23** | **0.963** | 0.282 | 0.240 | 35.3 | 81 |
+| LoopMap + ResDBA | 1.39 | 0.954 | 0.283 | 0.232 | 35.3 | 88 |
+| PanSt3R v2 | 9.58 (5.40\*) | 0.490 | **0.383** | **0.307** | **36.2** | **13** |
+
+**Table 2, Hypersim val, 11 scenes, outside PanSt3R's training data‡**
+
+| | Chamfer | AUC@3 | mIoU | PQ things | class-agnostic PQ things | s / scene |
+|---|---|---|---|---|---|---|
+| Déjà View | 5.10 | 0.963 | 0.386 | 0.256 | 0.329 | 33 |
+| Déjà View + ResDBA | **3.94** | 0.988 | 0.386 | 0.253 | 0.334 | 42 |
+| LoopMap | 7.59 | 0.987 | 0.386 | 0.256 | 0.336 | 58 |
+| LoopMap + ResDBA | 4.33 | **0.989** | **0.387** | **0.258** | **0.345** | 67 |
+| PanSt3R v2 | 71.6 (16.3\*) | 0.615 | 0.363 | 0.230 | 0.307 | **14** |
+
+- **Geometry:** every arm of ours beats PanSt3R on Chamfer and AUC@3 on at least 19 of
+  20 and on 11 of 11 scenes.
+- **Labels:** PanSt3R names better in its training domain (mIoU +0.10, ahead on 19 of 20
+  scenes). Outside it, ours is ahead, though within the scene spread (+0.023, 8 of 11).
+- **ResDBA:** it helps Déjà View on both datasets. It hurts LoopMap on ScanNet++, where
+  LoopMap's poses are already good (+0.16 cm, worse on 16 of 20 scenes). On Hypersim it
+  rescues two scenes where raw LoopMap fails.
+- **Spatial QA:** better geometry barely changes Gemini's answers. Against PanSt3R
+  (median Chamfer 1.51 vs 2.57 cm), Déjà View + ResDBA scores +3.6 on size and distance
+  (sd 18, 11 scenes up, 9 down) and ties overall (−0.2). A misnamed object costs the
+  whole answer.
+
+\* Diagnostic, not pre-registered: drop every point farther from the cloud's median
+than 10× its 90th-percentile radius, then score again with the same protocol. At most
+0.0045 % of PanSt3R's points are dropped, and the least-squares Sim(3) had followed them.
+Our arms lose no point under the same rule. Medians: PanSt3R 2.43 cm on ScanNet++ and
+11.0 on Hypersim. The protocol number is the one outside the parentheses.
+† PanSt3R v2 is trained on ScanNet++ train (val scenes held out). Déjà View's training mix
+is 3.96 % ScanNet++ and 0.69 % Hypersim; LoopMap's training data is not disclosed.
+‡ Neither val split is blind: E128 (ResDBA's geometry) and E144a (PanSt3R's labels) read
+them before. The plan and predictions were committed before scoring, and nothing was
+tuned after; `test` is unread. All arms run from the same 504 px views; for LoopMap
+these are upsampled to 768 px.
+
 ## Reproduce
 
 Needs an RTX 3080-class GPU and access to the gated `facebook/sam3` weights
@@ -80,6 +135,16 @@ Each `.npz` holds `images` (N, H, W, 3), `intrinsics` (N, 3, 3) and `cam_to_worl
 OpenCV camera, same world frame as the laser-scan mesh). Load it with
 `src.loaders.Views.load(path)`.
 
+Our ScanNet++ scenes come from its `nvs_sem_val` split (`configs/scannetpp.yaml`). Déjà
+View's training mix holds both our evaluation datasets and two other indoor ones: per epoch,
+ScanNet 6.23 %, ScanNet++ 3.96 %, Replica 0.95 % and Hypersim 0.69 % of its training images
+(its Tab. 7, 29 datasets). For its own ScanNet++ benchmark the paper enforces "a clean
+scene-level split between the training and evaluation data" (Sec. 4.1), but it names neither
+those scenes nor the official split it trained on, and the same holds for Hypersim. Whether
+our `nvs_sem_val` scenes were among its training scenes is therefore unknown: treat every
+ScanNet++ and Hypersim number here as possibly in-distribution for Déjà View, which favours
+it and, through it, every refiner built on it.
+
 ## Data (Hypersim)
 
 Scenes and settings live in `configs/hypersim.yaml`, split into four sets of one camera
@@ -112,8 +177,9 @@ Hypersim's per-pixel maps, so `eval-instances` works unchanged. Notes:
 - Class names are NYU40 (many small objects are `otherprop`).
 - Ground-truth depth of a mirror is the mirror surface; Déjà View partly predicts the
   reflected room there.
-- 0.69% of Déjà View's training data is Hypersim and its scene split is not published,
-  so results on Hypersim may be slightly optimistic.
+- 0.69 % of Déjà View's training data is Hypersim and its scene split is not published,
+  so results on Hypersim may be slightly optimistic (full mix under
+  [Data (ScanNet++)](#data-scannet)).
 
 ## Pipeline
 

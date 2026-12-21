@@ -33,6 +33,7 @@ from src.geometry import Geometry
 from src.loaders import Views
 from src.loaders.ground_truth import GroundTruth
 from src.segmentation.base import ID_STRIDE, NO_INSTANCE, Segmentation
+from src.segmentation.multicut import multicut as solve_multicut
 
 log = logging.getLogger(__name__)
 
@@ -135,13 +136,47 @@ class Associator:
             {m: seg.scores[m] for m in keep},
         )
 
-    def associate(self, seg: Segmentation, geometry: Geometry) -> Segmentation:
-        """Give masks that show the same object one shared id."""
+    def associate(
+        self,
+        seg: Segmentation,
+        geometry: Geometry,
+        overlap: dict[tuple[int, int], float] | None = None,
+        *,
+        multicut: bool = False,
+    ) -> Segmentation:
+        """Give masks that show the same object one shared id.
+
+        `overlap` replaces the reprojection overlaps (E152m's match votes); `multicut`
+        clusters by `src.segmentation.multicut` instead of greedy union.
+        """
         for i, view_ids in enumerate(seg.instance_ids):
             local = np.unique(view_ids[view_ids >= 0]) // ID_STRIDE
             assert np.all(local == i), f"ids in view {i} are not view-local"  # noqa: S101
         seg = self._drop_low(seg)
-        overlap = self.overlaps(seg, geometry)
+        if overlap is None:
+            overlap = self.overlaps(seg, geometry)
+        group = (self._cut if multicut else self._greedy)(seg, overlap)
+        views: dict[int, set[int]] = defaultdict(set)
+        for m, r in group.items():
+            views[r].add(m // ID_STRIDE)
+        roots = {
+            m: r
+            for m, r in group.items()
+            if len(views[r]) > 1 or seg.scores.get(m, 1.0) > self.keep_linked_below
+        }
+        new_id = {r: n for n, r in enumerate(sorted(set(roots.values())))}
+        lookup = np.full(max(seg.classes) + 2, NO_INSTANCE, dtype=np.int32)
+        for m, r in roots.items():
+            lookup[m] = new_id[r]
+        ids = lookup[seg.instance_ids]  # NO_INSTANCE = -1 indexes the last slot
+        return Segmentation(
+            ids, *object_labels(seg, {m: new_id[r] for m, r in roots.items()})
+        )
+
+    def _greedy(
+        self, seg: Segmentation, overlap: dict[tuple[int, int], float]
+    ) -> dict[int, int]:
+        """Mask -> group root by greedy union, strongest link first, one mask a view."""
         pairs = {(min(a, b), max(a, b)) for a, b in overlap}
         edges = sorted(
             (
@@ -166,21 +201,31 @@ class Associator:
             if ra != rb and not views[ra] & views[rb]:
                 parent[rb] = ra
                 views[ra] |= views.pop(rb)
+        return {m: root(m) for m in seg.classes}
 
-        roots = {
-            m: r
-            for m in seg.classes
-            if len(views[r := root(m)]) > 1
-            or seg.scores.get(m, 1.0) > self.keep_linked_below
-        }
-        new_id = {r: n for n, r in enumerate(sorted(set(roots.values())))}
-        lookup = np.full(max(seg.classes) + 2, NO_INSTANCE, dtype=np.int32)
-        for m, r in roots.items():
-            lookup[m] = new_id[r]
-        ids = lookup[seg.instance_ids]  # NO_INSTANCE = -1 indexes the last slot
-        return Segmentation(
-            ids, *object_labels(seg, {m: new_id[r] for m, r in roots.items()})
-        )
+    def _cut(
+        self, seg: Segmentation, overlap: dict[tuple[int, int], float]
+    ) -> dict[int, int]:
+        """Mask -> group by a minimum cost multicut, one mask a view (E152m, Link-C).
+
+        A pair overlapping in both directions gets w = logit(s) - logit(theta), s the
+        smaller direction clipped to [0.01, 0.99] and theta the overlap greedy needs, so
+        an edge alone is joined exactly when greedy would join it; inside a group the
+        weak overlaps now count against it. A pair seen from one side only carries no
+        edge: the other side was not visible enough to judge.
+        """
+        masks = sorted(seg.classes)
+        index = {m: k for k, m in enumerate(masks)}
+        weights: dict[tuple[int, int], float] = {}
+        for (a, b), forward in overlap.items():
+            if a < b and (b, a) in overlap:
+                theta = self._needed(seg.classes.get(a) == seg.classes.get(b))
+                if np.isfinite(theta):
+                    s = float(np.clip(min(forward, overlap[b, a]), 0.01, 0.99))
+                    w = np.log(s / (1 - s)) - np.log(theta / (1 - theta))
+                    weights[index[a], index[b]] = float(w)
+        labels = solve_multicut(len(masks), weights, [m // ID_STRIDE for m in masks])
+        return {m: masks[labels.index(labels[index[m]])] for m in masks}
 
 
 def touch_shares(
@@ -288,6 +333,69 @@ def absorbed_pairs(
         if other and host and share >= need and cubes[a] <= ratio * cubes[b]:
             best[a] = max(best.get(a, (0.0, b)), (share, b))
     return {a: (b, s, cubes[a] / cubes[b]) for a, (s, b) in best.items()}
+
+
+CONTAINED = 0.9  # share of a child's points inside its host's box for `contained_in`
+
+
+def part_tree(
+    seg: Segmentation,
+    geometry: Geometry,
+    side: float,
+    absorb: tuple[float, float],
+    hosts: set[str] | None = None,
+) -> dict[int, tuple[int, str]]:
+    """`absorb_parts`' joins kept as edges: child -> (host, kind) (E152f).
+
+    Every pair `absorbed_pairs` returns stays two objects linked child -> host instead
+    of one. A child has at most `absorb[1]` < 1 times its host's cubes, so the edges
+    form a forest, and joining along all of them is `absorb_parts` (the coarse cut);
+    joining none is the input (the fine cut). The kind is `contained_in` if at least
+    `CONTAINED` of the child's points lie in its host's axis-aligned box grown by one
+    cube side, else `part_of`.
+    """
+    points = geometry.world_points()
+    ok = geometry.depth > 0
+    out = {}
+    for a, (b, _, _) in absorbed_pairs(seg, geometry, side, absorb, hosts).items():
+        child = points[(seg.instance_ids == a) & ok]
+        host = points[(seg.instance_ids == b) & ok]
+        inside = np.all(
+            (child >= host.min(0) - side) & (child <= host.max(0) + side), axis=1
+        )
+        out[a] = (b, "contained_in" if inside.mean() >= CONTAINED else "part_of")
+    return out
+
+
+def coarse(seg: Segmentation, tree: dict[int, tuple[int, str]]) -> Segmentation:
+    """Join every child into its host, transitively: the tree's coarse cut."""
+    return joined(seg, [(b, a) for a, (b, _) in tree.items()])
+
+
+def hierarchy_json(
+    seg: Segmentation, tree: dict[int, tuple[int, str]], points: np.ndarray
+) -> list[dict]:
+    """Every object with its own box and its parent link, as a JSON-ready list."""
+    assert points.shape == (*seg.instance_ids.shape, 3), points.shape  # noqa: S101
+    out = []
+    for i in sorted(seg.classes):
+        mine = points[seg.instance_ids == i]
+        if not len(mine):
+            continue
+        low, high = mine.min(0), mine.max(0)
+        parent, kind = tree.get(i, (None, None))
+        out.append(
+            {
+                "id": i,
+                "name": seg.classes[i],
+                "centre": [round(float(x), 3) for x in (low + high) / 2],
+                "box": [round(float(x), 3) for x in high - low],
+                "pixels": len(mine),
+                "parent": parent,
+                "edge": kind,
+            }
+        )
+    return out
 
 
 def claim_unclaimed(
