@@ -22,8 +22,12 @@ which does not fit next to other jobs on a 10 GB card; it is replaced by PyTorch
 `scaled_dot_product_attention`, the same softmax(q k^T / sqrt(d)) v (dropout is off in
 eval).
 
+Each view's camera-to-world pose is MUSt3R's own, `postprocess(compute_cam=True)`: the
+rigid registration of its local onto its global point map (E152n's pose AUC).
+
 `data/third_party/panst3r/.venv/bin/python experiments/scripts/e144a_panst3r_predict.py
---prompts=<file> [--amp=bf16] <folder> ...` writes runs/e144a_cache/<scene>.npz.
+--prompts=<file> [--amp=bf16] [--out=<dir>] <folder> ...` writes <dir>/<scene>.npz
+(default runs/e144a_cache).
 """
 
 import json
@@ -127,11 +131,22 @@ def predict(
         scores[s["id"]] = float(probs[0, s["query_id"], s["category_id"]])
     assert set(np.unique(ids[ids >= 0]).tolist()) <= set(names), "unnamed segment"
     activation = get_pointmaps_activation(model.must3r_decoder)
-    maps = [postprocess(m[0], pointmaps_activation=activation) for m in out3d]
+    maps = [
+        {
+            k: x[0]
+            for k, x in postprocess(
+                m, pointmaps_activation=activation, compute_cam=True
+            ).items()
+        }
+        for m in out3d
+    ]
     points = np.stack([resized(m["pts3d"].numpy(), (h, w), to_orig) for m in maps])
     conf = np.stack([resized(m["conf"].numpy(), (h, w), to_orig) for m in maps])
     assert np.isfinite(points).all(), "non-finite points"
+    poses = np.stack([m["c2w"].numpy() for m in maps]).astype(np.float64)
+    assert poses.shape == (v, 4, 4) and np.isfinite(poses).all(), poses.shape
     return {
+        "cam_to_world": poses,
         "ids": ids,
         "names": names,
         "scores": scores,
@@ -148,9 +163,10 @@ def main() -> None:
     model = PanSt3R.from_checkpoint(str(CKPT))
     model.panoptic_decoder.text_encoder.change_mode(fixed_vocab=False)
     model = model.eval().cuda()
-    CACHE.mkdir(parents=True, exist_ok=True)
+    cache = Path(flags.get("out", CACHE))
+    cache.mkdir(parents=True, exist_ok=True)
     for folder in (Path(a) for a in sys.argv[1:] if not a.startswith("--")):
-        path = CACHE / f"{folder.name}.npz"
+        path = cache / f"{folder.name}.npz"
         if path.exists():
             continue
         with np.load(folder / f"{STEM}.npz") as f:
@@ -170,12 +186,15 @@ def main() -> None:
             scores=np.array([got["scores"][i] for i in ids], np.float32),
             points=got["points"].astype(np.float32),
             conf=got["conf"].astype(np.float32),
+            cam_to_world=got["cam_to_world"].astype(np.float32),
             meta=json.dumps({
                 "seconds": seconds,
                 "peak_gb": torch.cuda.max_memory_allocated() / 1e9,
                 "prompts": flags["prompts"],
                 "checkpoint": CKPT.name,
                 "amp": flags.get("amp", False),
+                "torch": torch.__version__,
+                "gpu": torch.cuda.get_device_name(),
             }),
         )  # fmt: skip
         print(f"{folder.name}: {len(ids)} segments, {seconds:.1f} s", flush=True)
