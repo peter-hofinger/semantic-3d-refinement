@@ -13943,3 +13943,31 @@ Roadmap: `docs/research/joint_3d_panoptic/09_FRONTIER_PORTFOLIO_AND_REVISED_ROAD
   2. On ScanNet++ val, *vlm* finds more of the objects outside top100 than *top100* does, pooled and in more than half of the scenes that have such objects. Refuted otherwise.
 - **Decision rule:** if 1 holds, a VLM list is the candidate for unseen domains, and top100 stays for indoor scenes unless *vlm* or *top100+vlm* also beats it on ScanNet++ val in object recall without losing precision. If 1 fails, top100's successor is not this VLM; Nano Banana 3 (paid API) is then the one follow-up that tells a weak VLM from a weak idea. This reads mask finding only, not naming.
 - **Cost, not started:** SAM 3 about 50 s a scene at 100 prompts on the 3080 (ScanNet++ train prep), roughly 150 scene-arms, so 2 to 3 h. The VLM needs about 20 GB (E28) and so the cluster: 11-30 s a scene over 49 scenes, after downloading its weights again (no longer on the scratch disk).
+
+## E140a: result -> the VLM's list per scene closes 90 % of top100's recall gap on KITTI-360; on ScanNet++ val it finds more outside top100 but not more in total, at about half the precision; both predictions hold, top100 stays indoors (issue #140, 22.12.)
+
+- **Filter on, by the dev rule** (ScanNet++ dev, 5 scenes): *vlm* -> *vlm-filtered* precision 0.183 -> 0.200, object recall 221 -> 220 of 244 (-0.004, allowed 0.01). Every VLM arm below is filtered; KITTI-360 took the choice unchanged.
+- **Pooled scores** (object recall: a mask of IoU >= 0.5 in at least one view; precision, names and masks: means over scenes):
+
+  | split | arm | object recall | in top100 | outside top100 | recall, scene IoU | stuff, pixel recall | precision | names | masks |
+  |---|---|---|---|---|---|---|---|---|---|
+  | KITTI-360 (24) | top100 | 84 / 523 = 0.161 | 10 / 14 | 74 / 509 | 16 / 523 | 0.019 | 0.026 | 100 | 979 |
+  | | vlm | 369 / 523 = 0.706 | 8 / 14 | 361 / 509 | 101 / 523 | 0.790 | 0.076 | 56 | 2322 |
+  | | top100+vlm | 369 / 523 = 0.706 | 10 / 14 | 359 / 509 | 106 / 523 | 0.794 | 0.074 | 153 | 2429 |
+  | | own | 401 / 523 = 0.767 | 4 / 14 | 397 / 509 | 135 / 523 | 0.842 | 0.153 | 18 | 1067 |
+  | ScanNet++ val (20) | top100 | 1177 / 1394 = 0.844 | 827 / 926 | 350 / 468 | 648 / 1394 | 0.670 | 0.249 | 100 | 1479 |
+  | | vlm | 1163 / 1394 = 0.834 | 776 / 926 | 387 / 468 | 559 / 1394 | 0.561 | 0.136 | 92 | 2619 |
+  | | top100+vlm | 1176 / 1394 = 0.844 | 783 / 926 | 393 / 468 | 573 / 1394 | 0.597 | 0.124 | 161 | 2863 |
+  | | own | 1213 / 1394 = 0.870 | 826 / 926 | 387 / 468 | 655 / 1394 | 0.620 | 0.292 | 42 | 1292 |
+
+- **Prediction 1 holds:** on KITTI-360 *vlm* closes (369 - 84) / (401 - 84) = 90 % of the gap between *top100* and *own* (needed: half, 243 objects). It beats *top100* in 24 of 24 scenes; country 34 / 45 (top100 8, own 34), town 335 / 478 (top100 76, own 367).
+- **Prediction 2 holds:** on ScanNet++ val *vlm* finds 387 of the 468 objects outside top100, *top100* 350; more in 12 of 20 scenes, equal in 6, fewer in 2.
+- **Total recall indoors is not better:** *vlm* finds 14 objects fewer than *top100*, *top100+vlm* one fewer. By scene *vlm* is ahead in 13, equal in 3, behind in 4; two scenes make the deficit: 578511c8a9 (130 -> 80) and c4c04e6d6c (75 -> 65). Over the other 18 *vlm* leads 1018 to 972 (split made after seeing the result, so a description, not a test).
+- **Cause, tested on those two scenes:** the VLM also names the whole place. "workstation" owns 45 % of the pixels of 578511c8a9, "classroom" 37 % of c4c04e6d6c; a pixel has one owner, the highest score, so such a mask swallows the objects in it, and adding prompts can lose objects. SAM 3 rerun without these names (`without`): 80 -> 130 of 141 without "office" and "workstation", 65 -> 74 of 76 without "classroom", top100's 130 and 75 again. Precision falls there (0.127 -> 0.090, 0.177 -> 0.127), so the names do not explain the low precision.
+- **The filter stays as it is:** the plan's words do not cover places, and these were found on val; adding them now would be tuning on val. A rule for place names needs a fresh split.
+- **What the recall hides:** precision is below *top100*'s in 20 of 20 val scenes and about half of it on average. On linked objects with IoU over all views, *vlm* is behind indoors (559 vs 648) and ahead on KITTI-360 (101 vs 16, own 135). On KITTI-360 it triples *top100*'s precision but reaches half of *own*'s.
+- **Checks:** GT against itself gives recall and precision 1.000 (4 scenes); *own* reproduces E45a's 401 / 523; *top100* rerun on 5942004064 equals its cached masks bit for bit; the lists of kitchen and office equal E28's.
+- **Cost:** VLM list 30 s a scene (median of 49, RTX 5090, 19.5 GB). SAM 3 on the RTX 3080, median of 44 scenes with two jobs sharing the GPU: *vlm* 59 s, *top100+vlm* 122 s, 3.1 GB.
+- **Decision, by the plan's rule:** a VLM list per scene is the candidate for domains top100 was not made for; top100 stays the list for indoor scenes, since neither VLM arm beats it there in object recall and both lose precision. Nano Banana 3, planned only if prediction 1 failed, is not needed for this question. Limits: one outdoor dataset with two drives, one VLM, mask finding only (no naming), and nothing here measures the effect on geometry. ScanNet++ test unread.
+- **Figure** `experiments/figures/e140a_prompt_lists.jpg` (looked at): recall and precision per split, then one view of each group's median scene and of the worst val scene, with the masks that find an object. In 578511c8a9 the desks and chairs that top100 finds are missing under both VLM lists (7 of 32 in this view, top100 23). The median val scene's view is cluttered and every list finds at most 2 of 22 there.
+- **Run:** `experiments/scripts/e140a_prompt_lists.py`: `segment` and `score` at fc1ed67, `report` and `without` at this entry's commit; output in `experiments/results/e140a_report.txt`.

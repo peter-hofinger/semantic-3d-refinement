@@ -6,7 +6,7 @@ from experiments.scripts.e140a_prompt_lists import (
     drawn,
     found,
     is_thing,
-    middle,
+    ordered,
     summary,
 )
 from src.loaders.ground_truth import NO_MESH, STUFF_BASE
@@ -60,7 +60,7 @@ def test_summary_pools_objects_over_scenes() -> None:
     assert got["things, scene IoU"] == (0, 4)
 
 
-def test_middle_picks_the_scene_with_the_median_gain() -> None:
+def test_scenes_are_ordered_by_their_gain_over_top100() -> None:
     def scene(hits: int) -> dict:
         row = {"thing": True, "in top100": False}
         return {"rows": [row | {"view IoU": float(k < hits)} for k in range(4)]}
@@ -69,7 +69,7 @@ def test_middle_picks_the_scene_with_the_median_gain() -> None:
         "top100": {"a": scene(1), "b": scene(0), "c": scene(2)},
         CHOSEN: {"a": scene(3), "b": scene(4), "c": scene(2)},
     }
-    assert middle(arms) == "a"
+    assert ordered(arms) == ["c", "a", "b"]
 
 
 def test_only_found_things_are_drawn() -> None:

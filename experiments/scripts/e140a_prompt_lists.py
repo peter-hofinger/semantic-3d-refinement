@@ -13,11 +13,13 @@ over all views at once.
 
 `... segment --arm=<arm> <folder> ...` runs SAM 3 and caches its masks next to the views;
 `... score --arms=<a,b,...> [--workers=<n>] --out=<dir> <folder> ...` scores the caches;
+`... without --names=<a,b> <folder>` reruns the VLM's list without these names, uncached;
 `... report <score dir> ...` pools and draws them, with masks from `data/processed`
 (`uv run python -m experiments.scripts.e140a_prompt_lists`). The VLM's lists come from
 `vlm-vocabulary --checkpoint Qwen/Qwen3.8-27B --max-new-tokens 64` (E28).
 """
 
+import colorsys
 import json
 import multiprocessing
 import sys
@@ -235,6 +237,29 @@ def summary(scenes: dict[str, dict]) -> dict:
     }
 
 
+def without(folder: Path, names: set[str]) -> None:
+    """Print what the VLM's list finds in one scene, with and without these names."""
+    full = prompts(folder, CHOSEN)
+    assert names <= set(full), names - set(full)
+    segmenter = Sam3ImageSegmenter(threshold=0.3)
+    segmenter.prompts = tuple(n for n in full if n not in names)
+    gt = GroundTruth.load(folder / f"gt_{stem(folder)}.npz")
+    least = MIN_AREA * gt.instance_ids[0].size
+    for label, seg in (
+        ("full", Segmentation.load(masks_path(folder, CHOSEN))),
+        ("without", segmenter.segment(Views.load(folder / f"{stem(folder)}.npz"))),
+    ):
+        hits = [
+            iou >= IOU_MATCH
+            for i, (largest, iou) in found(gt.instance_ids, seg.instance_ids).items()
+            if largest >= least and is_thing(i, gt.classes[i])
+        ]
+        print(
+            f"{folder.name} {label} {sorted(names)}: {sum(hits)} / {len(hits)} things, "
+            f"{len(seg.classes)} masks, precision {score(gt, seg).precision:.3f}"
+        )
+
+
 def run(folders: list[Path], arms: list[str], out: Path, workers: int) -> None:
     """Score every arm on every scene into out/e140a.json and print the pooled rows."""
     out.mkdir(parents=True, exist_ok=True)
@@ -281,15 +306,14 @@ def thing_recall(scene: dict, *, outside: bool = False) -> tuple[int, int]:
     return recall([r for r in rows if not (outside and r["in top100"])])
 
 
-def middle(arms: dict[str, dict[str, dict]]) -> str:
-    """The scene whose gain in recall, VLM's list over top100, is the median one."""
+def ordered(arms: dict[str, dict[str, dict]]) -> list[str]:
+    """The scenes by their gain in recall, VLM's list over top100, lowest first."""
 
     def gain(name: str) -> float:
         (a, n), (b, _) = (thing_recall(arms[k][name]) for k in ("top100", CHOSEN))
         return (b - a) / max(n, 1)
 
-    order = sorted(arms[CHOSEN], key=lambda name: (gain(name), name))
-    return order[len(order) // 2]
+    return sorted(arms[CHOSEN], key=lambda name: (gain(name), name))
 
 
 def drawn(
@@ -303,8 +327,8 @@ def drawn(
     hits = 0
     for i, row in zip(g.tolist(), iou, strict=True):
         if i in things and row.max() >= IOU_MATCH:
-            colour = np.random.default_rng(i).uniform(0, 1, 3)
-            colour = 255 * (colour - colour.min()) / np.ptp(colour)
+            hue = sorted(things).index(i) * 0.618 % 1  # golden steps keep hues apart
+            colour = 255 * np.array(colorsys.hsv_to_rgb(hue, 1, 0.95))
             here = mask == p[row.argmax()]
             out[here] = 0.4 * image[here] + 0.6 * colour
             hits += 1
@@ -334,8 +358,14 @@ def report(runs: list[Path], out: Path) -> None:
 
     shown = [g for g in GROUPS if g != "ScanNet++ dev" and set(groups[g]) >= SHOWN]
     assert shown, "no group has every arm"
-    fig = plt.figure(figsize=(17, 3.6 + 2.9 * len(shown)), layout="constrained")
-    top, bottom = fig.subfigures(2, 1, height_ratios=[3.4, 2.9 * len(shown)])
+    orders = {g: ordered(groups[g]) for g in shown}
+    rows = [(g, "median", o[len(o) // 2]) for g, o in orders.items()]
+    if "ScanNet++ val" in orders:
+        rows.append(("ScanNet++ val", "worst", orders["ScanNet++ val"][0]))
+    # inches per row: a KITTI-360 view is 2.7 times as wide as high, a ScanNet++ one 1.5
+    tall = [1.7 if g.startswith("KITTI") else 2.6 for g, _, _ in rows]
+    fig = plt.figure(figsize=(17, 3.8 + sum(tall)), layout="constrained")
+    top, bottom = fig.subfigures(2, 1, height_ratios=[3.4, 0.4 + sum(tall)])
     labels = [a for a in LABELS if a in SHOWN]
     for ax, (title, key) in zip(
         top.subplots(1, 2),
@@ -356,9 +386,10 @@ def report(runs: list[Path], out: Path) -> None:
         ax.set_title(title, fontsize=11)
         ax.spines[["top", "right"]].set_visible(False)
     top.axes[1].legend(frameon=False, fontsize=9)
-    axes = bottom.subplots(len(shown), 1 + len(labels), squeeze=False)
-    for line, group in zip(axes, shown, strict=True):
-        name = middle(groups[group])
+    axes = bottom.subplots(
+        len(rows), 1 + len(labels), squeeze=False, height_ratios=tall
+    )
+    for line, (group, which, name) in zip(axes, rows, strict=True):
         root = "kitti360" if group.startswith("KITTI") else "scannetpp"
         folder = Path("data/processed") / root / name
         gt = GroundTruth.load(folder / f"gt_{stem(folder)}.npz")
@@ -386,15 +417,15 @@ def report(runs: list[Path], out: Path) -> None:
         line[0].text(
             -0.03,
             0.5,
-            f"{group}\n{name[:15]}",
+            f"{group}\n{which}: {name[:10]}",
             rotation=90,
             va="center",
             ha="right",
             transform=line[0].transAxes,
         )
     bottom.suptitle(
-        "The median scene of each group by gain over top100, its view with most "
-        "objects: masks that find an object, in that object's colour",
+        "One view (most objects) of each group's median scene by gain over top100, and of "
+        "the worst: masks that find an object, in that object's colour",
         fontsize=11,
     )
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -403,13 +434,15 @@ def report(runs: list[Path], out: Path) -> None:
 
 
 def main() -> None:
-    """Dispatch `segment`, `score` and `report`."""
+    """Dispatch `segment`, `score`, `without` and `report`."""
     command, *rest = sys.argv[1:]
     options = dict(a[2:].split("=", 1) for a in rest if a.startswith("--"))
     folders = [Path(a) for a in rest if not a.startswith("--")]
     assert folders, "no folders given"
     if command == "segment":
         segment(folders, options["arm"])
+    elif command == "without":
+        without(folders[0], set(options["names"].split(",")))
     elif command == "report":
         report(folders, FIGURE)
     else:
