@@ -1,0 +1,29 @@
+# E158's surface labels and point filter. Every value was chosen on dev scenes (LOG.md:
+# E158d-3b, E158f, E158h) and frozen before val; h is the median footprint of a pixel.
+labels:
+  slack: 0.02         # a view sees a point within this share of the depth
+  edge: 0.05          # relative depth change per pixel that takes a vote down to 1 / e
+  absent: 0.5         # a view without a mask votes this much against things
+  neighbours: 8
+  span: 3.0           # h, the longest edge of the graph
+  length: 2.0         # h, where an edge's weight falls to 1 / e
+  smooth: 0.03        # of the Potts term
+  iterations: 1500    # Chambolle-Pock, at most
+  gap: 1.0e-3         # relative duality gap that ends it
+  data: 0.3           # votes against border when two masks may join
+  object_cost: 5.0
+  least: 500          # pixels of an object over all views
+points:
+  window: 2           # 5 x 5 plane fit
+  passes: 3
+  stride: 2
+  reach: 6.0          # h
+  offset: 1.5         # h
+  bend_deg: 30.0
+  jump: 0.05          # relative depth step
+  conflicts: 2        # views that look through a pixel
+  slack: 0.01         # of the depth
+  least_slack: 2.0    # h
+  support: 0.5        # patch correlation that excuses a conflict
+  patch: 3            # 7 x 7
+  company: 4          # of 8 neighbours
