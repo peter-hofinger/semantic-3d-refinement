@@ -14031,3 +14031,39 @@ Means over rooms, labels and geometry of a row on the same points; in a *filtere
 **Expectations checked.** Right: *full* above E152n on all pairs and scores, at or above E158i's labels, PanSt3R's lead on ScanNet++ and its loss on Hypersim, F@2cm within 1 point under the filter. Wrong: the filter's price in mIoU, planned as .01 to .03, is up to .081, and it drops up to 20 % of the pixels, not 15.
 
 **Figures** (looked at; `e158_surface_figures.py`): `e158i_val_rgb_teaser.webp`, `e158i_val_panoptic_teaser.webp`, `e158i_val_summary_plots.webp`, drawn from this run. The names keep E158i's room choice. The filter clears the bed post but also deletes the bed's curved headboard, and leaves some points in the air. In room 7831862f02 SAM 3 finds the floor almost nowhere (1 % right in E152n); ours gets 36 % right and calls most of the rest *wall*.
+
+## E158l: what the filter costs the labels under four rules of scoring -> most of its price is the pixel rule, but most dropped points were good ones (#158, 23.12.)
+**Why.** The filtered cloud looks cleaner and scores worse. The scorer compares label i with the truth at pixel i and never asks where point i lies (`labeled.py` says so), so a dropped pixel is a miss even if its point hung in the air. E152m met the same effect: pruning rim pixels cost .027 PQ things. And E158i's filtered scores were higher than E158k's (room ai_031_004: mIoU .433, PQ things .285 against .367, .168; 7831862f02: .172, .130 against .152, .075). The reason is the rule: E158i gave every dropped pixel the label of the surviving point drawn there, so it scored a completed label image, not the filtered cloud.
+
+**Setting.** `e158l_protocols.py`, dev only (5 ScanNet++ and 3 Hypersim rooms, 4 geometries), frozen config, nothing chosen, $0.00 API, 17 min. One Sim(3) from all pixels. The rules, each for the full and the filtered cloud:
+- *pixel*: the tables' rule, a dropped pixel is unlabelled.
+- *lookup*: a dropped pixel takes the label of the nearest kept point (E158i's idea).
+- *surface*: every true point takes the label of the nearest predicted point within 5 cm, else none.
+- *strict*: a pixel is right only if its point also lies within 5 cm of the true surface, else a miss and a false positive.
+
+**Predictions, written before the run.** Under half of the dropped pixels are more than 5 cm off; *surface* closes at least half of the filter's PQ-things gap; *strict* leaves the filtered cloud below the full one; ours stays above lifted masks under both. Refuted if ours is at or below lifted masks on a dataset mean of *surface* or *strict*. **All hold.**
+
+mIoU / PQ things / class-agnostic PQ things, means over rooms and geometries:
+
+| | pixel | lookup | surface | strict |
+|---|---|---|---|---|
+| **ScanNet++ dev:** lifted, full | .408 / .405 / .493 | = | .415 / .393 / .482 | .388 / .379 / .459 |
+| lifted, filtered | .374 / .334 / .405 | .401 / .400 / .486 | .427 / .388 / .483 | .361 / .315 / .383 |
+| ours, full | .461 / .454 / .587 | = | .475 / .469 / .617 | .445 / .423 / .546 |
+| ours, filtered | .415 / .376 / .487 | .459 / .450 / .582 | .476 / .455 / .604 | .406 / .355 / .460 |
+| PanSt3R v2, far points cut | .499 / .447 / .488 | = | .460 / .401 / .446 | .404 / .322 / .323 |
+| **Hypersim dev:** lifted, full | .431 / .252 / .376 | = | .395 / .215 / .326 | .337 / .151 / .238 |
+| lifted, filtered | .379 / .185 / .281 | .410 / .244 / .368 | .393 / .208 / .318 | .308 / .111 / .186 |
+| ours, full | .443 / .282 / .437 | = | .426 / .260 / .412 | .342 / .172 / .290 |
+| ours, filtered | .392 / .213 / .336 | .440 / .279 / .433 | .415 / .245 / .393 | .314 / .132 / .227 |
+
+- **The gain over lifted masks does not hang on the rule.** PQ things, ours minus lifted, full clouds, mean +- standard error over rooms: ScanNet++ +.048 +- .023 *pixel*, +.076 +- .026 *surface*, +.044 +- .022 *strict*; Hypersim +.030 +- .012, +.045 +- .012, +.021 +- .006. mIoU agrees except on Hypersim under *strict*, a tie (+.005 +- .017).
+- **Four fifths of the filter's price is the rule.** Under *surface* it costs .014 and .015 PQ things instead of .078 and .069, and the filtered cloud beats the *full* lifted masks (+.063 +- .023 and +.030 +- .007), which it does not under *pixel*. With the same filter on both, ours leads under every rule.
+- **But the filter does not mostly remove points in the air.** It drops 9 % of the pixels. Of those, 9 % (ScanNet++) and 30 % (Hypersim) lie more than 5 cm from the true surface, and 34 % and 56 % more than 2 cm, against 11 % and 37 % of the kept ones. So it is selective, catches 58 % and 37 % of all points beyond 5 cm, and pays with good points at rims and thin things. That is why *strict*, which rewards removing a bad point, still puts the filtered cloud .068 and .041 PQ things below the full one.
+- **The pixel rule favours PanSt3R v2,** whose labels are better than its points. On ScanNet++ dev its PQ things falls from .447 to .322 under *strict*, ours from .454 to .423, and its mIoU lead of .038 turns into a deficit of .041. Five rooms, standard error .07, so this is a hint and not a result.
+- **Rules that ask for the point see geometry.** Ours on ScanNet++ dev under *strict*: PQ things .389 on Déjà View, .422 with EB-ResDBA, .440 on LoopMap.
+- **Pooled mIoU,** as E134a and E144a report it (dev, *pixel*): ScanNet++ lifted .388 to .396, ours .410 to .419, PanSt3R .508 (E144a's number exactly), the naming probe .402 (E136d); Hypersim lifted .372 to .374, ours .375 to .386, the probe .465 (E136a).
+- **Checks.** Under *pixel* the lifted rows repeat E158k's stored dev scores exactly and ours within .0003, except in 2 of 32 pairs (.006 and .016 in one score). That is the GPU solve, which is not bitwise reproducible: three runs of the worse pair, the bedroom on Déjà View + EB-ResDBA, give 41, 40 and 40 objects and class-agnostic PQ .403, .387 and .387, with at most .3 % of the pixels changed. "Beyond 5 cm" is measured after one Sim(3), so it also counts surfaces that drifted, not only flying points.
+- **Decision.** The tables keep the pixel rule, which is the team's, and say what it does to the filtered rows. A 3D-aware column on val would change the evaluation and read val again, so it is left to the team.
+
+**Figure** (looked at): `e158l_protocols.webp`, PQ of things under three rules.
