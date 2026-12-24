@@ -16,6 +16,7 @@ from src.segmentation.associate import (
     absorbed_pairs,
     claim_unclaimed,
     coarse,
+    covisible_graph,
     hierarchy_json,
     merge_touching,
     part_tree,
@@ -231,6 +232,41 @@ def test_torch_overlaps_match_the_numpy_reprojection(
     assert got.keys() == expected.keys()
     for key, share in expected.items():
         assert got[key] == pytest.approx(share, rel=1e-12)
+
+
+def test_linking_over_the_covisibility_graph_skips_only_pairs_outside_it() -> None:
+    """With enough neighbours nothing changes; with fewer, view pairs are left out."""
+    seg, geometry = random_scene(1, num=6)
+    every = Associator(min_visible=5, device="cpu").overlaps(seg, geometry)
+    near = Associator(min_visible=5, device="cpu", neighbours=5)
+    assert near.overlaps(seg, geometry) == every
+    few = Associator(min_visible=5, device="cpu", neighbours=2).overlaps(seg, geometry)
+    pairs = {(a // ID_STRIDE, b // ID_STRIDE) for a, b in few}
+    assert 0 < len(few) < len(every)
+    assert few == {
+        (a, b): s
+        for (a, b), s in every.items()
+        if (a // ID_STRIDE, b // ID_STRIDE) in pairs
+    }
+
+
+def test_the_covisibility_graph_is_symmetric_sparse_and_in_one_piece() -> None:
+    """Two rooms of ten views, joined by one weak pair, stay linked by the tree."""
+    rng = np.random.default_rng(0)
+    share = np.zeros((20, 20))
+    for room in (slice(0, 10), slice(10, 20)):
+        share[room, room] = rng.uniform(0.3, 0.9, (10, 10))
+    share[9, 10] = 0.01
+    graph = covisible_graph(torch.from_numpy(share), 3)
+    assert torch.equal(graph, graph.T)
+    assert not graph.diagonal().any()
+    assert graph[9, 10]
+    assert graph.sum(1).min() >= 3
+    assert graph.sum() <= 2 * (3 * 20 + 19)
+    reached = torch.eye(20, dtype=torch.bool)
+    for _ in range(20):
+        reached = reached | ((reached.float() @ graph.float()) > 0)
+    assert reached.all()
 
 
 def test_count_pairs_matches_unique_rows() -> None:

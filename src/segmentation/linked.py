@@ -5,7 +5,8 @@ association then links masks that show the same object, by reprojecting them wit
 the backbone's depth and cameras. The defaults are the setting chosen in the SAM 3
 study (`experiments/LOG.md`, E17): score threshold 0.3, masks scoring <= 0.5 kept
 only if linked to another view, cross-class links at overlap >= 0.7, a direction
-counts only if >= 25% of the mask is visible in the other view.
+counts only if >= 25% of the mask is visible in the other view. Each view is compared
+with its 20 most covisible ones, which is all of them up to 21 views (E159).
 """
 
 from __future__ import annotations
@@ -35,7 +36,10 @@ class PerViewSegmenter(Protocol):
 def working_associator() -> Associator:
     """Association settings of the SAM 3 study's working setting (E17)."""
     return Associator(
-        cross_class_overlap=0.7, min_visible_fraction=0.25, keep_linked_below=0.5
+        cross_class_overlap=0.7,
+        min_visible_fraction=0.25,
+        keep_linked_below=0.5,
+        neighbours=20,
     )
 
 
@@ -46,9 +50,16 @@ class LinkedSegmenter:
     per_view: PerViewSegmenter
     associator: Associator = field(default_factory=working_associator)
 
-    def segment(self, views: Views, geometry: Geometry) -> Segmentation:
-        """Segment every view, then link the masks with the geometry."""
-        return self.associator.associate(self.per_view.segment(views), geometry)
+    def segment(
+        self, views: Views, geometry: Geometry, only: list[int] | None = None
+    ) -> Segmentation:
+        """Segment every view or those in `only`, then link the masks."""
+        masks = (
+            self.per_view.segment(views)
+            if only is None
+            else self.per_view.segment(views, only=only)
+        )
+        return self.associator.associate(masks, geometry)
 
 
 def sam3_segmenter(prompt_files: list[Path] | None = None) -> LinkedSegmenter:

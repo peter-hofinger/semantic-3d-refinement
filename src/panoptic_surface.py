@@ -10,7 +10,8 @@ points that hang in the air last (`reconstruction/visible_points.py`). The filte
 changes a label, so the filtered cloud is a subset of the full one. Nothing is trained.
 
 `uv run python -m src.panoptic_surface views.npz geometry.npz [--masks masks.npz]
-[--prompts names.txt] [--refine] [--filter-visible] [--out cloud.ply]`
+[--prompts names.txt] [--keyframes K | --coverage S] [--refine] [--filter-visible]
+[--out cloud.ply]`
 """
 
 import argparse
@@ -30,14 +31,21 @@ from src.analysis.scene_eval import git_hash
 from src.geometry import Geometry
 from src.loaders import Views
 from src.output import PointCloud
-from src.reconstruction.visible_points import PointConfig, visible_points
+from src.reconstruction.visible_points import PointConfig, footprint, visible_points
 from src.refinement.cameras import Cameras, lift
 from src.refinement.normals import closer_neighbor_normals
 from src.segmentation.base import Segmentation
 from src.segmentation.linked import sam3_segmenter, working_associator
-from src.segmentation.surface_labels import LabelConfig, label_points
+from src.segmentation.surface_labels import (
+    LabelConfig,
+    best_views,
+    knots_of,
+    label_points,
+    observe,
+)
 
 CONFIG = Path("configs/panoptic_surface.yaml")
+LIFTED = 10  # views whose points are in memory in several copies at once
 log = logging.getLogger(__name__)
 
 
@@ -119,36 +127,64 @@ def camera_normals(points: Tensor, cameras: Cameras) -> Tensor:
     return torch.where(away, -normal, normal)
 
 
+def surface(depth: Tensor, cameras: Cameras) -> tuple[Tensor, Tensor]:
+    """Points and normals (V, H, W, 3) of all pixels, a few views at once for memory."""
+    parts = []
+    for some in torch.arange(len(depth), device=depth.device).split(LIFTED):
+        rig = Cameras(*(x[some] for x in cameras))
+        points = lift(depth[some], rig)
+        parts.append((points, camera_normals(points, rig)))
+    points, normals = (torch.cat(x) for x in zip(*parts, strict=True))
+    return points, normals
+
+
 @torch.no_grad()
-def panoptic_surface(
+def keyframes(
+    geometry: Geometry, cfg: LabelConfig, most: int, share: float
+) -> list[int]:
+    """Choose the views to show the segmenter (`best_views`), from geometry alone."""
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    depth, rig = pinholes(geometry)
+    depth, rig = depth.to(device), Cameras(*(x.to(device) for x in rig))
+    points, normals = (x.reshape(-1, 3) for x in surface(depth, rig))
+    spacing = footprint(depth, rig)
+    knots = knots_of(points, normals, spacing, cfg)
+    seen = observe(knots.point, knots.normal, spacing, depth, rig, cfg)
+    return best_views(knots, seen, most, share)
+
+
+@torch.no_grad()
+def panoptic_surface(  # noqa: PLR0913 - the room, its masks, the settings, two options
     images: np.ndarray,
     geometry: Geometry,
     linked: Segmentation,
     cfg: Settings,
     *,
     filter_visible: bool = False,
+    asked: list[int] | None = None,
 ) -> PanopticSurface:
     """Label every pixel's point; images (V, H, W, 3) uint8 serve only the filter.
 
     linked: masks whose ids name the same object in every view.
+    asked: the views the segmenter was shown, None for all.
     """
     assert images.dtype == np.uint8, images.dtype
     assert images.shape == (*geometry.depth.shape, 3), images.shape
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     depth, rig = pinholes(geometry)
-    points = lift(depth, rig)
-    normals, keep = camera_normals(points, rig), torch.ones(depth.shape, dtype=bool)
     where = depth.to(device), Cameras(*(x.to(device) for x in rig))
+    (points, normals), lifted = timed(surface, *where)
+    keep = torch.ones(depth.shape, dtype=bool)
     segmentation, spent = timed(
-        label_points, normals.to(device), *where, linked, cfg.labels
+        label_points, points, normals, *where, linked, cfg.labels, asked
     )
-    seconds = {"labels": spent}
+    seconds = {"labels": lifted + spent}
     if filter_visible:
         shown = torch.from_numpy(images).to(device).double() / 255
         (keep, normals), spent = timed(visible_points, shown, *where, cfg.points)
         seconds["filter"] = spent
     out = PanopticSurface(
-        points.numpy(),
+        points.cpu().numpy(),
         normals.cpu().numpy(),
         segmentation,
         keep.cpu().numpy(),
@@ -177,6 +213,14 @@ def main() -> None:
     parser.add_argument(
         "--filter-visible", action="store_true", help="drop points that hang in the air"
     )
+    parser.add_argument(
+        "--keyframes", type=int, help="show SAM 3 at most this many views; default: all"
+    )
+    parser.add_argument(
+        "--coverage",
+        type=float,
+        help="show SAM 3 only as many views as see this share of the surface",
+    )
     parser.add_argument("--config", type=Path, default=CONFIG)
     parser.add_argument("--out", type=Path, default=Path("outputs/panoptic.ply"))
     args = parser.parse_args()
@@ -188,15 +232,28 @@ def main() -> None:
         from src.refinement.calibrated_ba import refined_geometry  # noqa: PLC0415 - needs the ResDBA release
 
         geometry = refined_geometry(views.images, *pinholes(geometry))
+    asked = None
+    if args.keyframes or args.coverage:
+        assert not args.masks, (
+            "keyframes choose the views SAM 3 sees; --masks has run it"
+        )
+        most, share = args.keyframes or len(views), args.coverage or 1.0
+        asked = keyframes(geometry, cfg.labels, most, share)
+        log.info("SAM 3 sees views %s", asked)
     linked = (
         working_associator().associate(Segmentation.load(args.masks), geometry)
         if args.masks
         else sam3_segmenter([args.prompts] if args.prompts else None).segment(
-            views, geometry
+            views, geometry, asked
         )
     )
     out = panoptic_surface(
-        views.images, geometry, linked, cfg, filter_visible=args.filter_visible
+        views.images,
+        geometry,
+        linked,
+        cfg,
+        filter_visible=args.filter_visible,
+        asked=asked,
     )
     cloud = out.cloud(views.images)
     cloud.save_ply(args.out)

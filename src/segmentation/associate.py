@@ -28,6 +28,7 @@ import numpy as np
 import torch
 from scipy import ndimage, sparse
 from scipy.sparse import csgraph
+from torch import Tensor
 
 from src.geometry import Geometry
 from src.loaders import Views
@@ -56,14 +57,17 @@ class Associator:
     min_score: float = 0.0  # masks not passing are dropped before linking
     # masks not passing are kept only if linked to a mask in another view
     keep_linked_below: float = 0.0
+    # each view is compared with this many most covisible views, and along a maximum
+    # spanning tree of all; None: with all views, whose number of pairs is quadratic
+    neighbours: int | None = None
 
     def overlaps(
         self, seg: Segmentation, geometry: Geometry
     ) -> dict[tuple[int, int], float]:
         """Directed overlap a -> b for every pair of masks in different views.
 
-        Each view's labeled pixels are projected into all other views at once, in
-        torch on `device` (CUDA if available), in float64 as the depth's lift is.
+        Each view's labeled pixels are projected into all views it is compared with at
+        once, in torch on `device` (CUDA if available), in float64 as the depth's lift.
         """
         device = torch.device(
             self.device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -77,10 +81,16 @@ class Associator:
         k = torch.from_numpy(geometry.intrinsics).to(device, torch.float64)
         stride = num * ID_STRIDE + 1  # ids + 1 of any view, NO_INSTANCE -> 0
         overlap: dict[tuple[int, int], float] = {}
+        compared = ~torch.eye(num, dtype=torch.bool)
+        if self.neighbours is not None and num > self.neighbours + 1:
+            share = covisible_shares(points, depth, world_to_cam, k)
+            compared = covisible_graph(share, self.neighbours)
         for i in range(num):
             labeled = (ids[i] >= 0) & (depth[i] > 0)
             src_ids, src_pts = ids[i][labeled].long(), points[i][labeled]
-            others = torch.tensor([j for j in range(num) if j != i], device=device)
+            others = compared[i].nonzero()[:, 0].to(device)
+            if not len(src_ids) or not len(others):
+                continue
             rot = world_to_cam[others, :3, :3]
             cam = src_pts @ rot.transpose(1, 2) + world_to_cam[others, None, :3, 3]
             z, kj = cam[..., 2], k[others, :, :, None]
@@ -226,6 +236,46 @@ class Associator:
                     weights[index[a], index[b]] = float(w)
         labels = solve_multicut(len(masks), weights, [m // ID_STRIDE for m in masks])
         return {m: masks[labels.index(labels[index[m]])] for m in masks}
+
+
+def covisible_shares(
+    points: Tensor, depth: Tensor, world_to_cam: Tensor, k: Tensor
+) -> Tensor:
+    """Share (V, V) of view i's pixels that view j sees within 5 % of its depth.
+
+    Read on every 8th pixel in both directions, which is enough to rank views.
+    """
+    views, height, width = depth.shape
+    out = torch.zeros(views, views, dtype=torch.float64)
+    coarse, valid = points[:, ::8, ::8], depth[:, ::8, ::8] > 0
+    for i in range(views):
+        cam = (
+            coarse[i][valid[i]] @ world_to_cam[:, :3, :3].mT
+            + world_to_cam[:, None, :3, 3]
+        )
+        z = cam[..., 2]
+        u = torch.floor(k[:, None, 0, 0] * cam[..., 0] / z + k[:, None, 0, 2])
+        v = torch.floor(k[:, None, 1, 1] * cam[..., 1] / z + k[:, None, 1, 2])
+        inside = (z > 0) & (u >= 0) & (u < width) & (v >= 0) & (v < height)
+        at = v.clamp(0, height - 1) * width + u.clamp(0, width - 1)
+        there = depth.flatten(1).gather(1, at.nan_to_num().long())
+        out[i] = (inside & ((z - there).abs() <= 0.05 * there)).double().mean(1).cpu()
+    return out
+
+
+def covisible_graph(share: Tensor, most: int) -> Tensor:
+    """Symmetric (V, V) bool: each view's `most` best partners and a spanning tree.
+
+    A pair counts by the larger of its two shares. The maximum spanning tree keeps the
+    graph in one piece, so that an object can be linked along any chain of views.
+    """
+    both = torch.maximum(share, share.mT).fill_diagonal_(-1)
+    best = both.argsort(dim=1, descending=True, stable=True)[:, :most]
+    out = torch.zeros_like(both, dtype=torch.bool).scatter_(1, best, value=True)
+    cost = np.triu(2.0 - both.numpy(), 1)  # in [1, 2]: 0 would mean no edge
+    a, b = csgraph.minimum_spanning_tree(sparse.csr_matrix(cost)).nonzero()
+    out[a, b] = True
+    return (out | out.mT).fill_diagonal_(fill_value=False)
 
 
 def touch_shares(
