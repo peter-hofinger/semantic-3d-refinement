@@ -1,5 +1,6 @@
 # E158's surface labels and point filter. Every value was chosen on dev scenes (LOG.md:
-# E158d-3b, E158f, E158h) and frozen before val; h is the median footprint of a pixel.
+# E158d-3b, E158f, E158h; the knots: E159b) and frozen before val; h is the median
+# footprint of a pixel.
 labels:
   slack: 0.02         # a view sees a point within this share of the depth
   edge: 0.05          # relative depth change per pixel that takes a vote down to 1 / e
@@ -7,6 +8,8 @@ labels:
   neighbours: 8
   span: 3.0           # h, the longest edge of the graph
   length: 2.0         # h, where an edge's weight falls to 1 / e
+  knot: 1.5           # h, side of the voxels whose pixels are one unknown at first
+  border: 2.96        # pixel edges a knot edge stands for, per root of its pixels
   smooth: 0.03        # of the Potts term
   iterations: 1500    # Chambolle-Pock, at most
   gap: 1.0e-3         # relative duality gap that ends it
