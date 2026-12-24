@@ -13,8 +13,12 @@ answers the question the project started from: [below](#the-projects-hypothesis)
   ScanNet++ and from 9 to under 1 % on Hypersim.
 - **Every point is an observed pixel.** No surface is completed and no point is moved. A
   filter can drop the points that hang in the air, at a price the tables show.
+- **100 photos on a 10 GB card.** Version 0.2 takes 42 to 69 % of the time for the same scores,
+  one floor score excepted, gives the same labels in every run, and slows down in step with the
+  number of photos
+  ([below](#v02-the-same-labels-in-less-time-and-for-100-photos)).
 - **PanSt3R v2 keeps two leads:** it names objects better in its training domain, and it is
-  3 to 6 times faster.
+  1.1 to 4.3 times faster than v0.2, depending on the backbone and the dataset.
 
 ![Points of three rooms in the photographs' colours, from above and from between the cameras. Look at the bed post, the orange bench and the doorway: the smear in front of them is gone in the filtered cloud, and so is the bed's curved headboard, which is a loss. A few flying points remain by the wardrobe](experiments/figures/e158i_val_rgb_teaser.webp)
 
@@ -35,6 +39,10 @@ answers the question the project started from: [below](#the-projects-hypothesis)
    Chambolle-Pock, with g falling with distance:
 
    $$\min_{u_p \in \Delta}\ \sum_p \langle \psi_p, u_p\rangle + \lambda \sum_{pq} g_{pq}\,\lVert u_p-u_q\rVert_1$$
+
+   Photos overlap, so most pixels repeat a spot. Pixels within 1.5 pixel footprints that face
+   the same way first share one label; then only those next to another label are solved one by
+   one (v0.2, [below](#v02-the-same-labels-in-less-time-and-for-100-photos)).
 
 4. **Objects.** Linked masks are the candidates. Two that touch are joined where the votes
    given up cost less than their shared border and one more object.
@@ -140,6 +148,40 @@ earlier experiments did, on other questions: E69e (one component with oracle inp
 Hypersim rooms) and an unmerged E128 study of 15.12. (LoopMap's geometry on all 50 prepared
 ScanNet++ rooms, 25 of them `test`; not in `LOG.md`).
 
+### v0.2: the same labels in less time, and for 100 photos
+
+Tables 1 and 2 were scored with v0.1 (E158). The code now is v0.2 (E159): SAM 3 without the work
+that none of its detections uses, linking between the 20 photos that share most, and the energy on
+shared spots first (Method, step 3). Both versions on the two val splits, v0.1 → v0.2, same
+geometry and masks, scored once after v0.2 was frozen on dev:
+
+| | mIoU | PQ things | CA-PQ | floor right | s | linking + labels, slowest room (s) |
+|---|---|---|---|---|---|---|
+| ScanNet++, Déjà View | 0.307 → 0.307 | 0.272 → 0.273 | 0.459 → 0.456 | 0.916 → **0.912** | 52 → 27 | 67 → 10 |
+| ScanNet++, Déjà View + EB | 0.311 → 0.310 | 0.287 → 0.289 | 0.484 → 0.485 | 0.910 → 0.909 | 61 → 35 | 65 → 7 |
+| ScanNet++, LoopMap | 0.311 → 0.312 | 0.286 → 0.290 | 0.491 → 0.496 | 0.912 → 0.919 | 74 → 48 | 60 → 7 |
+| ScanNet++, LoopMap + EB | 0.314 → 0.314 | 0.291 → 0.293 | 0.496 → 0.497 | 0.912 → 0.919 | 82 → 56 | 59 → 7 |
+| Hypersim, Déjà View | 0.420 → 0.423 | 0.319 → 0.319 | 0.410 → 0.418 | 0.972 → 0.969 | 38 → 16 | 67 → 18 |
+| Hypersim, Déjà View + EB | 0.419 → 0.420 | 0.321 → 0.326 | 0.415 → 0.432 | 0.974 → 0.971 | 45 → 25 | 65 → 16 |
+| Hypersim, LoopMap | 0.424 → 0.426 | 0.319 → 0.318 | 0.426 → 0.436 | 0.981 → 0.979 | 65 → 42 | 66 → 15 |
+| Hypersim, LoopMap + EB | 0.425 → 0.426 | 0.322 → 0.323 | 0.438 → 0.447 | 0.976 → 0.974 | 73 → 50 | 64 → 14 |
+
+![Left: seconds and peak memory from 10 to 100 photos of one living room. v0.1 runs out of memory at 40 photos; v0.2 takes 79 s and 7.7 GB for 100. Right: ScanNet++ dev, score against seconds. v0.2 scores as v0.1 in 26 instead of 44 s. Showing SAM 3 only 6 to 14 of the 20 photos is faster and costs up to 0.07 PQ of things. PanSt3R v2 matches v0.2 in PQ of things in half the time and is 0.10 behind in class-agnostic PQ](experiments/figures/e159_v02_scaling_pareto.webp)
+
+- **The scores are the same, with one exception.** We allowed 0.003 below v0.1, written down before.
+  Floor right on ScanNet++ with Déjà View falls by 0.0046, because of one room (0.76 → 0.68). The floor
+  also loses 0.001 to 0.003 in most other rooms. No gain in the table is over two standard errors.
+- **Time grows with the photos to the power 1.05,** from 7.0 s for 10 to 78.9 s for 100 (one Hypersim room,
+  median of 3 runs). SAM 3 is three quarters of it. The labels alone take 0.4 to 4.6 s.
+- **Three runs agree in every bit,** in all 31 val rooms. None of v0.1's 32 repeats on dev did, and it gave
+  18 to 46 % of the points with several candidate objects one that was not their best, because it
+  wrote votes to the GPU in an undefined order. v0.2 corrects that.
+- **Slow rooms remain.** Dev suggested at most 2.1 s for linking and labels; on val 40 of 124 cases
+  take over 3 s, and the slowest 18 s.
+
+s: median seconds a room for all stages. In v0.2's, SAM 3 counts as timed in one dev room per dataset
+(23.8 and 11.9 s), since it takes the same in every room.
+
 ### Limitations
 
 - What SAM 3 misses in every photo stays missing, or becomes floor or wall: on ScanNet++
@@ -151,9 +193,11 @@ ScanNet++ rooms, 25 of them `test`; not in `LOG.md`).
   LoopMap further: 4.33 cm against EB-ResDBA's 6.06.
 - The filter removes thin objects and, where a backbone's depth is biased, right points. It
   leaves flying points that fewer than two photos contradict.
-- The time is mostly SAM 3's: one pass per class name and photo.
-- The GPU solve is not bitwise repeatable. In 2 of 32 dev runs one small object came or went,
-  which moved that room's scores by up to 0.016.
+- The time is mostly SAM 3's: one pass per class name and photo. Showing it fewer photos
+  (`--keyframes`, `--coverage`) saves seconds but loses objects, see v0.2 below.
+- Tables 1 and 2 are v0.1's, whose GPU solve is not repeatable: in 2 of 32 dev runs one small
+  object came or went, which moved that room's scores by up to 0.016. v0.2 is repeatable. Its
+  labels were not scored behind the filter.
 
 ## The project's hypothesis
 
@@ -220,7 +264,7 @@ what we rejected, and the plan written before each run.
 ## Reproduce
 
 An RTX 3080-class GPU (10 GB) and access to the gated `facebook/sam3` weights
-(`uv run hf auth login`). From download to one labelled room; the last command takes about
+(`uv run hf auth login`). From download to one labelled room; the last command takes under
 half a minute:
 
 ```bash
@@ -238,13 +282,15 @@ git clone https://github.com/Parskatt/RoMaV2 $T/romav2 && git -C $T/romav2 check
 export PYTHONPATH=$T/resdba_release:$T/romav2/src
 ```
 
-Run from a clean clone on 23.12.2026, with and without the options: 30 and 48 s, and labels
-equal to the evaluated ones on 99.97 % of the points. Only the download of SAM 3's weights was
-not tested, they were cached. The default class names are ScanNet++'s and need its metadata,
-hence `--prompts` here.
+`--keyframes 10` or `--coverage 0.9` shows SAM 3 fewer photos. The command takes 26 s, with
+refining and filtering 45 s. v0.1 was also run from a clean clone (23.12.2026), with labels
+equal to the evaluated ones on 99.97 % of the points; v0.2 was run in our checkout only. The
+download of SAM 3's weights was not tested, they were cached. The default class names are
+ScanNet++'s and need its metadata, hence `--prompts` here.
 
 The tables come from `experiments/scripts/e158_surface.py`, on the backbones' and SAM 3's
-outputs cached by `e152n_table1.py`; the figures from `e158_surface_figures.py`.
+outputs cached by `e152n_table1.py`; the figures from `e158_surface_figures.py`. v0.2's numbers
+come from `e159_bench.py` and `e159_scores.py`, its figure from `e159_figure.py`.
 
 ## Data
 
@@ -325,7 +371,7 @@ Hypersim's per-pixel maps, so `eval-instances` works unchanged. Notes:
 - **SAM 3** (`src/segmentation/linked.py`): one text prompt per class name, ScanNet++'s top
   100 by default, score threshold 0.3, then masks are linked across photos by reprojection
   (`associate.py`). Settings and how they were chosen: E9-E17 in the log. With NYU40's 37
-  prompts, SAM 3 takes about 17 s for 20 photos and linking 0.6 s, at 2.9 GB (E39).
+  prompts, SAM 3 takes 12 s for 20 photos and linking 0.6 s, at 3.3 GB (E159).
 - **Labels** (`src/segmentation/surface_labels.py`), **filter**
   (`src/reconstruction/visible_points.py`), **EB-ResDBA**
   (`src/refinement/calibrated_ba.py`); every value is in `configs/panoptic_surface.yaml`.
