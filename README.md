@@ -24,6 +24,11 @@ answers the question the project started from: [below](#the-projects-hypothesis)
 
 ## Method
 
+![Architecture of surface panoptics v0.2: photos, frozen backbone and SAM 3, linking and voting, the two-stage energy, object joins, labelled 3D cloud](experiments/figures/surface_panoptics_v02_arch.webp)
+
+*All pictures come from one run on 40 photos of a Hypersim dev room. Gray has no label, dashed boxes
+are optional, and only the last cloud is filtered ([PDF](experiments/figures/surface_panoptics_v02_arch.pdf)).*
+
 ```
 20 photos -> any backbone: depth + poses -> (--refine) -> SAM 3 masks, linked
           -> votes of all photos per point -> one energy -> objects -> (--filter-visible)
