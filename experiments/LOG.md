@@ -14067,3 +14067,198 @@ mIoU / PQ things / class-agnostic PQ things, means over rooms and geometries:
 - **Decision.** The tables keep the pixel rule, which is the team's, and say what it does to the filtered rows. A 3D-aware column on val would change the evaluation and read val again, so it is left to the team.
 
 **Figure** (looked at): `e158l_protocols.webp`, PQ of things under three rules.
+
+## E159: surface labels v0.2, linear in the views (pre-registration, 23.12.)
+**About this entry.** Commit ids below, `39e66ff` aside, are those of the local branch `peter/e159-linear-panoptic-v02`, where everything up to the predictions was committed before the first v0.2 score (`a916a9f`) and the method before val was read (`02a921b`).
+
+**Question.** E158's surface labels (v0.1, `39e66ff`) are the best training-free labels here, but slow: SAM 3 takes most of the time, the energy up to a minute in some rooms, neither scales past 20 to 40 views, and the GPU solve is not repeatable. #128 cut ResDBA from 58 to 8.5 s by leaving out what the result did not need. Does the same hold for the labels?
+
+**Splits.** Profiling, design, ablation and every constant on dev: 5 ScanNet++ and 3 Hypersim rooms. The scaling room `ai_010_007` is one of the three. Val (20 + 11 rooms) is read once, by the frozen version, and only if every dev yardstick below holds. `test` is not read. Neither val split is blind (E158k lists who read them), and E158's constants stay as they are.
+
+### E159a: where v0.1 spends its time (RTX 3080, weights loaded, no scores involved)
+`e159_bench.py` at `src` of 39e66ff. Stages in one room per dataset, warm; label parts in all 8 dev rooms on Déjà View; label times are medians of 3.
+
+| stage, one room, 20 views (s) | ScanNet++ cold | warm | Hypersim cold | warm | peak GB |
+|---|---|---|---|---|---|
+| Déjà View | 1.00 | 1.01 | 1.58 | 1.20 | 5.3 |
+| SAM 3 | 38.54 | 38.55 | 16.48 | 16.54 | 3.4 |
+| linking | 0.52 | 0.53 | 0.59 | 0.55 | 2.8 |
+| labels, points and normals included | 3.75 | 3.76 | 7.92 | 7.88 | 4.9 |
+| **total** | **43.8** | **43.8** | **26.6** | **26.2** | |
+
+| part of SAM 3 (s) | ScanNet++, 100 prompts | Hypersim, 37 |
+|---|---|---|
+| image encoder | 3.18 | 3.17 |
+| text encoder | 0.71 | 0.26 |
+| fusion encoder | 12.38 | 4.59 |
+| box decoder | 9.23 | 3.55 |
+| mask decoder | 12.33 | 4.60 |
+| resize | 0.08 | 0.09 |
+
+| part of the labels, 8 dev rooms on Déjà View (s) | median | largest |
+|---|---|---|
+| observe | 0.49 | 0.53 |
+| votes | 0.12 | 0.14 |
+| unmasked | 0.02 | 0.02 |
+| graph_of | 1.01 | 1.16 |
+| settled | 0.62 | 1.22 |
+| groups | 0.03 | 0.04 |
+| potts | 3.91 | 13.73 |
+| objects_at | 0.05 | 0.16 |
+
+| dev room | Déjà View: link | label | LoopMap: link | label | peak GB |
+|---|---|---|---|---|---|
+| 5942004064 | 0.51 | 6.39 | 0.51 | 6.07 | 2.7 |
+| 5ee7c22ba0 | 0.51 | 3.50 | 0.51 | 3.53 | 2.5 |
+| 7b6477cb95 | 0.51 | 17.35 | 0.52 | 16.60 | 2.6 |
+| 825d228aec | 0.51 | 3.00 | 0.52 | 3.12 | 2.4 |
+| a24f64f7fb | 0.51 | 14.95 | 0.50 | 17.49 | 2.5 |
+| ai_006_007_cam_00 | 0.55 | 8.05 | 0.55 | 11.64 | 2.7 |
+| ai_010_007_cam_00 | 0.64 | 4.15 | 0.62 | 5.27 | 2.7 |
+| ai_044_001_cam_00 | 0.63 | 11.12 | 0.62 | 14.36 | 2.7 |
+
+| views of `ai_010_007`, one run (s) | Déjà View | SAM 3 | linking | labels | total | peak GB of a finished stage |
+|---|---|---|---|---|---|---|
+| 10 | 0.5 | 8.4 | 0.24 | 2.2 | 11.3 | 3.7 |
+| 20 | 1.1 | 16.6 | 0.63 | 4.0 | 22.3 | 4.9 |
+| 40 | 2.9 | 32.9 | 1.92 | **out of memory** | 37.7 before labels | 4.2 |
+| 60 | 5.3 | 49.2 | 3.81 | **out of memory** | 58.4 before labels | 4.6 |
+| 80 | 8.4 | 65.6 | 6.41 | **out of memory** | 80.4 before labels | 5.3 |
+| 100 | 12.1 | 82.0 | 9.74 | **out of memory** | 103.9 before labels | 6.0 |
+
+**What the profile says.**
+- **SAM 3 is 88 % of a ScanNet++ room and 63 % of a Hypersim one.** It runs its detector once per class name and view, 2000 and 740 times a room; the image encoder, once per view, is a twelfth of it. The mask decoder is a third, for prompts of which most have no detection.
+- **The labels' tail is the solver.** Chambolle-Pock on every pixel takes .2 to 13.7 s with the room, everything else 2.1 to 3.4 s. The pixel graph (a k-d tree over all points on the CPU) is the next largest part, 1.0 s.
+- **v0.1 stops between 20 and 40 views.** At 40 views the label stage runs out of memory. Its unknowns, neighbours and dual are per pixel of every view, though 40 views of a room show the same surface as 20.
+- **Linking compares every pair of views:** .24, .63, 1.9 s at 10, 20, 40 views, exponent 1.4 to 1.6.
+- **The clock.** The README's v0.1 totals (52 and 38 s on Déjà View) are medians over val rooms, SAM 3's time read from E152n's logs. Here, in one warm process, the dev room of each dataset takes 43.8 and 26.2 s. v0.2 is compared with these, not with the larger numbers.
+
+### Designs to be tried, in this order
+1. **SAM 3 without the work that no detection needs** (*S1*). The mask decoder runs for every prompt, but only prompts with a detection over the threshold use its output; the first self-attention of the fusion encoder sees only the image, so one copy serves all prompts. Both are exact up to bf16 rounding. The text embeddings of a vocabulary are kept between scenes.
+2. **A cheap look before the full one** (*S2*), if S1 is not enough. The same detector on 2 x 2 pooled tokens says which prompts can be absent from a view; only the others run at full size. Lossy, so it needs the label gate.
+3. **Knots** (*K*). The pixels of all views that share a voxel of side s and face the same way become one unknown. The energy is v0.1's, restricted to labels that are constant on a knot: data terms are summed over a knot's pixels, and an edge between two knots weighs what the pixel graph's edges between them weigh in sum. The number of knots is bounded by the surface, not by the views, as ResDBA v0.2's 16 px knots were. Votes: each knot is projected into each view, V x M instead of V x V x HW. Side s in {1.5, 2, 3} h.
+   What an edge between two knots weighs was measured before this entry, on random points of a plane without any label: the pixel graph's edges across a straight line cost b sqrt(density) with b = 2.96, 2.83 and 2.48 for s = 1.5, 2 and 3 h, at 1 to 20 points per h^2, with noise of 0 and 1 h.
+4. **Fewer labels per piece.** In a connected piece of undecided knots only labels that some vote or some settled neighbour favours can win: moving another label's mass to *nothing* never costs anything. This leaves the minimizer as it is.
+5. **Pixels at the border** (*F*), if knots blur masks: a pixel next to a knot with another label takes the label of least energy given its own votes and the knots around it.
+6. **Keyframes** (*C*). SAM 3 sees only the views that greedily cover the most knots; a view that was not asked says nothing, neither for nor against. A curve over 6, 8, 10, 14 and 20 views. The default only if it passes the quality gate on both datasets; otherwise an option.
+7. **Linking over the covisibility graph** (*G*): each view is linked to its k most covisible views and along a maximum spanning tree. With k >= 19 nothing changes at 20 views.
+8. **Order-free sums.** v0.1's jitter comes from floating-point `index_add_` on the GPU, whose order changes from run to run. Sums are taken in fixed point or over a fixed neighbour list.
+
+### Yardsticks
+Reference: the mean of three v0.1 runs a room (its own jitter is part of the comparison).
+
+| v0.1 on dev, mean of 3 runs | mIoU | PQ | PQ things | CA-PQ | floor right | largest difference between two runs of a room |
+|---|---|---|---|---|---|---|
+| ScanNet++ (5), Déjà View | .4552 | .5033 | .4465 | .5740 | .9673 | .0064 |
+| ScanNet++ (5), LoopMap | .4624 | .5094 | .4533 | .5882 | .9755 | .0002 |
+| Hypersim (3), Déjà View | .4412 | .4020 | .2759 | .4186 | .9812 | .0001 |
+| Hypersim (3), LoopMap | .4433 | .4067 | .2834 | .4555 | .9862 | .0005 |
+
+| | yardstick | refuted if |
+|---|---|---|
+| Q | mIoU, PQ things, CA-PQ and floor right within -.003 of v0.1, on both datasets, on Déjà View and on LoopMap: 16 means | one of the 16 falls by more than .003 |
+| L | linking and labels at least 4 x faster than v0.1 in the median room, at most 3 s in every dev room | either fails |
+| E | Déjà View to labels at 20 views in at most 30 s on ScanNet++ (100 prompts) and on Hypersim (37), wanted: 20 | over 30 s |
+| S | 10 to 100 views of `ai_010_007` below 8.5 GB, exponent of time over views at most 1.25 | either fails |
+| D | three runs of the label stage give the same labels, bit for bit; at most .0001 in any score | any difference over .0001 |
+
+A setting that passes Q and is faster wins over one that scores higher: v0.2 is about time, and dev has 8 rooms. Gains over v0.1 on dev are not evidence. If none passes Q, val is not read and the best trade-off is reported as such.
+
+**Predictions.** S1 brings SAM 3 to 20 to 25 s on ScanNet++ and 10 to 12 on Hypersim. Knots of 2 h bring the label stage under 1 s at 20 views and grow by less than half in number from 20 to 100 views. They cost under .003 without the border step in floor right and mIoU, but may cost more in PQ things, where borders of small objects count. Keyframes pass Q at 14 of 20 views on Hypersim at best and fail it at 10. The scaling exponent from 20 to 100 views is 1.0 to 1.1 without the backbone (Déjà View's own is 1.47).
+
+### E159b: SAM 3 without idle work, and knots with a band (result, 23.12., dev only)
+**SAM 3** (S1). Ids and scores of the room compared (bedroom, 20 views) equal v0.1's code to the last bit; 24.3 and 23.7 s cold and warm on ScanNet++ instead of 38.5, 12.0 and 11.8 on Hypersim instead of 16.5. Only 9 to 36 % of ScanNet++'s prompts have a mask in a view (median 20) and 16 to 51 % of Hypersim's (median 32). A third step was not foreseen: the box decoder spent 43 % of its time on a position bias that it adds in one memory order and copies into another; `box_bias` halves that, .15 s a view. Batches of 8 prompts save a tenth more but change .3 % of the pixels by rounding, so they stay at 4. S2 (a look at pooled tokens first) was the fallback if S1 missed yardstick E; it did not.
+
+**Labels.** Knots alone fail. Mean over rooms minus v0.1, mIoU / PQ things / CA-PQ (yardstick: none under -.003):
+
+| | ScanNet++, Déjà View | ScanNet++, LoopMap | Hypersim, Déjà View | Hypersim, LoopMap |
+|---|---|---|---|---|
+| v0.1's labels rounded to 2 h knots | -.002 / -.002 / -.003 | -.002 / -.003 / -.003 | -.001 / -.001 / -.002 | -.002 / -.002 / -.005 |
+| 2 h knots alone | **-.003** / **-.020** / -.003 | **-.005** / **-.014** / .000 | **-.004** / +.006 / +.025 | -.002 / +.004 / +.005 |
+| + band, 3 h | -.001 / +.001 / +.014 | .000 / +.002 / +.013 | -.002 / +.008 / +.031 | **-.006** / .000 / +.010 |
+| + band, 2 h | -.001 / +.001 / +.014 | +.002 / +.004 / +.015 | .000 / +.007 / +.023 | **-.006** / +.001 / +.009 |
+| **+ band, 1.5 h (v0.2)** | .000 / +.001 / +.015 | +.002 / +.005 / +.017 | +.001 / +.007 / +.025 | -.003 / +.001 / +.008 |
+
+- **Why knots alone fail.** Not for their votes or edges: with v0.1's own ones summed over the knots, a cup, a power strip and a stapler vanish all the same. Both versions agree on the classes. But a small object's border on blocky knots is 1.5 to 2 times as long, so the join rule gives it to the table it stands on.
+- **The band** (F, now as in Lombaert et al. 2005) solves the pixels of knots that touch another label again, on v0.1's pixel graph, all others fixed: 8 % of the pixels.
+- **Side.** 1.5 h passes all 16 means of yardstick Q, 2 and 3 h miss Hypersim's mIoU on LoopMap. The three differ by .003 and less, on 3 rooms, so this is the rule written down before and not evidence that 1.5 h is better. The closest call is that mean, at -.0028.
+- **A defect in v0.1.** It picks each point's best candidate by writing sorted votes to repeated indices, `z[at[order]] = label[order]`. On a GPU the last write is not the last vote: of the points with several candidates, 18 to 46 % got one that was not their best (3 rooms looked at), and a different one in the next run. This is one source of its jitter. The wrong picks also lengthened borders between two masks of the same object and so helped to join them, which is where v0.2 now loses on `ai_044_001` (sofa and its pillows, CA-PQ -.024 and -.036) and gains elsewhere (`ai_010_007` +.092 and +.045, `5ee7c22ba0` +.065). v0.2 takes the best one.
+- **Tried because of it, and dropped.** Masks that share voters count as touching: -.031 mIoU on ScanNet++, Déjà View. The join weight a_d at .25, .2 and .15 instead of .3: Hypersim passes, ScanNet++ on Déjà View falls by .010, .005 and .005. E158's constants stay.
+- **Solver.** `possible` proves per knot which labels cannot win and leaves about 2 of 40 to 60; the energy then takes at most .75 s instead of 13.7. A gap of 1e-4 instead of 1e-3 changes no mean by more than .001 and doubles the longest time.
+- **Rows without any vote** (below 2 % of the undecided knots at 20 views, two rooms) are left out of the energy and take their neighbours' label. With 6 of 20 views asked they are up to 361,000 knots, and solving for them took 12 and 16 s in two rooms.
+
+**Yardsticks on dev.** Q passes (16 of 16, by .0002 at the closest). L passes: linking and labels take 1.76 s in the median room instead of 7.75 (4.4 x; per room 2.6 to 10 x), 2.1 s at most instead of 18.0; the labels alone are 7 x faster. E passes: from images to labels 26.1 s warm and 26.7 cold on ScanNet++ (43.8), 14.9 and 15.6 on Hypersim (26.2); the wanted 20 s are not reached on ScanNet++. D passes: three runs of 16 room-geometry pairs agree in every stored array.
+
+### E159c: SAM 3 on keyframes only (result, 23.12., dev only)
+`best_views` picks the views that add most surface, seen head-on, weighted by pixels (greedy, submodular). The rest keep their points and have no vote. Against v0.1 with all 20 views, mIoU / PQ things / CA-PQ, means over rooms; *even* takes views at equal steps along the path; s: images to labels for one ScanNet++ room, warm, choosing the views included:
+
+| views SAM 3 sees | s | ScanNet++, Déjà View | *even* | ScanNet++, LoopMap | *even* | Hypersim, Déjà View | *even* | Hypersim, LoopMap | *even* |
+|---|---|---|---|---|---|---|---|---|---|
+| 6 | 9.6 | -.044 / -.063 / -.072 | -.092 / -.159 / -.131 | -.030 / -.033 / -.039 | -.071 / -.116 / -.083 | -.013 / +.010 / +.005 | -.065 / -.031 / -.029 | +.002 / +.017 / -.025 | -.052 / -.024 / -.061 |
+| 8 | 12.1 | -.030 / -.067 / -.075 | -.040 / -.078 / -.068 | -.030 / -.036 / -.022 | -.039 / -.065 / -.038 | +.011 / +.039 / +.011 | -.043 / -.019 / +.009 | -.016 / -.001 / -.010 | -.045 / -.008 / -.011 |
+| 10 | 14.5 | -.009 / -.050 / -.056 | -.021 / -.049 / -.036 | -.025 / -.020 / -.006 | -.012 / -.019 / -.002 | +.028 / +.049 / +.023 | -.022 / -.010 / +.025 | +.026 / +.041 / -.007 | -.010 / +.001 / -.010 |
+| 14 | 19.2 | -.015 / -.021 / -.019 | -.027 / -.035 / -.008 | -.023 / -.030 / -.001 | -.012 / -.017 / +.009 | -.009 / +.001 / +.023 | +.017 / +.038 / +.021 | -.003 / -.002 / +.003 | +.018 / +.030 / -.007 |
+| 20 (v0.2) | 26.1 | .000 / +.001 / +.015 | | +.002 / +.005 / +.017 | | +.001 / +.007 / +.025 | | -.003 / +.001 / +.008 | |
+
+- **No budget keeps v0.1's scores on both datasets,** so all views stay the default and `--keyframes` and `--coverage` are options. Every view that SAM 3 skips costs on ScanNet++: with 100 names and small objects, a second look finds what the first missed.
+- **Coverage beats even steps at 6 and 8 views,** in 23 of 24 means. From 10 on it does not (10 of 24): the surface is covered by then, and what counts is another look at it, which `best_views` does not value.
+- **Hypersim's gains with 10 views are not real evidence.** Three rooms, standard error .03 to .05, and one room carries them.
+
+### E159d: 10 to 100 views, and the freeze (result, 23.12., dev only)
+`e159_bench.py scale v02 3` at `596c728`, living room `ai_010_007`, 37 prompts, Déjà View; median of 3 runs in one process, nothing kept between runs but the weights, which stay on the card and count in the peak. The three runs of a count differ by .1 s at most and in no label.
+
+| views | Déjà View | SAM 3 | linking | labels | **total s** | **peak GB** | v0.1 total s (one run) | v0.1 peak GB |
+|---|---|---|---|---|---|---|---|---|
+| 10 | 0.5 | 5.8 | 0.23 | 0.43 | **7.0** | 3.7 | 11.4 | 3.7 |
+| 20 | 1.1 | 11.7 | 0.63 | 0.77 | **14.2** | 3.9 | 22.3 | 4.9 |
+| 40 | 2.9 | 23.2 | 1.48 | 1.49 | **29.1** | 4.9 | out of memory after 37.7 | > 10 |
+| 60 | 5.3 | 35.0 | 2.21 | 2.36 | **44.8** | 5.8 | out of memory after 58.4 | > 10 |
+| 80 | 8.4 | 46.6 | 3.07 | 3.43 | **61.5** | 6.8 | out of memory after 80.4 | > 10 |
+| 100 | 12.1 | 58.3 | 3.85 | 4.64 | **78.9** | 7.7 | out of memory after 103.9 | > 10 |
+| exponent, all counts | 1.39 | 1.00 | 1.22 | 1.02 | **1.05** | | | |
+| from 20 views on | 1.48 | 1.00 | 1.12 | 1.11 | 1.06 | | | |
+
+- **S passes:** exponent 1.05, 7.7 GB. The largest superlinear part is Déjà View itself.
+- **The first attempt would not have:** at 100 views the labels held 6.4 GB on top of 2.3 GB of weights. Two copies of whole tables were the reason; read in parts they hold 5.4 GB, with the same labels in all dev rooms.
+- **A prediction was wrong: the knots are not constant.** 1.91 M pixels give .74 M knots at 10 views, 19.05 M give 2.07 M at 100. From 20 to 100 views they double (1.07 to 2.07 M), where "less than half" was expected: the path sees new parts of the room, and probably the surfaces that Déjà View gives one wall in different views do not coincide within 1.5 footprints (not measured apart). Votes grow faster than the views, 10 to 77 M pairs of a knot and a view that sees it. So the label stage is *nearly* linear up to 100 views (4.6 s of 79) and not constant.
+- **v0.1's exponent was no worse where it ran** (.98 from 10 to 20 views). What v0.2 changes is that 40 and more views fit, and the linking (1.42).
+
+**Figure** `experiments/figures/e159_v02_scaling_pareto.webp` (looked at; `e159_figure.py`). Left: v0.1 stops at 40 views, v0.2 stays under 8 GB up to 100. Right: fewer views for SAM 3 buy seconds at a steep price; PanSt3R v2 needs half of v0.2's time for the same PQ of things on its training domain, and is .10 behind when class names do not count. The vertical axes on the right do not start at zero.
+
+**Frozen.** Q, L, E, S and D hold on dev. v0.2 is `02a921b`: all views, knots of 1.5 h, E158's constants. Val is read next, once, on Déjà View, Déjà View + EB, LoopMap and LoopMap + EB, with E152's masks and E158's geometry as v0.1 was. The yardstick is Q's: mIoU, PQ things, CA-PQ and floor right within -.003 of v0.1's E158k values. Whatever comes out is reported, and nothing is changed after.
+
+### E159e: val, read once -> 15 of the 16 means hold, floor right on Déjà View does not; the slow rooms got 4 to 9 x faster, not fast (result, 23.12.)
+Run at `02a921b` with a clean tree, three repeats a room and geometry, scored by E158's scorer; nothing changed after. E152's masks and E158's cached geometry, as for v0.1. $0.00 API, test not read. Before it, both versions' SAM 3 code was run on all 8 dev rooms: 7858 masks, every pixel, class and score equal, so the cached masks stand for either.
+
+Means over rooms. v0.1 is E158k's one run. s: median seconds a room, with the backbone's (and EB-ResDBA's) time from E158's logs, SAM 3's as timed in one dev room (23.8 and 11.9 s, v0.1: its logs), linking and labels from this run.
+
+| | geometry | version | mIoU | PQ | PQ things | CA-PQ | floor right | floor empty | s | linking + labels, median / largest (s) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **ScanNet++ val (20)** | | PanSt3R v2 | .3829 | .3744 | .3066 | .4125 | .9467 | .0153 | 13 | |
+| | Déjà View | E152n | .2830 | .2858 | .2323 | .3597 | .7400 | .2219 | 63 | |
+| | | v0.1 | .3066 | .3358 | .2716 | .4586 | .9165 | .0132 | 52 | 10.8 / 66.7 |
+| | | **v0.2** | .3074 | .3371 | .2730 | .4561 | **.9119** | .0154 | 27 | 1.9 / 9.9 |
+| | Déjà View + EB | v0.1 | .3108 | .3482 | .2866 | .4836 | .9097 | .0176 | 61 | 12.3 / 64.8 |
+| | | v0.2 | .3104 | .3501 | .2888 | .4849 | .9093 | .0144 | 35 | 1.9 / 7.2 |
+| | LoopMap | E152n | .2824 | .2910 | .2401 | .3811 | .7401 | .2215 | 83 | |
+| | | v0.1 | .3111 | .3456 | .2862 | .4913 | .9121 | .0166 | 74 | 11.7 / 59.9 |
+| | | v0.2 | .3121 | .3510 | .2899 | .4960 | .9192 | .0117 | 48 | 1.7 / 6.5 |
+| | LoopMap + EB | v0.1 | .3142 | .3502 | .2911 | .4963 | .9125 | .0165 | 82 | 11.7 / 58.6 |
+| | | v0.2 | .3139 | .3533 | .2925 | .4973 | .9185 | .0115 | 56 | 1.8 / 6.6 |
+| **Hypersim val (11)** | | PanSt3R v2 | .3630 | .3200 | .2297 | .3067 | .9522 | .0276 | 14 | |
+| | Déjà View | E152n | .3856 | .3388 | .2563 | .3291 | .8993 | .0907 | 40 | |
+| | | v0.1 | .4198 | .3974 | .3192 | .4104 | .9715 | .0070 | 38 | 20.1 / 67.1 |
+| | | v0.2 | .4226 | .3972 | .3191 | .4181 | .9690 | .0098 | 16 | 2.8 / 18.0 |
+| | Déjà View + EB | v0.1 | .4192 | .3996 | .3206 | .4148 | .9738 | .0065 | 45 | 19.1 / 65.2 |
+| | | v0.2 | .4195 | .4062 | .3261 | .4320 | .9712 | .0097 | 25 | 3.1 / 16.4 |
+| | LoopMap | E152n | .3856 | .3407 | .2563 | .3362 | .8987 | .0913 | 65 | |
+| | | v0.1 | .4244 | .3975 | .3187 | .4264 | .9808 | .0045 | 65 | 21.2 / 66.3 |
+| | | v0.2 | .4264 | .3976 | .3179 | .4361 | .9790 | .0065 | 42 | 3.0 / 15.1 |
+| | LoopMap + EB | v0.1 | .4246 | .3996 | .3218 | .4381 | .9759 | .0053 | 73 | 20.5 / 64.4 |
+| | | v0.2 | .4255 | .4006 | .3232 | .4469 | .9737 | .0079 | 50 | 3.2 / 14.2 |
+
+- **Yardstick Q fails on val by one mean of 16:** floor right on ScanNet++, Déjà View, -.0046 (standard error .0049). One room carries it, `f3d64c30f8`, .762 to .675; without it the mean is -.0003. The 16 means on the refined geometries, no part of the yardstick, are all within -.003.
+- **The floor loses a little everywhere.** It is lower in 17 to 19 of 20 rooms on ScanNet++ and in all 10 of Hypersim's that have one, by .001 to .003 in the median, and more of it stays blank. Where the mean rises (LoopMap), one room with a badly covered floor does it. Dev showed the same sign (-.0007 to -.0017).
+- **mIoU, PQ things and CA-PQ are v0.1's:** 24 means between -.0025 and +.0172, none further than two standard errors from zero. This is parity and not a gain.
+- **Repeatable:** 124 rooms and geometries, three runs each, equal in every stored array.
+- **The slow rooms are still slow.** Dev's slowest room took 2.1 s for linking and labels, val's takes 18.0. On ScanNet++ 17 of 80 pairs of a room and a geometry take over 3 s, on Hypersim 23 of 44. So "at most 3 s", which yardstick L asked for on dev, does not hold on val; the median room is 5 to 7 x faster than v0.1 and the slowest 4 to 9 x. Dev holds no room of the kind: it was too easy to find this. Where the time goes in these rooms was not looked into, since val is not for that.
