@@ -189,8 +189,9 @@ s: median seconds a room for all stages. In v0.2's, SAM 3 counts as timed in one
 
 ### Limitations
 
-- What SAM 3 misses in every photo stays missing, or becomes floor or wall: on ScanNet++
-  dev 22 % of the true things' pixels end as floor, wall or ceiling.
+- What SAM 3 misses in every photo stays missing, or becomes floor or wall. On dev, 4 % of the
+  pixels of ScanNet++'s scored things end as floor, wall or ceiling (2 to 7 % a room), and 8 %
+  on Hypersim (5 to 11 %). With objects outside the benchmark's classes it is 23 % on ScanNet++.
 - Names are SAM 3's. The naming probe [below](#next-to-the-teams-other-label-steps) does better.
 - Better geometry gives better labels only in part, see above. EB-ResDBA helps Déjà View and
   hurts LoopMap on ScanNet++, where LoopMap's cameras are already good. On Hypersim plain
