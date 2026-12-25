@@ -14272,3 +14272,34 @@ The README said that on ScanNet++ dev 22 % of the true things' pixels end as flo
 | Hypersim dev (3) | 8.1 / 8.5 % (5 to 11) | **8.1 / 8.5 %** (5.0 to 10.9) | too few pixels | < .1 % |
 
 So the 22 % was counted right but reads as a loss in our scores, which it is not. The README now gives both. No label and no score changes.
+
+## E161: does a mixture-density depth head make the point filter unnecessary? MDA in place of the backbone, plan (issue #162, 25.12.)
+**Question.** `--filter-visible` drops 6 to 13 % of the pixels on ScanNet++ dev, thin things first, and costs .06 to .10 PQ things. MDA (Bian, Xu, Gao, ICLR 2027, arXiv 2606.02552, Apache-2.0) predicts K = 4 depths per pixel and returns the mixture's mode, so an edge pixel should take one of the two surfaces instead of a depth between them. If that holds, all pixels can stay. Nothing is trained; dev only, val and test are not read; $0.00 API, one RTX 3080.
+
+**Setting.** `experiments/scripts/e161_mda.py`: `DA3_MOG_Sky_normalL.ckpt` (sha256 25e66ca5...) with the code at 69334f6, on the 20 views at 504 px every arm gets (a grid of its 14 px patches, no resampling), every pixel kept, sky not cut. Masks, linking, labels v0.2 and scorers are the baselines' own, and all baselines are scored again by the same code; LoopMap's v0.2 scores come out as E159b's.
+
+**This is not a zero-shot test.** Issue #162 calls ScanNet++ zero-shot for MDA. MDA's own nine training sets are synthetic (Hypersim among them), but its backbone DA3 trained on 230 ScanNet++ scenes (DA3, Table 1). DA3 keeps training and test scenes apart and our dev rooms are of the official validation split, so the rooms are probably unseen, but the dataset is not. The baselines are in the same position.
+
+**Seen before this plan: the bedroom `ai_006_007` (Hypersim, in MDA's training mix).** 20 views take 2.2 s and 6.7 GB on MDA's fast path. On the released path the network fits, its LBFGS mode search does not at 16 views a chunk; with 4 it takes 4.7 s and 8.1 GB, and no pixel's depth differs by 1 % from the fast path's.
+
+| bedroom, all pixels | Chamfer (cm) | F@2cm | AUC@3 | normals | flying | in the air at edges | mIoU | PQ things | CA-PQ |
+|---|---|---|---|---|---|---|---|---|---|
+| LoopMap + EB | 1.27 | 82.8 | .996 | 5.2 | 6.5 % | 12.6 % | .405 | .287 | .418 |
+| the same, filtered (91.7 % kept) | 1.29 | 82.3 | .996 | 4.3 | 3.8 % | | .361 | .232 | .286 |
+| MDA | 1.44 | 78.2 | .763 | 5.2 | 15.5 % | 11.4 % | .386 | .262 | .352 |
+| MDA + EB | 1.10 | 89.2 | .998 | 6.0 | 8.7 % | 16.3 % | .412 | .274 | .392 |
+
+Looked at: MDA keeps the headboard that the filter erases, but its views disagree (two lamps, a split door handle, doubled scrollwork). `flying` counts a surface that drifted 5 cm forward as flying, so a second number is needed that no camera enters. *In the air at edges*: at pixels whose 5 x 5 window of true depth steps by over 10 % and 20 cm, the share whose depth, after one median scale per view, lies between the nearest and the farthest true surface and over 5 cm from every one. EB-ResDBA repairs the cameras and makes the edges worse.
+
+**The issue's gate is too weak alone.** "Down to 2-4 %" is met by LoopMap with every pixel kept: 2.1 %. A switch to MDA has to beat LoopMap, not the band.
+
+Gates, means over the 5 ScanNet++ dev rooms, best of MDA's arms, every pixel kept:
+- **G1 (issue #162):** flying at most 4 %, and 20 views fit in 10 GB.
+- **G2 (labels, issue #162):** mIoU, PQ things and CA-PQ each within .01 of LoopMap's .465 / .458 / .605.
+- **G3 (worth switching):** flying below LoopMap's 2.09 % and edge pixels in the air below its 6.33 %, with Chamfer distance at most its .74 cm.
+
+**Refuted** if MDA misses G1 or G2. If it passes both and misses G3, it works and is no reason to switch. Go to val only if all three hold.
+
+**Arms, in this order.** MDA; MDA + EB; MDA's depth, one scale per view, in EB's cameras (repairs drift without touching an edge). Then, only if edges are still in the air, a mode selector without training, at first against its ceiling: the hypothesis of the four that is nearest to the truth. A selector stays only if it lowers `in the air` and `flying` in at least 4 of 5 rooms and costs no label score over .003.
+
+**Predictions.** MDA alone misses G1 by drift (AUC@3 under .95). In EB's cameras it passes G1 and G2. In the air at edges it lands between 4 and 6 %, so G3 hangs on LoopMap's Chamfer distance, which I expect it to miss.
