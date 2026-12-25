@@ -1,15 +1,12 @@
 """E161d's oracles on an outline whose answer is known."""
 
-from pathlib import Path
-
 import pytest
 import torch
 
-RELEASE = Path("data/third_party/resdba_release").resolve()
-if not RELEASE.is_dir():
-    pytest.skip("EB-ResDBA's release is not there", allow_module_level=True)
+from tests.resdba_release import released
 
-from experiments.scripts.e161d_oracle import KINDS, best  # noqa: E402 - only with the release
+with released():
+    from experiments.scripts.e161d_oracle import KINDS, best
 
 
 @pytest.mark.parametrize("kind", KINDS)

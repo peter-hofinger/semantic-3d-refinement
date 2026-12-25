@@ -1,24 +1,21 @@
 """E161c's Self-Snap on ramps whose answer is known."""
 
-from pathlib import Path
-
 import numpy as np
 import pytest
 import torch
 
-RELEASE = Path("data/third_party/resdba_release").resolve()
-if not RELEASE.is_dir():
-    pytest.skip("EB-ResDBA's release is not there", allow_module_level=True)
+from src.refinement.cameras import Cameras
+from tests.resdba_release import released
 
-from experiments.scripts.e161c_self_snap import (  # noqa: E402 - only with the release
-    Snap,
-    hangs,
-    own_scores,
-    ramps,
-    self_snap,
-    thin,
-)
-from src.refinement.cameras import Cameras  # noqa: E402
+with released():
+    from experiments.scripts.e161c_self_snap import (
+        Snap,
+        hangs,
+        own_scores,
+        ramps,
+        self_snap,
+        thin,
+    )
 
 HEIGHT, WIDTH = 40, 60
 

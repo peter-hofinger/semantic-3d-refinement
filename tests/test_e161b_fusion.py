@@ -1,6 +1,5 @@
 """E161b's splice on corruptions whose answer is known."""
 
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,20 +9,18 @@ from torch.nn.functional import avg_pool2d
 
 from src.evaluation.labeled import LabeledCloud
 from src.refinement.cameras import Cameras
+from tests.resdba_release import released
 
-RELEASE = Path("data/third_party/resdba_release").resolve()
-if not RELEASE.is_dir():
-    pytest.skip("EB-ResDBA's release is not there", allow_module_level=True)
-
-from experiments.scripts.e161b_fusion import (  # noqa: E402 - only with the release
-    Splice,
-    bias,
-    near_scores,
-    snap_edges,
-    splice,
-    true_band,
-    vouched,
-)
+with released():
+    from experiments.scripts.e161b_fusion import (
+        Splice,
+        bias,
+        near_scores,
+        snap_edges,
+        splice,
+        true_band,
+        vouched,
+    )
 
 
 def bar() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
