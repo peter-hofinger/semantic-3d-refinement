@@ -14497,3 +14497,30 @@ Val only if all four hold. At most one change after the audit.
 **Gate, set by the brief:** go on to a Potts solver only if *two* or *three* falls below 9.5 % edge flying on ScanNet++ dev, or clearly below 18 % on the bedroom. The better of r = 3 and 4 counts. Otherwise stop and log the ceiling.
 
 **Prediction.** Bedroom fails: 62 % of what E161c left there had the right depth in its own view. Dev is near the line, 9 to 10 %.
+
+## E161d: result -> stopped at the ceiling: near or far for the whole edge band gives 10.4 % edge flying at best, no Potts solver built (issue #162, 25.12.)
+Edge flying, the truth choosing, all points kept but for the filter:
+
+| | dev, 5 rooms | bedroom |
+|---|---|---|
+| LoopMap | 14.2 % | 25.0 % |
+| E161c's oracle, ramps only | 11.5 % | 21.3 % |
+| *two*: near or far, r = 3 / 4 | 11.4 / 11.4 % | 20.5 / 20.4 % |
+| *three*: or its own depth, r = 3 / 4 | **10.4** / 10.5 % | 19.7 / **19.6** % |
+| *any* solid depth of the window, r = 3 / 4 | 7.8 / 7.5 % | 16.9 / 16.3 % |
+| *true* depth in the band, r = 3 / 4 | 3.6 / 3.2 % | 9.2 / 8.5 % |
+| LoopMap, filtered (94.1 / 92.3 % kept) | 8.7 % | 10.4 % |
+
+With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; bedroom .95 cm, 92.1 %, 4.57. The band holds 11.2 / 13.6 % of dev's pixels and 13.2 / 15.9 % of the bedroom's, more than the 5 to 10 % expected.
+
+**Gate.** Fails on both: 10.4 % against 9.5 %, 19.6 % against 18 %. Stopped as planned: no solver, no labels, no blind audit, no val.
+
+**What was learned.**
+- Unlocking solid outlines is worth .1 points on dev with two labels and 1.0 with the pixel's own depth as a third. A solver without the truth would get less.
+- The place is right, the candidates are not: the true depth in the same band gives 3.2 %. Two copied depths are too coarse a choice, and most of what is missing is a depth that neither side offers.
+- *Any* passes 9.5 %, but it is no two-label problem and flatters itself: the truth picks the closest of up to 121 or 169 depths, and with so many one fits by chance. It was in the plan as a bound, not as a way through the gate.
+- **Limits of these ceilings.** The truth picks by depth error, not by flying points, so they are not strict bounds: E161b's best reached 10.6 % on dev, below *two*. They also hold for one definition of the sides, the closest solid pixel across the widest gap; others were not tried after the gate had failed.
+
+**Prediction.** Right on the bedroom; on dev 9 to 10 % was foreseen, 10.4 % came.
+
+**So** E161 to E161d agree: at 100 % of the points, moving LoopMap's edge pixels onto its own nearby surfaces ends near 10 to 11 % edge flying on dev, the filter gives 8.7 %. Going lower needs new depth at edges, which is another project.
