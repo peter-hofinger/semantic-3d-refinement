@@ -14332,3 +14332,36 @@ Nothing trained, $0.00 API, val and test not read. Means over the 5 ScanNet++ de
 **Verdict.** Refuted as a drop-in at this setting (one checkpoint, 20 wide-angle views, 504 px); this says nothing about MDA on ordinary lenses. Stay on LoopMap. Its full cloud already meets the issue's 2-4 % on ScanNet++, and dropping `--filter-visible` there costs .8 points of flying and gains .06 PQ things. Phase 2 (a K = 2 head on LoopMap) was conditional on this step, so it does not follow. What remains for it is narrow: .6 points of flying at edges on ScanNet++, more on thin bars like the bed's (13 % of LoopMap's edge pixels in the air there). A cheap test before any training would be how much of the bed an oracle for LoopMap's edge pixels gives back.
 
 **Figure** (looked at, not in git): `runs/e161_mda/e161_mda_bedframe_and_scannet_dev.png` by `e161_mda_figures.py`.
+
+## E161b: LoopMap's interiors and cameras with MDA's edges, no training, plan (issue #162, 25.12.)
+**Question.** E161 refuted MDA as a backbone, yet in its picture the spray around monitors and plants is thinner than LoopMap's and the bed's scrollwork survives. LoopMap has the cameras and the surfaces, MDA perhaps the edges. Does a fusion have both, with every pixel kept? Same rooms, masks, labels v0.2 and scorers as E161; dev only, val and test not read; nothing trained or downloaded.
+
+**Arms** (`experiments/scripts/e161b_fusion.py`), all in LoopMap's cameras:
+- *Control, snapped by DAV2:* EB-ResDBA's edge snap without its bundle adjustment, prior Depth Anything V2 Large as shipped. A prior with one depth per pixel; if it does as well, the mixture is not the reason.
+- *A, snapped by MDA:* the same snap, MDA's mode as prior. Its donors are LoopMap's own pixels, so it cannot bring back a bar that LoopMap lost.
+- *B, spliced with MDA:* 1 px around the edges of either depth (3 x 3 log-depth range over .05, the snap's threshold), MDA's mode times exp(b), b the smooth log gap between both fitted on the pixels outside that band. LoopMap is untouched elsewhere.
+- *Oracle:* B with the true depth in MDA's place. Not a method: it says what perfect edges are worth in LoopMap's cameras.
+
+**New numbers.** *Edge flying*: the flying share among the points within 3 px of a jump of the true depth (3 x 3 window over 10 % and 20 cm, holes ignored). *Edge found*: true points of that band with a point within 2 cm; without it, a method that loses the bars looks clean.
+
+**Seen before this plan: the bedroom**, on which B's settings were swept (sigma 2, 4, 8; 1 or 2 px; mode, or the component nearest to LoopMap). The sweep moves edge flying by 2 points in all. On ScanNet++ no fusion was scored.
+
+| bedroom, all pixels | Chamfer (cm) | F@2cm | normals | flying | edge flying | edge found | in the air at edges |
+|---|---|---|---|---|---|---|---|
+| LoopMap | 1.25 | 77.4 | 4.8 | 4.95 % | 25.0 % | 90.7 % | 13.4 % |
+| snapped by DAV2 | 1.18 | 79.9 | 4.7 | 4.69 % | 23.5 % | 91.2 % | 7.9 % |
+| snapped by MDA (A) | 1.39 | 70.5 | 4.7 | 5.58 % | 23.8 % | 87.8 % | 6.7 % |
+| spliced with MDA (B) | 1.25 | 77.0 | 4.8 | 4.99 % | 23.6 % | 90.1 % | 9.5 % |
+| oracle edges | .67 | 96.6 | 4.2 | 2.21 % | 9.3 % | 98.0 % | 1.0 % |
+
+So perfect edges would help a lot, and on the bedroom neither A nor B gets a tenth of the way in edge flying.
+
+**Gates,** means over the 5 ScanNet++ dev rooms, best of A and B:
+- **G1 geometry:** Chamfer distance at most .75 cm and F@2cm at least 94 %.
+- **G2 edges:** edge flying at most half of LoopMap's, and lower than the control's.
+- **G3 labels:** mIoU, PQ things, CA-PQ and PQ things on the surface at least LoopMap's.
+- **G4 eyes:** on four blinded close-ups (five methods in one shuffled order, truth beside them, scored 1 to 5 before the key is read) a mean of 4 or more for spray and for thin structures, and above LoopMap in both.
+
+**Refuted** if G2 or G4 fails; val only if all four hold. After the blind audit at most one change, chosen from a close look at the worst artifact.
+
+**Prediction.** G1 holds, since little is touched. G2 fails: a fused edge pixel lands on a side, but MDA's outlines are not LoopMap's, and one pixel of foreground too many still flies in the next view. A does no better than the control.
