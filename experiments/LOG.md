@@ -14303,3 +14303,32 @@ Gates, means over the 5 ScanNet++ dev rooms, best of MDA's arms, every pixel kep
 **Arms, in this order.** MDA; MDA + EB; MDA's depth, one scale per view, in EB's cameras (repairs drift without touching an edge). Then, only if edges are still in the air, a mode selector without training, at first against its ceiling: the hypothesis of the four that is nearest to the truth. A selector stays only if it lowers `in the air` and `flying` in at least 4 of 5 rooms and costs no label score over .003.
 
 **Predictions.** MDA alone misses G1 by drift (AUC@3 under .95). In EB's cameras it passes G1 and G2. In the air at edges it lands between 4 and 6 %, so G3 hangs on LoopMap's Chamfer distance, which I expect it to miss.
+
+## E161: result -> refuted: MDA's cameras fail on ScanNet++'s wide lens, and in good cameras it still has 4 x LoopMap's flying points, 7 of 8 of them away from any edge (issue #162, 25.12.)
+Nothing trained, $0.00 API, val and test not read. Means over the 5 ScanNet++ dev rooms, 20 views, labels v0.2 on every row; s and GB are the backbone's alone (median, largest), + EB-ResDBA's 7.8 s where it runs, + 1.5 s for the selector. *Surface*: PQ things by E158l's rule, the nearest point within 5 cm of each true one.
+
+| | kept | Chamfer (cm) | F@2cm | AUC@3 | AUC@30 | normals | flying | in the air at edges | mIoU | PQ things | CA-PQ | floor right | PQ things, surface | s | GB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Déjà View | 100 % | 1.24 | 82.6 | .818 | .981 | 7.6 | 5.5 % | 14.4 % | .455 | .448 | .589 | .966 | .451 | 0.9 | 3.3 |
+| **LoopMap** | 100 % | .74 | 94.6 | .984 | .998 | 2.9 | **2.1 %** | **6.3 %** | .465 | .458 | .605 | .975 | .475 | 22.6 | 7.8 |
+| LoopMap, filtered | 94.1 % | .74 | 94.5 | .984 | .998 | 1.7 | 1.3 % | | .432 | .397 | .525 | .956 | .468 | | |
+| PanSt3R v2 | 100 % | 1.80 | 70.0 | .529 | .931 | 11.1 | 9.2 % | | .499 | .447 | .488 | .879 | .401 | 12.2 | |
+| **MDA** | 100 % | 4.51 | 32.9 | .150 | .764 | 6.4 | 30.9 % | 7.6 % | .360 | .118 | .184 | .952 | .078 | 1.9 | 6.2 |
+| MDA + EB | 100 % | 2.24 | 60.9 | .621 | .954 | 6.3 | 15.0 % | 8.3 % | .460 | .446 | .570 | .970 | .372 | | |
+| MDA's depth in EB's cameras | 100 % | 2.22 | 59.7 | .621 | .954 | 4.8 | 16.7 % | 7.6 % | .446 | .418 | .560 | .971 | .353 | | |
+| MDA's depth in LoopMap's cameras | 100 % | 1.50 | 76.4 | .984 | .998 | 4.8 | 8.5 % | 7.6 % | .449 | .442 | .577 | .972 | .422 | | |
+| the same, modes selected (both) | 100 % | 1.50 | 76.6 | .984 | .998 | 6.3 | 8.3 % | 7.4 % | .456 | .445 | .574 | .973 | .438 | | |
+
+**Gates.** G1 fails: it fits in 10 GB, but the best arm flies 8.3 % (bar 4). G2 fails: that arm is .009 / .013 / .031 under LoopMap in mIoU / PQ things / CA-PQ (bar .01 each; standard errors .009 / .010 / .025, so the label loss is within the rooms' spread and the geometry's is not). G3 fails on all three numbers; flying is higher than LoopMap's in 5 of 5 rooms (+6.2 points, standard error 2.0). **No val.**
+
+- **MDA's cameras break on these rooms.** Its focal length is 2 to 15 % short and rotations are off by up to 27 degrees; on the bedroom both are right (focal ratio 1.004). ScanNet++'s images span 109 to 124 degrees, Hypersim's 60, and the 109 degree office is the best of the five (AUC@3 .60, the others .01 to .05). The lens is the likely reason but was not isolated. It is not our adapter: the released path without its fast mode gives the same cameras, a middle view put first does not help.
+- **EB-ResDBA repairs drift, not this.** On the bedroom AUC@3 goes .763 -> .998 and F@2cm to 89.2, the best there; on ScanNet++ it stops at .621.
+- **An arm added after seeing this:** MDA's depth, one scale per view, in LoopMap's cameras. It was not in the plan. It is the kindest test of MDA's edges, and needs LoopMap to run anyway.
+- **Most of what flies is no edge.** There 7.5 of the 8.5 points of flying share lie away from any true depth step, 1.0 at one (LoopMap: 1.5 and 0.6). These are surfaces set some centimetres too near, which no choice between modes moves. By eye the spray around monitors and plants is thinner than LoopMap's, so the picture flatters MDA and the number does not.
+- **At edges MDA beats Déjà View by half and not LoopMap:** 7.6 % of edge pixels in the air against 14.4 and 6.3. My prediction of 4 to 6 % was wrong, as was the one that EB's cameras suffice.
+- **The mode is not the best of the four.** An oracle that takes the hypothesis nearest to any surface of the window leaves 4.1 %. The selector (`e161_mda_select.py`: density, agreement of the other views, like-coloured neighbours; w = 3 swept on the bedroom, where it took 11.4 to 10.1 %) gets a tenth of that way: 7.4 % (views alone 7.5, colour alone 7.7). It lowers both edge measures in 4 and 5 of 5 rooms and no label by over .003, so it passes its written rule, but by .2 points of flying, at +1.5 degrees of normals and, on the bedroom, flying 8.6 -> 12.1 %. That is no clear gain: dropped.
+- **The bed.** MDA keeps the curved end that the filter erases, and sprays points around it: flying 15.5 %, in LoopMap's cameras 8.6, against 6.5 for LoopMap + EB and 3.8 filtered.
+
+**Verdict.** Refuted as a drop-in at this setting (one checkpoint, 20 wide-angle views, 504 px); this says nothing about MDA on ordinary lenses. Stay on LoopMap. Its full cloud already meets the issue's 2-4 % on ScanNet++, and dropping `--filter-visible` there costs .8 points of flying and gains .06 PQ things. Phase 2 (a K = 2 head on LoopMap) was conditional on this step, so it does not follow. What remains for it is narrow: .6 points of flying at edges on ScanNet++, more on thin bars like the bed's (13 % of LoopMap's edge pixels in the air there). A cheap test before any training would be how much of the bed an oracle for LoopMap's edge pixels gives back.
+
+**Figure** (looked at, not in git): `runs/e161_mda/e161_mda_bedframe_and_scannet_dev.png` by `e161_mda_figures.py`.

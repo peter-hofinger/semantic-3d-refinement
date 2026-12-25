@@ -15,8 +15,11 @@ through the shipped surface labels like every baseline.
 - `predict [--native]`: MDA on the prepared 504 px views (a grid of its 14 px patches, so
   nothing is resampled): geometry, the mixture, seconds and peak memory. `--native` is the
   released path (weights in single precision, LBFGS mode search), else its own fast path.
-- `refine`: EB-ResDBA on MDA's geometry, as on the other backbones.
+- `refine`: EB-ResDBA on MDA's geometry, as on the other backbones, and a third arm of
+  MDA's own depth in the refined cameras, a fourth of it in LoopMap's.
+- `checks [--native]`: is it the fast path, or the first view, that makes the cameras bad?
 - `edges`: what each depth map does at true depth edges, apart from any camera.
+- `where`: whether the flying points sit at true depth edges or elsewhere.
 - `label`: linked SAM 3 masks and surface labels v0.2 on every arm, scored in workers.
 - `table`: means over the rooms.
 
@@ -64,7 +67,8 @@ HARMLESS = [  # what the training run pickled beside the weights: optimizer sett
     (dict, "pl_bolts.optimizers.lr_scheduler.LinearWarmupCosineAnnealingLR"),
 ]  # fmt: skip
 BASELINES = ("Déjà View", "LoopMap", "LoopMap + EB")
-MDA, REFINED = "MDA", "MDA + EB"
+MDA, REFINED, POSED = "MDA", "MDA + EB", "MDA in EB's cameras"
+CEILING, HOSTED = "MDA nearest of K", "MDA in LoopMap's cameras"
 JUMP = 0.1  # relative depth step of an edge
 CHUNK = 4  # views a mode search holds; the released 16 needs over 10 GB with LBFGS
 WORKERS = 5
@@ -185,9 +189,81 @@ def refine(scenes: list[str]) -> None:
             row = {"seconds": seconds, "peak GB": peak}
             e.write(OUT / "seconds" / f"{scene}__{REFINED}.json", row)
             print(REFINED, scene, row, flush=True)
+            for arm, host in ((POSED, REFINED), (HOSTED, "LoopMap")):
+                posed(scene, host).save(geometry_path(scene, arm))
+
+
+def posed(scene: str, host: str) -> Geometry:
+    """MDA's own depth, one scale per view, in the cameras of another arm."""
+    raw, new = geometry_of(scene, MDA), geometry_of(scene, host)
+    scale = np.median(new.depth / raw.depth, (1, 2), keepdims=True).astype(np.float32)
+    return Geometry(raw.depth * scale, raw.confidence, new.intrinsics, new.cam_to_world)
+
+
+def checks(scenes: list[str], *, native: bool) -> None:
+    """Print pose AUC@3 / @30 and focal ratio with the first or a middle view put first.
+
+    MDA places every camera relative to its first view, which might be a poor one.
+    """
+    net = load(native=native)
+    for scene in scenes:
+        views = views_of(scene)
+        for first in (0, len(views) // 2):
+            order = [first, *(i for i in range(len(views)) if i != first)]
+            got, _ = predict(net, views.images[order])
+            auc = e.pose_auc(got.cam_to_world, views.cam_to_world[order])
+            focal = got.intrinsics[:, 0, 0] / views.intrinsics[order, 0, 0]
+            print(f"{scene} native {native} first {first}: "
+                  f"{auc['pose_auc_3']:.3f} / {auc['pose_auc_30']:.3f}, "
+                  f"focal x {focal.mean():.3f}", flush=True)  # fmt: skip
+
+
+def ceiling(scene: str, true: np.ndarray) -> np.ndarray:
+    """Per pixel the hypothesis nearest to any true surface of its window.
+
+    No choice among the K and the mode can leave fewer pixels in the air.
+    """
+    mode = geometry_of(scene, MDA).depth
+    with np.load(OUT / "mixture" / f"{scene}.npz") as f:
+        every = np.concatenate((mode[None], f["depth"])).astype(np.float64)
+    ratio = np.where(true > 0, true / mode, np.nan)
+    scale = np.nanmedian(ratio, (1, 2), keepdims=True)
+    window = windows(true)
+    flat = (every * scale).reshape(len(every), len(true), 1, -1)
+    far = np.stack([np.abs(window - d).min(1) for d in flat])
+    best = far.argmin(0).reshape(mode.shape)
+    return np.take_along_axis(every, best[None], 0)[0]
 
 
 # --- edges, without cameras -----------------------------------------------------------
+
+
+def windows(true: np.ndarray) -> np.ndarray:
+    """The 5 x 5 pixels around each one, (V, 25, H W), 0 beyond the image."""
+    images = torch.from_numpy(true).double()[:, None]
+    return torch.nn.functional.unfold(images, 5, padding=2).numpy()
+
+
+def steps(window: np.ndarray) -> np.ndarray:
+    """Where a window (V, 25, N) without a hole spans over `JUMP` and over 4 `FRONT`."""
+    low, high = window.min(1), window.max(1)
+    return (low > 0) & (high - low > np.maximum(JUMP * low, 4 * e.FRONT))
+
+
+def where(scenes: list[str], arms: list[str]) -> None:
+    """Print which share of all points flies, split into true edges and the rest."""
+    for arm in arms:
+        rows = []
+        for s in scenes:
+            ctx = e.context(s, "dev")
+            truth, gt = ctx["sc"].cloud, ctx["gt"].depth
+            with np.load(OUT / "clouds" / f"{s}__{arm}" / "cloud.npz") as f:
+                at = align_output(truth, f["points"])[0]
+            edge = steps(windows(gt)).reshape(gt.shape)[truth.pixels]
+            rows.append([
+                e.flying(at[some], ctx["views"], gt) * some.mean() for some in (edge, ~edge)
+            ])  # fmt: skip
+        print(arm, "edges / elsewhere, % of all:", 100 * np.mean(rows, 0).round(4))
 
 
 def between(depth: np.ndarray, true: np.ndarray) -> dict[str, float]:
@@ -202,12 +278,9 @@ def between(depth: np.ndarray, true: np.ndarray) -> dict[str, float]:
     known = true > 0
     ratio = np.where(known, true / depth, np.nan)
     fitted = depth * np.nanmedian(ratio, (1, 2), keepdims=True)
-    pad = torch.from_numpy(true).double()[:, None]
-    window = torch.nn.functional.unfold(pad, 5, padding=2).numpy()  # (V, 25, H W)
-    d = fitted.reshape(len(depth), 1, -1)
-    inside = (window > 0).all(1)
+    window = windows(true)
+    d, edge = fitted.reshape(len(depth), 1, -1), steps(window)
     low, high = window.min(1), window.max(1)
-    edge = inside & (high - low > np.maximum(JUMP * low, 4 * e.FRONT))
     in_range = (d[:, 0] > low + e.FRONT) & (d[:, 0] < high - e.FRONT)
     free = (np.abs(window - d) > e.FRONT).all(1)
     return {
@@ -222,7 +295,10 @@ def edges(scenes: list[str], arms: list[str]) -> None:
         rows = {}
         for s in scenes:
             gt = e.GroundTruth.load(e.folder_of(s, "dev") / f"gt_{e.STEM}.npz")
-            rows[s] = between(geometry_of(s, arm).depth.astype(np.float64), gt.depth)
+            depth = (
+                ceiling(s, gt.depth) if arm == CEILING else geometry_of(s, arm).depth
+            )
+            rows[s] = between(depth.astype(np.float64), gt.depth)
             e.write(OUT / "edges" / arm / f"{s}.json", rows[s])
         each = [r["between"] for r in rows.values()]
         print(
@@ -377,10 +453,14 @@ def main() -> None:
         run(scenes, native="--native" in flags)
     elif command == "refine":
         refine(scenes)
+    elif command == "checks":
+        checks(scenes, native="--native" in flags)
     elif command == "edges":
-        edges(scenes, arms or [*BASELINES, MDA, REFINED])
+        edges(scenes, arms or [*BASELINES, MDA, REFINED, POSED, HOSTED, CEILING])
+    elif command == "where":
+        where(scenes, arms or ["LoopMap", HOSTED])
     elif command == "label":
-        label(scenes, arms or [*BASELINES, MDA])
+        label(scenes, arms or [*BASELINES, MDA, REFINED, POSED, HOSTED])
     else:
         table(scenes)
 

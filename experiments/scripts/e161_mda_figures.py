@@ -1,13 +1,12 @@
 """E161's previews: clouds with every pixel kept, side by side, in runs/e161_mda.
 
-`uv run python -m experiments.scripts.e161_mda_figures bedframe [arm ...]`: the bedroom
-from between its cameras and close to the bed's headboard, in the photographs' colours and
-with the surface labels. Drawn by `e158_surface_figures`: one square of 1.5 pixels per
+`uv run python -m experiments.scripts.e161_mda_figures`: the bedroom from between its
+cameras and close to the bed's curved end, and two ScanNet++ dev rooms, in the photographs'
+colours and with the surface labels. Drawn by `e158_surface_figures`: one square of 1.5 pixels per
 point, only points that face the camera, one Sim(3) per cloud onto the truth.
 """
 
-import sys
-from pathlib import Path
+import json
 
 import numpy as np
 from matplotlib import pyplot as plt
@@ -18,7 +17,25 @@ from src.analysis.render import Camera, intrinsics
 from src.panoptic_surface import pinholes
 from src.segmentation.base import Segmentation
 
-BEDROOM = "ai_006_007_cam_00"
+ARMS = {  # row of `e161_mda`: head of its column
+    "LoopMap + EB": "LoopMap + EB\nfull",
+    "LoopMap + EB, filtered": "LoopMap + EB\n--filter-visible",
+    x.MDA: "MDA\nunfiltered, 100 % of the points",
+    "MDA by both": "MDA in LoopMap's cameras\nmode selected, 100 % of the points",
+}
+BLOCKS = {  # scene: title, shots (view, step aside in m, field of view, turn right and down)
+    "ai_006_007_cam_00": ("bedroom ai_006_007 (Hypersim)", [
+        (18, (0.3, -0.1, 0.0), 60.0, (0, 0)), (18, (0.3, -0.1, 0.0), 30.0, (14, 12)),
+    ]),
+    "7b6477cb95": ("office 7b6477cb95 (ScanNet++ dev)", [(17, (0.2, -0.1, 0.0), 80.0, (0, 0))]),
+    "5942004064": ("flat 5942004064 (ScanNet++ dev)", [(18, (0.2, -0.1, 0.0), 80.0, (0, 0))]),
+}  # fmt: skip
+CAPTION = (
+    "Look at the bed's curved end: the filter erases it, MDA keeps it but sprays points around it. "
+    "On ScanNet++ MDA's own cameras fail, so the room falls apart;\nin LoopMap's cameras it holds "
+    "and the spray looks thinner, but over twice as many points hang 5 cm before the surface. Numbers are of the room above them. "
+    "Instances have the colour of the true one they cover best; gray: no label."
+)
 f.SIZE, f.OVER = (420, 600), 2
 
 
@@ -85,32 +102,51 @@ def panels(
     return rows
 
 
-def sheet(rows: list[list[np.ndarray]], heads: list[str], path: Path) -> None:
-    """Panels in a plain grid."""
-    fig, axes = plt.subplots(
-        len(rows), len(heads), figsize=(5 * len(heads), 3.6 * len(rows)),
-        layout="constrained", squeeze=False,
-    )  # fmt: skip
-    for line, row in zip(axes, rows, strict=True):
-        for ax, image in zip(line, row, strict=True):
-            ax.imshow(image)
-            ax.set(xticks=[], yticks=[])
-    for ax, head in zip(axes[0], heads, strict=True):
-        ax.set_title(head)
-    fig.savefig(path, dpi=100)
-    print(path)
+def numbers(row: str, scene: str) -> str:
+    """One room's scores under its column."""
+    r = json.loads(x.score_path(row, scene).read_text())
+    return (
+        f"Chamfer {r['chamfer']:.2f} cm   F@2cm {r['f2']:.1f} %\n"
+        f"normals {r['normal']:.1f}°   flying {r['flying']:.1f} %   kept {r['kept']:.0f} %\n"
+        f"mIoU {r['miou']:.3f}   PQ things {r['pq_th']:.3f}   CA-PQ {r['pq_agnostic']:.3f}"
+    )
 
 
 def main() -> None:
-    """Draw the bedroom preview."""
-    arms = sys.argv[2:] or ["LoopMap + EB", "LoopMap + EB, filtered", x.MDA]
-    ctx = x.e.context(BEDROOM, "dev")
-    cameras = [
-        camera(ctx, 18, (0.3, -0.1, 0.0), 60.0, (0, 0)),
-        camera(ctx, 18, (0.3, -0.1, 0.0), 28.0, (0, 0)),
-    ]
-    rows = panels(BEDROOM, arms, cameras, labels=True)
-    sheet(rows, [*arms, "GT depth (drawn alike)"], x.OUT / "bedframe_check.png")
+    """Draw every block and write the page."""
+    rows, sides, feet = [], [], {}
+    for scene, (title, shots) in BLOCKS.items():
+        f.ROOMS[scene] = ("dev", title, shots[0][0], shots[0][1], shots[0][2])
+        ctx = x.e.context(scene, "dev")
+        for i, shot in enumerate(shots):
+            drawn = panels(scene, list(ARMS), [camera(ctx, *shot)], labels=True)
+            rows += drawn
+            sides += [
+                f"{title}\n{'close-up, ' if i else ''}{k}" for k in ("RGB", "instances")
+            ]
+        feet[len(rows) - 1] = [
+            *(numbers(a, scene) for a in ARMS),
+            "one Sim(3) per cloud",
+        ]
+    fig, axes = plt.subplots(
+        len(rows), len(ARMS) + 1, figsize=(5 * len(ARMS) + 5, 3.7 * len(rows) + 1.5),
+        layout="constrained",
+    )  # fmt: skip
+    for i, (line, row) in enumerate(zip(axes, rows, strict=True)):
+        line[0].set_ylabel(sides[i], fontsize=13)
+        for j, (ax, image) in enumerate(zip(line, row, strict=True)):
+            ax.imshow(image)
+            ax.set(xticks=[], yticks=[])
+            if i in feet:
+                ax.set_xlabel(feet[i][j], fontsize=13)
+    for ax, head in zip(
+        axes[0], [*ARMS.values(), "GT depth\n(drawn alike)"], strict=True
+    ):
+        ax.set_title(head, fontsize=16, weight="bold")
+    fig.supxlabel(CAPTION, fontsize=14)
+    path = x.OUT / "e161_mda_bedframe_and_scannet_dev.png"
+    fig.savefig(path, dpi=100)
+    print(path)
 
 
 if __name__ == "__main__":
