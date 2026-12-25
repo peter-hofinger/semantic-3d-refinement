@@ -14481,7 +14481,7 @@ Val only if all four hold. At most one change after the audit.
 **What was learned.**
 - **The ceiling is the finding.** With the truth choosing the side each time, edge flying is still 11.5 % (bedroom 21.3 %). Self-Snap is within .2 points of it on dev, so no better cue for the choice, colour, views or a network, can help this design.
 - **Why.** Over half of the flying edge points left were never on a ramp (54 %, bedroom 50 %). On the bedroom 62 % of them have the right depth in their own view, within 3 %: they fly because views do not meet to the pixel. On dev it is 18 %, and 57 % are off by more than 10 %: there LoopMap's outline itself is off.
-- E161b's best is below that ceiling because its donors lie up to 7 px away and it may move solid pixels; it pays with the slab over the picture and, on the bedroom, with 6.6 points of F@2cm, partly by alignment.
+- E161b's best is below that ceiling, probably (not ablated) because its donors lie up to 7 px away and it may move solid pixels; it pays with the slab over the picture and, on the bedroom, with 6.6 points of F@2cm, partly by alignment.
 - **Parts, dev:** without colour 12.0 %, with the views' vote (w = .5) 11.5 %, one pass 11.7 %. Colour matters on the bedroom (F@2cm 72.1 without) and little on dev, where thin things are even .6 points better without.
 - **The one change after the audit is rejected.** Small clumps still hang in the air; pixels between a nearer and a farther surface were denied the status of a surface (`strict`). Worse on both: 12.0 % and 22.4 %, thin things kept 96.2 % for 99.2 %. Not labelled, not drawn.
 
