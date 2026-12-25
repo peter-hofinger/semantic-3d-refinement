@@ -14,6 +14,7 @@ TIP 2012, which sums: then a wall outvotes a bar before it by its number of pixe
 
 A pixel of which `COMPANY` neighbours share its depth lies on a surface: it may offer its
 depth even inside a ramp, so that a bar two pixels wide has a say, and it never moves.
+`strict` takes this from pixels that hang between two surfaces; it scored worse.
 
 m is what the other views say: the mean over those that the point projects into of +1 if
 a depth of the 3 x 3 pixels there agrees within `SLACK`, -1 if all nine lie behind it, 0
@@ -60,6 +61,7 @@ class Snap:
     colour: float = 0.1  # s_c, of RGB in 0..1
     reach: float = 3.0  # s_r, pixels
     views: float = 0.0  # w
+    strict: bool = False  # what hangs between two surfaces is none, see `hangs`
     passes: int = 2  # a second one lets go of ramps wider than the first could leave
 
 
@@ -81,6 +83,14 @@ def on_surface(log: Tensor) -> Tensor:
         if (v, u) != (1, 1):
             count += (around[:, v : v + height, u : u + width] - log).abs() < SLACK
     return count >= COMPANY
+
+
+def hangs(log: Tensor, ramp: Tensor, cfg: Snap) -> Tensor:
+    """Ramp pixels (V, H, W) with a nearer and a farther surface off the ramp around."""
+    size = 2 * cfg.radius + 1
+    far = max_pool2d(log.where(~ramp, -torch.inf)[:, None], size, 1, cfg.radius)
+    near = -max_pool2d((-log).where(~ramp, -torch.inf)[:, None], size, 1, cfg.radius)
+    return ramp & (far[:, 0] - log > cfg.tau) & (log - near[:, 0] > cfg.tau)
 
 
 def vote(points: Tensor, view: Tensor, depth: Tensor, rig: Cameras) -> Tensor:
@@ -151,6 +161,8 @@ def self_snap(
     for _ in range(cfg.passes):
         log, ramp = depth.log(), ramps(depth, cfg)
         firm = on_surface(log)
+        if cfg.strict:
+            firm &= ~hangs(log, ramp, cfg)
         out = depth.clone()
         for at in (ramp & ~firm).nonzero().split(CHUNK):
             view, v, u = at.unbind(1)
@@ -316,6 +328,7 @@ def main() -> None:
         compare(scenes, {
             "as set": one, "no colour": replace(one, colour=1e3),
             "with views": replace(one, views=0.5), "one pass": replace(one, passes=1),
+            "strict": replace(one, strict=True),
         })  # fmt: skip
     elif command == "label":
         b.x.label(scenes, [RIVAL, SELF])

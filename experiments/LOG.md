@@ -14447,3 +14447,44 @@ Every fusion looks much cleaner than LoopMap, which overall flying (2.06 to 2.13
 Val only if all four hold. At most one change after the audit.
 
 **Prediction.** G2 and G3 hold, for 1 to 2 % of the pixels move. G1 fails on ScanNet++ too: near 13 %, since a pixel on the right surface of a wrong outline still flies. By eye the scattered points go and slightly fat outlines stay, so spray scores 3 to 4.
+
+## E161c: result -> the gates fail; Self-Snap clears the loose spray in .01 s, but no choice among LoopMap's own depths gets below 11.5 % edge flying (issue #162, 25.12.)
+**ScanNet++ dev, means over 5 rooms.** Every row but the filter keeps all points.
+
+| | Chamfer (cm) | F@2cm | normals | flying | edge flying | edge found | in the air at edges | mIoU | PQ things | CA-PQ | PQ things, surface | extra s per room |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | .738 | 94.63 | 2.91 | 2.09 % | 14.2 % | 91.2 % | 6.3 % | .465 | .458 | .605 | .475 | - |
+| LoopMap, filtered (94.1 % kept) | .744 | 94.52 | 1.66 | 1.27 % | 8.7 % | 82.4 % | - | .432 | .397 | .525 | .468 | - |
+| E161b's best: snapped by DAV2, where views agree | .737 | 94.50 | 2.93 | 1.87 % | 10.6 % | 90.5 % | 2.8 % | .464 | .456 | .603 | .475 | about 1.9, DAV2 .95 of it |
+| **Self-Snap** | .736 | 94.57 | 2.91 | 1.96 % | 11.7 % | 90.1 % | 2.2 % | .465 | .455 | .599 | .472 | .01 |
+
+**Bedroom.**
+
+| | Chamfer (cm) | F@2cm | normals | flying | edge flying | edge found | in the air at edges | mIoU | PQ things | CA-PQ | PQ things, surface |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | 1.25 | 77.4 | 4.75 | 4.95 % | 25.0 % | 90.7 % | 13.4 % | .403 | .286 | .416 | .295 |
+| LoopMap, filtered (92.3 % kept) | 1.28 | 76.5 | 4.11 | 2.52 % | 10.4 % | 75.1 % | - | .361 | .234 | .297 | .288 |
+| E161b's best | 1.39 | 70.8 | 4.73 | 5.23 % | 21.5 % | 88.4 % | 6.6 % | .419 | .299 | .402 | .305 |
+| **Self-Snap** | 1.27 | 75.2 | 4.72 | 4.82 % | 22.1 % | 89.6 % | 5.8 % | .395 | .286 | .420 | .294 |
+
+**Blind audit,** means over four close-ups, written before the key and the dev scores. The filter is given away by its holes and LoopMap by its spray, so only E161b's best against Self-Snap was blind.
+
+| | spray | thin | surfaces | instances | mean |
+|---|---|---|---|---|---|
+| LoopMap | 1.25 | 2.75 | 2.9 | 1.75 | 2.2 |
+| LoopMap, filtered | 4.75 | 2.0 | 4.1 | 3.75 | 3.7 |
+| E161b's best | 2.6 | 3.25 | 3.4 | 3.1 | 3.1 |
+| **Self-Snap** | 3.25 | 3.4 | 3.6 | 3.6 | 3.5 |
+
+**Gates.** G1 fails: 11.7 %, not 9.7 % (bedroom 22.1 %, not 20.8 %). G2 fails by .06 points of F@2cm; Chamfer holds and the normals do not change. G3 fails on CA-PQ, -.006, all of it from one room, 825d228aec (-.030); PQ things (-.0034) and PQ things on the surface (-.0035) miss by less than .001, mIoU holds. G4 fails: above LoopMap in both, below 4 in both. No val.
+
+**What was learned.**
+- **The ceiling is the finding.** With the truth choosing the side each time, edge flying is still 11.5 % (bedroom 21.3 %). Self-Snap is within .2 points of it on dev, so no better cue for the choice, colour, views or a network, can help this design.
+- **Why.** Over half of the flying edge points left were never on a ramp (54 %, bedroom 50 %). On the bedroom 62 % of them have the right depth in their own view, within 3 %: they fly because views do not meet to the pixel. On dev it is 18 %, and 57 % are off by more than 10 %: there LoopMap's outline itself is off.
+- E161b's best is below that ceiling because its donors lie up to 7 px away and it may move solid pixels; it pays with the slab over the picture and, on the bedroom, with 6.6 points of F@2cm, partly by alignment.
+- **Parts, dev:** without colour 12.0 %, with the views' vote (w = .5) 11.5 %, one pass 11.7 %. Colour matters on the bedroom (F@2cm 72.1 without) and little on dev, where thin things are even .6 points better without.
+- **The one change after the audit is rejected.** Small clumps still hang in the air; pixels between a nearer and a farther surface were denied the status of a surface (`strict`). Worse on both: 12.0 % and 22.4 %, thin things kept 96.2 % for 99.2 %. Not labelled, not drawn.
+
+**Prediction.** Right on G1 failing (11.7 %, better than the 13 % foreseen) and on the eye; wrong on G2 and G3, which miss narrowly.
+
+**Next.** What is left is between views, not within one: the outlines and cameras of LoopMap. The filter stays the shipped answer for clean pictures. MDA's clone and weights are deleted; E161's and E161b's MDA rows now need a download to repeat.

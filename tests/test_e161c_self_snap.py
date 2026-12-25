@@ -12,6 +12,7 @@ if not RELEASE.is_dir():
 
 from experiments.scripts.e161c_self_snap import (  # noqa: E402 - only with the release
     Snap,
+    hangs,
     own_scores,
     ramps,
     self_snap,
@@ -41,8 +42,9 @@ def bar(wide: int) -> tuple[torch.Tensor, torch.Tensor]:
 @pytest.mark.parametrize("views", [0.0, 0.5])
 @pytest.mark.parametrize("blind", [False, True])
 def test_ramps_beside_a_bar_go_to_their_colour_and_the_bar_stays(
-    blind: bool, views: float
-) -> None:  # noqa: FBT001 - pytest passes it by name
+    blind: bool,  # noqa: FBT001 - pytest passes it by name
+    views: float,
+) -> None:
     """Two pixels of ramp beside a bar 2 px wide return to the wall.
 
     blind: the other two views lost the bar and look through it; its colour saves it.
@@ -97,3 +99,17 @@ def test_thin_things_are_thin_and_a_lost_bar_is_wrong() -> None:
     assert not thin(bar(20)[0].numpy()).any()
     assert own_scores(5 * true, true) == {"edge right": 100.0, "thin right": 100.0}
     assert own_scores(np.full_like(true, 4.0), true)["thin right"] == 0.0
+
+
+def test_a_clump_between_bar_and_wall_hangs_and_the_bar_does_not() -> None:
+    """Four columns at 2.8 m keep each other company in the air; strictly, they go."""
+    true, on = bar(4)
+    images = torch.where(on[..., None], 0.9, 0.1).expand(-1, -1, -1, 3)
+    given, at = true.clone(), on.float().argmax(-1)[:, 0]
+    for i in range(3):
+        given[i, 18:22, at[i] + 4 : at[i] + 6] = 2.8
+    hung = hangs(given.log(), ramps(given, Snap()), Snap())
+    assert not hung[on].any()
+    assert not torch.equal(self_snap(given, rig(), images, Snap()), true)
+    got = self_snap(given, rig(), images, Snap(strict=True))
+    torch.testing.assert_close(got, true)

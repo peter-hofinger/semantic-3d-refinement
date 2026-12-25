@@ -25,7 +25,13 @@ FINAL = {
 }
 
 
-CAPTION = "to be written after the audit"
+CAPTION = (
+    "Look at the wall right of the rear monitor and the floor beside the arch: Self-Snap has far fewer stray points "
+    "than LoopMap, and arch and plant stay.\nThe gaps between the bars are still full of crumbs. The filter is "
+    "cleanest and loses the arch and most of the plant. Numbers are of the whole room above them;\n"
+    "at edges: within 3 px of a jump of the true depth. "
+    "Instances have the colour of the true one they cover best; gray: no label."
+)
 
 
 def patch(patches: dict[str, tuple], file: str) -> None:
