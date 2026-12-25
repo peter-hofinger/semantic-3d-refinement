@@ -14488,3 +14488,12 @@ Val only if all four hold. At most one change after the audit.
 **Prediction.** Right on G1 failing (11.7 %, better than the 13 % foreseen) and on the eye; wrong on G2 and G3, which miss narrowly.
 
 **Next.** What is left is between views, not within one: the outlines and cameras of LoopMap. The filter stays the shipped answer for clean pictures. MDA's clone and weights are deleted; E161's and E161b's MDA rows now need a download to repeat.
+
+## E161d: is a two-label Potts snap of the whole edge band worth building? Its ceiling first, plan (issue #162, 25.12.)
+**Question.** E161c moved ramp pixels only and came within .2 points of its oracle on dev, 11.5 % edge flying. LoopMap's outlines are also a pixel or two too fat, and those pixels look solid. If all pixels within 3 or 4 of a ramp may go to the near or the far surface, how low can edge flying get? Same rooms and scorers; dev only.
+
+**Before any solver** (`experiments/scripts/e161d_oracle.py`): the truth chooses, in LoopMap's scale, for every band pixel between the closest solid pixel's depth on either side of the widest depth gap (*two*), those and its own (*three*), any solid depth of the window (*any*, no local snap can do better by depth), or it is the true depth itself (*true*). A pixel without two sides stays.
+
+**Gate, set by the brief:** go on to a Potts solver only if *two* or *three* falls below 9.5 % edge flying on ScanNet++ dev, or clearly below 18 % on the bedroom. The better of r = 3 and 4 counts. Otherwise stop and log the ceiling.
+
+**Prediction.** Bedroom fails: 62 % of what E161c left there had the right depth in its own view. Dev is near the line, 9 to 10 %.
