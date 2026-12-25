@@ -14262,3 +14262,13 @@ Means over rooms. v0.1 is E158k's one run. s: median seconds a room, with the ba
 - **mIoU, PQ things and CA-PQ are v0.1's:** 24 means between -.0025 and +.0172, none further than two standard errors from zero. This is parity and not a gain.
 - **Repeatable:** 124 rooms and geometries, three runs each, equal in every stored array.
 - **The slow rooms are still slow.** Dev's slowest room took 2.1 s for linking and labels, val's takes 18.0. On ScanNet++ 17 of 80 pairs of a room and a geometry take over 3 s, on Hypersim 23 of 44. So "at most 3 s", which yardstick L asked for on dev, does not hold on val; the median room is 5 to 7 x faster than v0.1 and the slowest 4 to 9 x. Dev holds no room of the kind: it was too easy to find this. Where the time goes in these rooms was not looked into, since val is not for that.
+
+### E159f: how many pixels of things become floor or wall -> 4 % of the scored ones on ScanNet++, not 22 % (correction, 25.12.)
+The README said that on ScanNet++ dev 22 % of the true things' pixels end as floor, wall or ceiling. That counts every annotated object, also those outside the benchmark's classes, which all our scores treat as void. Recounted on v0.2's stored dev labels (`runs/e159/v02/labels`, first of three equal runs), on pixels with true depth; a thing is any true instance not named wall, floor or ceiling, and *scored* if its class is evaluated. Shares per room, then the mean over rooms, Déjà View / LoopMap; in brackets the range over rooms and both geometries:
+
+| | all true things | scored things | unscored things | unscored among true things |
+|---|---|---|---|---|
+| ScanNet++ dev (5) | 22.6 / 22.7 % (4 to 47) | **3.9 / 3.5 %** (2.1 to 6.7) | 41.9 / 41.7 % | 42 % (8 to 66) |
+| Hypersim dev (3) | 8.1 / 8.5 % (5 to 11) | **8.1 / 8.5 %** (5.0 to 10.9) | too few pixels | < .1 % |
+
+So the 22 % was counted right but reads as a loss in our scores, which it is not. The README now gives both. No label and no score changes.
