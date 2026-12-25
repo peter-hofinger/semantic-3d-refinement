@@ -135,8 +135,8 @@ def write(path: Path, row: dict) -> None:
 # --- scores ---------------------------------------------------------------------------
 
 
-def flying(points: np.ndarray, views: Views, depth: np.ndarray) -> float:
-    """Share of points (N, 3) that hang over `FRONT` before the true surface in a view.
+def flies(points: np.ndarray, views: Views, depth: np.ndarray) -> np.ndarray:
+    """Which points (N, 3) hang over `FRONT` before the true surface in a view.
 
     The true depth is the least of the 3 x 3 pixels around the projection, so that a
     point at a silhouette is not blamed for half a pixel.
@@ -155,7 +155,12 @@ def flying(points: np.ndarray, views: Views, depth: np.ndarray) -> float:
         inside = (cam[:, 2] > 0) & (u >= 0) & (v >= 0) & (u < width) & (v < height)
         at = closest[view, v[inside].astype(int), u[inside].astype(int)]
         out[np.flatnonzero(inside)[cam[inside, 2] < at - FRONT]] = True
-    return float(out.mean())
+    return out
+
+
+def flying(points: np.ndarray, views: Views, depth: np.ndarray) -> float:
+    """The share of points that fly."""
+    return float(flies(points, views, depth).mean())
 
 
 def cloud_scores(

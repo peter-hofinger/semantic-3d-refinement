@@ -9,6 +9,7 @@ import torch
 from torch.nn.functional import avg_pool2d
 
 from src.evaluation.labeled import LabeledCloud
+from src.refinement.cameras import Cameras
 
 RELEASE = Path("data/third_party/resdba_release").resolve()
 if not RELEASE.is_dir():
@@ -21,6 +22,7 @@ from experiments.scripts.e161b_fusion import (  # noqa: E402 - only with the rel
     snap_edges,
     splice,
     true_band,
+    vouched,
 )
 
 
@@ -65,6 +67,26 @@ def test_the_bias_ignores_the_band_and_outliers() -> None:
     gap[:, ::20, 10] = 1.0
     got = bias(gap, inside, 4.0)
     assert (got - want)[..., 15:45].abs().max() < 0.005
+
+
+def test_the_other_views_reject_a_depth_in_the_air_from_either_side() -> None:
+    """A box before a wall, three cameras: whichever of two depths hangs is not taken.
+
+    Not everywhere: the views cannot vouch for a pixel that no other camera sees.
+    """
+    k = torch.tensor([[60.0, 0, 30], [0, 60.0, 20], [0, 0, 1]]).double()
+    pose = torch.eye(4).double().repeat(3, 1, 1)
+    pose[:, 0, 3] = torch.tensor([0.0, -0.1, 0.1])
+    u = torch.arange(60).double().add(0.5).expand(3, 40, 60)
+    box = ((u - 30) / 60 * 2 - pose[:, 0, 3, None, None]).abs() < 0.3
+    true = torch.where(box, 2.0, 4.0).double()
+    hit = torch.rand(true.shape, generator=torch.Generator().manual_seed(0)) < 0.05
+    air = torch.where(hit, 3.0, true)
+    rig = Cameras(k.repeat(3, 1, 1), pose)
+    for fused, depth in ((air, true), (true, air)):
+        got = vouched(fused, depth, rig)
+        assert (got[hit] == true[hit]).double().mean() > 0.9
+        assert (got[~hit] == true[~hit]).all()
 
 
 def test_the_true_band_reaches_three_pixels_and_skips_holes() -> None:

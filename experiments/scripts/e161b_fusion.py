@@ -16,11 +16,15 @@ or far. Three fusions keep LoopMap's cameras and every pixel:
   with G_s a Gaussian and w = 1 outside the band except where the residual to b is over
   three medians (second round). Far from any interior, where G_s * w vanishes, the wider
   fit b_4s takes over, and behind the widest the view's median.
+- `REFINED`: the splice, but a pixel goes back to L where the other views speak more for
+  L: `e161_mda_select.seen` counts the views whose LoopMap depth agrees with a point and
+  takes off those that look through it. MDA's own mode can hang between two surfaces.
 
 `uv run python -m experiments.scripts.e161b_fusion <command> [scene ...]`, dev only:
 `tune` sweeps the splice on the bedroom, `fuse` stores the geometries and seconds, `label`
-runs surface labels v0.2 and all scores, `near` scores the band around true edges, `table`
-prints the means. Files are E161's, under runs/e161_mda.
+runs surface labels v0.2 and all scores, `near` scores the band around true edges,
+`ablate` puts the snaps before the vote of `REFINED`, `table` prints the means. Files are
+E161's, under runs/e161_mda.
 """
 
 import json
@@ -40,14 +44,16 @@ from resdba.priors import fit_to_depth, load_depth_anything, relative_inverse_de
 from torch import Tensor
 from torch.nn.functional import conv2d, max_pool2d
 
+from experiments.scripts.e161_mda_select import seen
 from src.evaluation.labeled import align_output, nearest
 from src.geometry import Geometry
-from src.refinement.cameras import lift
+from src.refinement.cameras import Cameras, lift
 
 BEDROOM = "ai_006_007_cam_00"
 SNAP_DAV2, SNAP_MDA, SPLICE = "LoopMap snapped by DAV2", "LoopMap snapped by MDA", "LoopMap spliced with MDA"  # fmt: skip
+REFINED = "LoopMap spliced where views agree"
 ORACLE = "LoopMap with true edges"
-FUSIONS = (SNAP_DAV2, SNAP_MDA, SPLICE)
+FUSIONS = (SNAP_DAV2, SNAP_MDA, SPLICE, REFINED)
 ROWS = ("LoopMap", "LoopMap, filtered", *FUSIONS)
 OUTLIER, TINY = 3.0, 1e-3  # medians; weight of the coarser fit
 COARSER = 16, 4, 1  # widths of G over sigma, coarse to fine
@@ -120,6 +126,22 @@ def splice(
     return out, band
 
 
+def vouched(fused: Tensor, depth: Tensor, rig: Cameras) -> Tensor:
+    """The fused depth (V, H, W) where the other views back it as much as `depth`'s."""
+    assert fused.shape == depth.shape, (fused.shape, depth.shape)
+    out = []
+    for i, both in enumerate(torch.stack((fused, depth), 1)):
+        one = Cameras(*(a[i : i + 1].expand(2, -1, -1) for a in rig))
+        said = seen(lift(both, one), i, depth, rig)
+        out.append(torch.where(said[0] >= said[1], both[0], both[1]))
+    return torch.stack(out)
+
+
+def on_gpu(given: Geometry) -> Cameras:
+    """A geometry's cameras in double precision on the GPU."""
+    return Cameras(*(a.cuda().double() for a in x.pinholes(given)[1]))
+
+
 def inputs(scene: str) -> tuple[Geometry, Tensor, Tensor, Tensor]:
     """LoopMap's geometry, its depth, MDA's mode and MDA's components on the GPU."""
     given = x.geometry_of(scene, "LoopMap")
@@ -140,6 +162,7 @@ def fuse(scenes: list[str]) -> None:
     """Store the fusions and what each costs on top of both backbones."""
     for turn, scene in enumerate(scenes[:1] + scenes):
         given, depth, mode, every = inputs(scene)
+        rig = on_gpu(given)
         prior, forward, _ = x.e.t1.timed(lambda s=scene, d=depth: dav2(s, d))
 
         def snapped(p: Tensor, d: Tensor = depth) -> Tensor:
@@ -149,7 +172,9 @@ def fuse(scenes: list[str]) -> None:
             (SNAP_DAV2, lambda p=prior: snapped(p)),
             (SNAP_MDA, lambda m=mode: snapped(m)),
             (SPLICE, lambda d=depth, m=mode, k=every: splice(d, m, k, Splice())[0]),
-        ):
+            (REFINED, lambda d=depth, m=mode, k=every, r=rig: vouched(
+                splice(d, m, k, Splice())[0], d, r)),
+        ):  # fmt: skip
             out, seconds, _ = x.e.t1.timed(run)
             if not turn:  # the first room twice, so that no timing holds a warm-up
                 continue
@@ -198,9 +223,11 @@ def near_scores(
 
 
 def near(scenes: list[str]) -> None:
-    """Store the band's scores of every row."""
+    """Store the band's scores of every row that has none."""
     for scene, row in product(scenes, ROWS):
         arm = row.removesuffix(", filtered")
+        if (x.OUT / "near" / row / f"{scene}.json").is_file():
+            continue
         with np.load(x.OUT / "clouds" / f"{scene}__{arm}" / "cloud.npz") as f:
             points, keep = f["points"], f["keep"]
         shown = keep if arm != row else np.ones_like(keep)
@@ -262,6 +289,24 @@ def tune(scene: str) -> None:
             print(name, row, flush=True)
 
 
+def ablate(scenes: list[str]) -> None:
+    """Print geometry when the vote of `REFINED` judges the two snaps in MDA's place."""
+    with ProcessPoolExecutor(x.WORKERS, mp_context=get_context("spawn")) as pool:
+        jobs = {}
+        for scene, arm in product(scenes, (SNAP_DAV2, SNAP_MDA)):
+            given, other = (x.geometry_of(scene, a) for a in ("LoopMap", arm))
+            depth, fused = (
+                torch.from_numpy(g.depth).cuda().double() for g in (given, other)
+            )
+            out = vouched(fused, depth, on_gpu(given)).float().cpu().numpy()
+            jobs[scene, arm] = pool.submit(tried, scene, replace(given, depth=out))
+        rows = {at: job.result() for at, job in jobs.items()}
+    for arm in (SNAP_DAV2, SNAP_MDA):
+        got = [rows[s, arm] for s in scenes]
+        mean = {k: round(float(np.mean([r[k] for r in got])), 2) for k in got[0]}
+        print(f"{arm}, where views agree, {len(scenes)} rooms:", mean)
+
+
 COLUMNS = {
     "chamfer": 2, "f2": 1, "normal": 1, "flying": 2, "edge flying": 1, "edge found": 1,
     "between": 1, "miou": 3, "pq": 3, "pq_th": 3, "pq_agnostic": 3, "floor right": 3,
@@ -302,7 +347,7 @@ def main() -> None:
     elif command == "label":
         x.label(scenes, list(FUSIONS))
     else:
-        {"fuse": fuse, "near": near, "table": table}[command](scenes)
+        {"fuse": fuse, "near": near, "ablate": ablate, "table": table}[command](scenes)
 
 
 if __name__ == "__main__":
