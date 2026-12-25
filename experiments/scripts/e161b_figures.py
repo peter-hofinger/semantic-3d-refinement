@@ -128,10 +128,10 @@ def numbers(row: str, scenes: list[str]) -> str:
     )
 
 
-def final() -> None:
+def final(columns: dict[str, str], caption: str, file: str) -> None:
     """The labelled page: three close-ups, their rooms' numbers, the dev means."""
     names = [n for n in SHOTS if "wide" not in n]
-    drawn = every(list(FINAL), names)
+    drawn = every(list(columns), names)
     fig, axes = plt.subplots(6, 4, figsize=(36, 45.5), layout="constrained")
     for i, name in enumerate(names):
         scene = SHOTS[name][0]
@@ -142,18 +142,18 @@ def final() -> None:
             for ax, image in zip(line, row, strict=True):
                 ax.imshow(image, interpolation="nearest")
                 ax.set(xticks=[], yticks=[])
-        for ax, arm in zip(axes[2 * i + 1], FINAL, strict=False):
+        for ax, arm in zip(axes[2 * i + 1], columns, strict=False):
             ax.set_xlabel(numbers(arm, [scene]), fontsize=19)
-    for ax, head in zip(axes[0], [*FINAL.values(), TRUTH], strict=True):
+    for ax, head in zip(axes[0], [*columns.values(), TRUTH], strict=True):
         ax.set_title(head, fontsize=28, weight="bold")
     dev = b.x.scenes_of("scannetpp")
     means = "\n".join(
         f"{head.replace(chr(10), ' ')}: " + numbers(arm, dev).replace("\n", "    ")
-        for arm, head in FINAL.items()
+        for arm, head in columns.items()
     )
-    text = f"{CAPTION}\n\nMeans over the 5 ScanNet++ dev rooms\n{means}"
+    text = f"{caption}\n\nMeans over the 5 ScanNet++ dev rooms\n{means}"
     fig.supxlabel(text, fontsize=21)
-    fig.savefig(OUT / "e161b_loopmap_mda_fusion.png", dpi=100)
+    fig.savefig(OUT / file, dpi=100)
 
 
 def patch() -> None:
@@ -191,5 +191,7 @@ if __name__ == "__main__":
         blind([r for r in b.ROWS if r != b.REFINED], "blind")
     elif command == "again":
         blind(["LoopMap", b.SNAP_DAV2, b.SPLICE, b.REFINED], "again")
+    elif command == "final":
+        final(FINAL, CAPTION, "e161b_loopmap_mda_fusion.png")
     else:
-        {"frame": frame, "patch": patch, "final": final}[command]()
+        {"frame": frame, "patch": patch}[command]()

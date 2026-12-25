@@ -14414,3 +14414,36 @@ Every fusion looks much cleaner than LoopMap, which overall flying (2.06 to 2.13
 **Verdict.** Refuted: no fusion without training makes the filter unnecessary, and none goes to val. This is no evidence for a mixture head either: the premise that MDA's K depths hold the right answer at edges is not supported, since a prior without them does the same. The lead is the vote, which needs no second network in principle: LoopMap's own neighbouring depths as candidates, judged by the other views. That is the cheap test before any Phase 2.
 
 **Figures** (looked at, not in git): `runs/e161_mda/e161b/`, by `e161b_figures.py`.
+
+## E161c: LoopMap's edge pixels back on LoopMap's own surfaces, by colour, no second network, plan (issue #162, 25.12.)
+**Question.** E161b's close-up showed that LoopMap has the bars of the bed, wrapped in a ramp of one to three pixels, and that no second network was the reason for the gain. Can the ramp be resolved from LoopMap's depth and the photographs alone, all pixels kept, without losing thin things? Same rooms, masks, labels v0.2 and scorers as E161b; dev only; nothing trained or downloaded.
+
+**Method** (`experiments/scripts/e161c_self_snap.py`, whose docstring has the rule). A pixel that is on a ramp (steep in log depth, bent in inverse depth) and on no surface goes to the near or to the far surface of its 9 x 9 window, whichever looks more like it on average (colour .1, distance 3 px), and takes one pixel's depth, never a mean. Two passes. Everything else stays bit for bit.
+
+**Known answers.** Ramps beside a bar 2 px wide are resolved and the bar stays, also when the other views lost it; so does a white bar before an off-white wall; a steep striped plane stays bit for bit.
+
+**Seen before this plan: the bedroom**, on which the rule was chosen and its settings swept. Not one ScanNet++ room was run.
+
+| bedroom, all pixels | Chamfer (cm) | F@2cm | normals | flying | edge flying | in the air at edges | thin right | thin kept |
+|---|---|---|---|---|---|---|---|---|
+| LoopMap | 1.25 | 77.4 | 4.75 | 4.95 % | 25.0 % | 13.4 % | 36.1 % | 100 % |
+| other views have a say, w = 2 | 1.42 | 69.9 | 4.73 | 5.52 % | 23.0 % | 5.6 % | 38.7 % | 96.7 % |
+| solid pixels move too, sides summed | 1.28 | 75.0 | 4.70 | 4.80 % | 22.3 % | 5.7 % | 43.0 % | 89.5 % |
+| **as set** | 1.27 | 75.2 | 4.72 | 4.82 % | 22.1 % | 5.8 % | 43.3 % | 99.1 % |
+| the right side every time (oracle) | 1.19 | 79.2 | 4.70 | 4.44 % | 21.3 % | 6.0 % | 45.5 % | 98.8 % |
+
+*Thin right*: pixels of things under 7 px wide whose depth is within 3 % of the true one, one scale per view. *Thin kept*: LoopMap's own such pixels, ramps aside, that did not move.
+- The brief asked for the other views and colour together. The views were built and swept: every weight, .25 to 2, made thin things and Chamfer worse, so w = 0. They stay as an ablation on dev.
+- Summed over a side, a wall of nearly the bar's colour outvoted the bars by its number of pixels, and the arch broke in the picture while *thin right* rose. Hence the mean, the rule that solid pixels stay, and *thin kept*.
+- F@2cm falls by the alignment: for the first version, 70.2 % of the true points had a point within 2 cm under LoopMap's Sim(3), 69.8 % for LoopMap; under its own, 67.7 %.
+- **The oracle is the news: 21.3 %.** Whoever picks among LoopMap's own surfaces cannot go below that. The rest is LoopMap's outlines being a few pixels off, which one view cannot see.
+
+**Gates** (means over the 5 ScanNet++ dev rooms unless said):
+- **G1 edges:** edge flying below E161b's best, 10.6 %, and at most 9.7 %, half way to the filter's 8.7 %; bedroom below 20.8 %. *The bedroom half fails already, 22.1 %, and its oracle fails too.*
+- **G2 geometry:** Chamfer at most .74 cm, F@2cm at least 94.6 %, normals below 2.9 degrees, compared unrounded with LoopMap's.
+- **G3 labels:** mIoU, PQ things, CA-PQ and PQ things on the surface at most .003 below LoopMap's.
+- **G4 eyes:** four blinded close-ups, scored before the key or any dev score is read: bed arch, lamp stem, monitor stands and plant stems at least as good as LoopMap's, spray clearly better, mean 4 or more for both.
+
+Val only if all four hold. At most one change after the audit.
+
+**Prediction.** G2 and G3 hold, for 1 to 2 % of the pixels move. G1 fails on ScanNet++ too: near 13 %, since a pixel on the right surface of a wrong outline still flies. By eye the scattered points go and slightly fat outlines stay, so spray scores 3 to 4.

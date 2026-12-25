@@ -222,9 +222,9 @@ def near_scores(
     return out | ({"band": 100 * float(band.mean())} if everywhere else {})
 
 
-def near(scenes: list[str]) -> None:
+def near(scenes: list[str], rows: tuple[str, ...] = ROWS) -> None:
     """Store the band's scores of every row that has none."""
-    for scene, row in product(scenes, ROWS):
+    for scene, row in product(scenes, rows):
         arm = row.removesuffix(", filtered")
         if (x.OUT / "near" / row / f"{scene}.json").is_file():
             continue
