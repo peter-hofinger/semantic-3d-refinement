@@ -14272,3 +14272,255 @@ The README said that on ScanNet++ dev 22 % of the true things' pixels end as flo
 | Hypersim dev (3) | 8.1 / 8.5 % (5 to 11) | **8.1 / 8.5 %** (5.0 to 10.9) | too few pixels | < .1 % |
 
 So the 22 % was counted right but reads as a loss in our scores, which it is not. The README now gives both. No label and no score changes.
+
+## E161: does a mixture-density depth head make the point filter unnecessary? MDA in place of the backbone, plan (issue #162, 25.12.)
+**Question.** `--filter-visible` drops 6 to 13 % of the pixels on ScanNet++ dev, thin things first, and costs .06 to .10 PQ things. MDA (Bian, Xu, Gao, ICLR 2027, arXiv 2606.02552, Apache-2.0) predicts K = 4 depths per pixel and returns the mixture's mode, so an edge pixel should take one of the two surfaces instead of a depth between them. If that holds, all pixels can stay. Nothing is trained; dev only, val and test are not read; $0.00 API, one RTX 3080.
+
+**Setting.** `experiments/scripts/e161_mda.py`: `DA3_MOG_Sky_normalL.ckpt` (sha256 25e66ca5...) with the code at 69334f6, on the 20 views at 504 px every arm gets (a grid of its 14 px patches, no resampling), every pixel kept, sky not cut. Masks, linking, labels v0.2 and scorers are the baselines' own, and all baselines are scored again by the same code; LoopMap's v0.2 scores come out as E159b's.
+
+**This is not a zero-shot test.** Issue #162 calls ScanNet++ zero-shot for MDA. MDA's own nine training sets are synthetic (Hypersim among them), but its backbone DA3 trained on 230 ScanNet++ scenes (DA3, Table 1). DA3 keeps training and test scenes apart and our dev rooms are of the official validation split, so the rooms are probably unseen, but the dataset is not. The baselines are in the same position.
+
+**Seen before this plan: the bedroom `ai_006_007` (Hypersim, in MDA's training mix).** 20 views take 2.2 s and 6.7 GB on MDA's fast path. On the released path the network fits, its LBFGS mode search does not at 16 views a chunk; with 4 it takes 4.7 s and 8.1 GB, and no pixel's depth differs by 1 % from the fast path's.
+
+| bedroom, all pixels | Chamfer (cm) | F@2cm | AUC@3 | normals | flying | in the air at edges | mIoU | PQ things | CA-PQ |
+|---|---|---|---|---|---|---|---|---|---|
+| LoopMap + EB | 1.27 | 82.8 | .996 | 5.2 | 6.5 % | 12.6 % | .405 | .287 | .418 |
+| the same, filtered (91.7 % kept) | 1.29 | 82.3 | .996 | 4.3 | 3.8 % | | .361 | .232 | .286 |
+| MDA | 1.44 | 78.2 | .763 | 5.2 | 15.5 % | 11.4 % | .386 | .262 | .352 |
+| MDA + EB | 1.10 | 89.2 | .998 | 6.0 | 8.7 % | 16.3 % | .412 | .274 | .392 |
+
+Looked at: MDA keeps the headboard that the filter erases, but its views disagree (two lamps, a split door handle, doubled scrollwork). `flying` counts a surface that drifted 5 cm forward as flying, so a second number is needed that no camera enters. *In the air at edges*: at pixels whose 5 x 5 window of true depth steps by over 10 % and 20 cm, the share whose depth, after one median scale per view, lies between the nearest and the farthest true surface and over 5 cm from every one. EB-ResDBA repairs the cameras and makes the edges worse.
+
+**The issue's gate is too weak alone.** "Down to 2-4 %" is met by LoopMap with every pixel kept: 2.1 %. A switch to MDA has to beat LoopMap, not the band.
+
+Gates, means over the 5 ScanNet++ dev rooms, best of MDA's arms, every pixel kept:
+- **G1 (issue #162):** flying at most 4 %, and 20 views fit in 10 GB.
+- **G2 (labels, issue #162):** mIoU, PQ things and CA-PQ each within .01 of LoopMap's .465 / .458 / .605.
+- **G3 (worth switching):** flying below LoopMap's 2.09 % and edge pixels in the air below its 6.33 %, with Chamfer distance at most its .74 cm.
+
+**Refuted** if MDA misses G1 or G2. If it passes both and misses G3, it works and is no reason to switch. Go to val only if all three hold.
+
+**Arms, in this order.** MDA; MDA + EB; MDA's depth, one scale per view, in EB's cameras (repairs drift without touching an edge). Then, only if edges are still in the air, a mode selector without training, at first against its ceiling: the hypothesis of the four that is nearest to the truth. A selector stays only if it lowers `in the air` and `flying` in at least 4 of 5 rooms and costs no label score over .003.
+
+**Predictions.** MDA alone misses G1 by drift (AUC@3 under .95). In EB's cameras it passes G1 and G2. In the air at edges it lands between 4 and 6 %, so G3 hangs on LoopMap's Chamfer distance, which I expect it to miss.
+
+## E161: result -> refuted: MDA's cameras fail on ScanNet++'s wide lens, and in good cameras it still has 4 x LoopMap's flying points, 7 of 8 of them away from any edge (issue #162, 25.12.)
+Nothing trained, $0.00 API, val and test not read. Means over the 5 ScanNet++ dev rooms, 20 views, labels v0.2 on every row; s and GB are the backbone's alone (median, largest), + EB-ResDBA's 7.8 s where it runs, + 1.5 s for the selector. *Surface*: PQ things by E158l's rule, the nearest point within 5 cm of each true one.
+
+| | kept | Chamfer (cm) | F@2cm | AUC@3 | AUC@30 | normals | flying | in the air at edges | mIoU | PQ things | CA-PQ | floor right | PQ things, surface | s | GB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Déjà View | 100 % | 1.24 | 82.6 | .818 | .981 | 7.6 | 5.5 % | 14.4 % | .455 | .448 | .589 | .966 | .451 | 0.9 | 3.3 |
+| **LoopMap** | 100 % | .74 | 94.6 | .984 | .998 | 2.9 | **2.1 %** | **6.3 %** | .465 | .458 | .605 | .975 | .475 | 22.6 | 7.8 |
+| LoopMap, filtered | 94.1 % | .74 | 94.5 | .984 | .998 | 1.7 | 1.3 % | | .432 | .397 | .525 | .956 | .468 | | |
+| PanSt3R v2 | 100 % | 1.80 | 70.0 | .529 | .931 | 11.1 | 9.2 % | | .499 | .447 | .488 | .879 | .401 | 12.2 | |
+| **MDA** | 100 % | 4.51 | 32.9 | .150 | .764 | 6.4 | 30.9 % | 7.6 % | .360 | .118 | .184 | .952 | .078 | 1.9 | 6.2 |
+| MDA + EB | 100 % | 2.24 | 60.9 | .621 | .954 | 6.3 | 15.0 % | 8.3 % | .460 | .446 | .570 | .970 | .372 | | |
+| MDA's depth in EB's cameras | 100 % | 2.22 | 59.7 | .621 | .954 | 4.8 | 16.7 % | 7.6 % | .446 | .418 | .560 | .971 | .353 | | |
+| MDA's depth in LoopMap's cameras | 100 % | 1.50 | 76.4 | .984 | .998 | 4.8 | 8.5 % | 7.6 % | .449 | .442 | .577 | .972 | .422 | | |
+| the same, modes selected (both) | 100 % | 1.50 | 76.6 | .984 | .998 | 6.3 | 8.3 % | 7.4 % | .456 | .445 | .574 | .973 | .438 | | |
+
+**Gates.** G1 fails: it fits in 10 GB, but the best arm flies 8.3 % (bar 4). G2 fails: that arm is .009 / .013 / .031 under LoopMap in mIoU / PQ things / CA-PQ (bar .01 each; standard errors .009 / .010 / .025, so the label loss is within the rooms' spread and the geometry's is not). G3 fails on all three numbers; flying is higher than LoopMap's in 5 of 5 rooms (+6.2 points, standard error 2.0). **No val.**
+
+- **MDA's cameras break on these rooms.** Its focal length is 2 to 15 % short and rotations are off by up to 27 degrees; on the bedroom both are right (focal ratio 1.004). ScanNet++'s images span 109 to 124 degrees, Hypersim's 60, and the 109 degree office is the best of the five (AUC@3 .60, the others .01 to .05). The lens is the likely reason but was not isolated. It is not our adapter: the released path without its fast mode gives the same cameras, a middle view put first does not help.
+- **EB-ResDBA repairs drift, not this.** On the bedroom AUC@3 goes .763 -> .998 and F@2cm to 89.2, the best there; on ScanNet++ it stops at .621.
+- **An arm added after seeing this:** MDA's depth, one scale per view, in LoopMap's cameras. It was not in the plan. It is the kindest test of MDA's edges, and needs LoopMap to run anyway.
+- **Most of what flies is no edge.** There 7.5 of the 8.5 points of flying share lie away from any true depth step, 1.0 at one (LoopMap: 1.5 and 0.6). These are surfaces set some centimetres too near, which no choice between modes moves. By eye the spray around monitors and plants is thinner than LoopMap's, so the picture flatters MDA and the number does not.
+- **At edges MDA beats Déjà View by half and not LoopMap:** 7.6 % of edge pixels in the air against 14.4 and 6.3. My prediction of 4 to 6 % was wrong, as was the one that EB's cameras suffice.
+- **The mode is not the best of the four.** An oracle that takes the hypothesis nearest to any surface of the window leaves 4.1 %. The selector (`e161_mda_select.py`: density, agreement of the other views, like-coloured neighbours; w = 3 swept on the bedroom, where it took 11.4 to 10.1 %) gets a tenth of that way: 7.4 % (views alone 7.5, colour alone 7.7). It lowers both edge measures in 4 and 5 of 5 rooms and no label by over .003, so it passes its written rule, but by .2 points of flying, at +1.5 degrees of normals and, on the bedroom, flying 8.6 -> 12.1 %. That is no clear gain: dropped.
+- **The bed.** MDA keeps the curved end that the filter erases, and sprays points around it: flying 15.5 %, in LoopMap's cameras 8.6, against 6.5 for LoopMap + EB and 3.8 filtered.
+
+**Verdict.** Refuted as a drop-in at this setting (one checkpoint, 20 wide-angle views, 504 px); this says nothing about MDA on ordinary lenses. Stay on LoopMap. Its full cloud already meets the issue's 2-4 % on ScanNet++, and dropping `--filter-visible` there costs .8 points of flying and gains .06 PQ things. Phase 2 (a K = 2 head on LoopMap) was conditional on this step, so it does not follow. What remains for it is narrow: .6 points of flying at edges on ScanNet++, more on thin bars like the bed's (13 % of LoopMap's edge pixels in the air there). A cheap test before any training would be how much of the bed an oracle for LoopMap's edge pixels gives back.
+
+**Figure** (looked at, not in git): `runs/e161_mda/e161_mda_bedframe_and_scannet_dev.png` by `e161_mda_figures.py`.
+
+## E161b: LoopMap's interiors and cameras with MDA's edges, no training, plan (issue #162, 25.12.)
+**Question.** E161 refuted MDA as a backbone, yet in its picture the spray around monitors and plants is thinner than LoopMap's and the bed's scrollwork survives. LoopMap has the cameras and the surfaces, MDA perhaps the edges. Does a fusion have both, with every pixel kept? Same rooms, masks, labels v0.2 and scorers as E161; dev only, val and test not read; nothing trained or downloaded.
+
+**Arms** (`experiments/scripts/e161b_fusion.py`), all in LoopMap's cameras:
+- *Control, snapped by DAV2:* EB-ResDBA's edge snap without its bundle adjustment, prior Depth Anything V2 Large as shipped. A prior with one depth per pixel; if it does as well, the mixture is not the reason.
+- *A, snapped by MDA:* the same snap, MDA's mode as prior. Its donors are LoopMap's own pixels, so it cannot bring back a bar that LoopMap lost.
+- *B, spliced with MDA:* 1 px around the edges of either depth (3 x 3 log-depth range over .05, the snap's threshold), MDA's mode times exp(b), b the smooth log gap between both fitted on the pixels outside that band. LoopMap is untouched elsewhere.
+- *Oracle:* B with the true depth in MDA's place. Not a method: it says what perfect edges are worth in LoopMap's cameras.
+
+**New numbers.** *Edge flying*: the flying share among the points within 3 px of a jump of the true depth (3 x 3 window over 10 % and 20 cm, holes ignored). *Edge found*: true points of that band with a point within 2 cm; without it, a method that loses the bars looks clean.
+
+**Seen before this plan: the bedroom**, on which B's settings were swept (sigma 2, 4, 8; 1 or 2 px; mode, or the component nearest to LoopMap). The sweep moves edge flying by 2 points in all. On ScanNet++ no fusion was scored.
+
+| bedroom, all pixels | Chamfer (cm) | F@2cm | normals | flying | edge flying | edge found | in the air at edges |
+|---|---|---|---|---|---|---|---|
+| LoopMap | 1.25 | 77.4 | 4.8 | 4.95 % | 25.0 % | 90.7 % | 13.4 % |
+| snapped by DAV2 | 1.18 | 79.9 | 4.7 | 4.69 % | 23.5 % | 91.2 % | 7.9 % |
+| snapped by MDA (A) | 1.39 | 70.5 | 4.7 | 5.58 % | 23.8 % | 87.8 % | 6.7 % |
+| spliced with MDA (B) | 1.25 | 77.0 | 4.8 | 4.99 % | 23.6 % | 90.1 % | 9.5 % |
+| oracle edges | .67 | 96.6 | 4.2 | 2.21 % | 9.3 % | 98.0 % | 1.0 % |
+
+So perfect edges would help a lot, and on the bedroom neither A nor B gets a tenth of the way in edge flying.
+
+**Gates,** means over the 5 ScanNet++ dev rooms, best of A and B:
+- **G1 geometry:** Chamfer distance at most .75 cm and F@2cm at least 94 %.
+- **G2 edges:** edge flying at most half of LoopMap's, and lower than the control's.
+- **G3 labels:** mIoU, PQ things, CA-PQ and PQ things on the surface at least LoopMap's.
+- **G4 eyes:** on four blinded close-ups (five methods in one shuffled order, truth beside them, scored 1 to 5 before the key is read) a mean of 4 or more for spray and for thin structures, and above LoopMap in both.
+
+**Refuted** if G2 or G4 fails; val only if all four hold. After the blind audit at most one change, chosen from a close look at the worst artifact.
+
+**Prediction.** G1 holds, since little is touched. G2 fails: a fused edge pixel lands on a side, but MDA's outlines are not LoopMap's, and one pixel of foreground too many still flies in the next view. A does no better than the control.
+
+## E161b: result -> refuted: half the spray to the eye, a quarter less flying at edges, and that from a vote of the other views, not from MDA (issue #162, 25.12.)
+Nothing trained or downloaded, $0.00 API, val and test not read. Means over the 5 ScanNet++ dev rooms, labels v0.2. *s*: the fusion itself, on top of LoopMap's 22.6 s and MDA's 1.9 s (DAV2: .95 s) per room.
+
+| ScanNet++ dev | kept | Chamfer (cm) | F@2cm | normals | flying | edge flying | edge found | in the air at edges | mIoU | PQ | PQ things | CA-PQ | floor right | PQ things, surface | s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LoopMap** | 100 % | .74 | 94.6 | 2.9 | 2.09 % | 14.2 % | **91.2 %** | 6.3 % | .465 | .513 | .458 | .605 | .975 | .475 | |
+| LoopMap, filtered | 94.1 % | .74 | 94.5 | **1.7** | **1.27 %** | **8.7 %** | 82.4 % | | .432 | .459 | .397 | .525 | .956 | .468 | |
+| snapped by DAV2 (control) | 100 % | .74 | 94.3 | 2.9 | 2.11 % | 13.4 % | 90.7 % | 2.7 % | .464 | .512 | .456 | .606 | .975 | .472 | .03 |
+| snapped by MDA (A) | 100 % | .74 | 94.5 | 2.9 | 2.06 % | 13.6 % | 90.5 % | **2.4 %** | .466 | .510 | .455 | .604 | .976 | .472 | .02 |
+| spliced with MDA (B) | 100 % | .74 | 94.4 | 2.9 | 2.13 % | 14.5 % | 90.5 % | 5.0 % | **.470** | **.516** | **.462** | **.609** | .975 | **.487** | .05 |
+| B where views agree (refined) | 100 % | **.73** | 94.6 | 2.9 | 1.85 % | 10.7 % | 90.6 % | 3.6 % | .463 | .511 | .455 | .598 | .976 | .476 | .88 |
+| control where views agree | 100 % | .74 | 94.5 | 2.9 | 1.87 % | 10.6 % | 90.5 % | 2.8 % | | | | | | | |
+| A where views agree | 100 % | .73 | 94.6 | 2.9 | 1.87 % | 10.8 % | 90.4 % | 2.7 % | | | | | | | |
+
+| bedroom `ai_006_007` | kept | Chamfer (cm) | F@2cm | normals | flying | edge flying | edge found | in the air at edges | mIoU | PQ | PQ things | CA-PQ | floor right | PQ things, surface |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | 100 % | 1.25 | 77.4 | 4.8 | 4.95 % | 25.0 % | 90.7 % | 13.4 % | .403 | .374 | .286 | .416 | .983 | .295 |
+| LoopMap, filtered | 92.3 % | 1.28 | 76.5 | 4.1 | 2.52 % | 10.4 % | 75.1 % | | .361 | .328 | .234 | .297 | .945 | .288 |
+| snapped by DAV2 (control) | 100 % | 1.18 | 79.9 | 4.7 | 4.69 % | 23.5 % | 91.2 % | 7.9 % | .423 | .393 | .302 | .407 | .989 | .308 |
+| snapped by MDA (A) | 100 % | 1.39 | 70.5 | 4.7 | 5.58 % | 23.8 % | 87.8 % | 6.7 % | .395 | .375 | .286 | .420 | .988 | .293 |
+| spliced with MDA (B) | 100 % | 1.25 | 77.0 | 4.7 | 4.99 % | 23.6 % | 90.1 % | 9.5 % | .409 | .379 | .291 | .411 | .988 | .301 |
+| B where views agree (refined) | 100 % | 1.44 | 69.3 | 4.8 | 5.39 % | 20.8 % | 87.4 % | 7.1 % | .419 | .389 | .298 | .400 | .989 | .306 |
+
+The bedroom's F@2cm moves with the alignment, not the surfaces: the refined cloud's own Sim(3) shifts it .4 cm; under LoopMap's Sim(3) 70.2 % of its points lie within 2 cm of the truth, LoopMap's 69.7 %. It says little for or against any arm.
+
+**Blind audit** (scores and notes in `runs/e161_mda/e161b/blind_audit.json`, written before the key was read; one judge, Claude; one order for all four close-ups; the filter gives itself away by its holes). Means of the four close-ups, 5 is the truth:
+
+| column | method | spray | thin structures | surface and outline | instances | mean |
+|---|---|---|---|---|---|---|
+| A | snapped by MDA (A) | 2.5 | 3.0 | 3.25 | 2.5 | 2.8 |
+| B | snapped by DAV2 (control) | 2.75 | 3.0 | 3.25 | 2.75 | 2.9 |
+| C | LoopMap, filtered | 4.75 | 1.75 | 3.75 | 4.25 | 3.6 |
+| D | spliced with MDA (B) | 2.5 | 3.25 | 2.25 | 2.5 | 2.6 |
+| E | LoopMap | 1.0 | 2.5 | 3.0 | 1.0 | 1.9 |
+
+Every fusion looks much cleaner than LoopMap, which overall flying (2.06 to 2.13 % against 2.09) does not show; *in the air at edges* does for the snaps (6.3 -> 2.4 to 2.7 %). Flying counts every point before a true surface alike, a scattered single one and one pixel too much of an outline. The first is what the eye sees.
+
+**The one refinement.** Worst artifact of B: whole strips in the wrong place (a ghost on the left monitor, a chain across the wall by the plant, a doubled stem). Traced to its pixels (`patch.png`): the chain is partly a notch above the plant that is in MDA's own mode, a depth between the door frame and the plant. My first guess, a bias averaged over the edge, was wrong; a bias per surface left the notch and was dropped before any scoring. Instead a spliced pixel now stays only where the other views' LoopMap depth speaks for it at least as much as for LoopMap's own. Seen again (key hidden, columns recognisable): the strips are gone (spray 2.5, thin structures 2.5, surface 3.5, instances 2.5), and so are the lamp's stem and part of the plant's.
+
+**Gates.** G1 holds (.73 cm, 94.6 %). **G2 fails:** edge flying falls 14.2 -> 10.7 %, in 5 of 5 rooms (-2.6 to -4.4), half would be 7.1, and the control with the same vote gets 10.6. **G3:** B passes on the means, by one room (825d228aec: +.033 PQ things, +.058 CA-PQ; the other four -.012 to +.003 PQ things), within the standard error (.008); the refined B misses by .002 mIoU, .003 PQ things, .007 CA-PQ. **G4 fails:** no fusion reaches 4 for spray or thin structures. No arm passes all; **no val.**
+
+- **MDA is not what helps.** Snap for snap and vote for vote, Depth Anything V2 with one depth per pixel does as well (13.4 / 13.6 %, 10.6 / 10.8 %).
+- **MDA does not bring the bed back.** In view 18 LoopMap has every bar, each with a fringe one pixel wide; MDA has no fringe, but it drops curls and breaks the arch. The scrollwork that E161's picture showed was LoopMap's to begin with; the filter took it. On the flat's plant neither network resolves the stems from the hall.
+- **What is left is the outline.** Of the spliced pixels that still fly in three rooms, 24 to 38 % sit on a neighbour's true surface (an outline one pixel off), 35 to 45 % on none, 20 to 41 % have their own right depth and fly by a camera or a hole in the truth. True edges in LoopMap's cameras take the bedroom from 25.0 to 9.3 %, so the headroom is real.
+
+**Verdict.** Refuted: no fusion without training makes the filter unnecessary, and none goes to val. This is no evidence for a mixture head either: the premise that MDA's K depths hold the right answer at edges is not supported, since a prior without them does the same. The lead is the vote, which needs no second network in principle: LoopMap's own neighbouring depths as candidates, judged by the other views. That is the cheap test before any Phase 2.
+
+**Figures** (looked at, not in git): `runs/e161_mda/e161b/`, by `e161b_figures.py`.
+
+## E161c: LoopMap's edge pixels back on LoopMap's own surfaces, by colour, no second network, plan (issue #162, 25.12.)
+**Question.** E161b's close-up showed that LoopMap has the bars of the bed, wrapped in a ramp of one to three pixels, and that no second network was the reason for the gain. Can the ramp be resolved from LoopMap's depth and the photographs alone, all pixels kept, without losing thin things? Same rooms, masks, labels v0.2 and scorers as E161b; dev only; nothing trained or downloaded.
+
+**Method** (`experiments/scripts/e161c_self_snap.py`, whose docstring has the rule). A pixel that is on a ramp (steep in log depth, bent in inverse depth) and on no surface goes to the near or to the far surface of its 9 x 9 window, whichever looks more like it on average (colour .1, distance 3 px), and takes one pixel's depth, never a mean. Two passes. Everything else stays bit for bit.
+
+**Known answers.** Ramps beside a bar 2 px wide are resolved and the bar stays, also when the other views lost it; so does a white bar before an off-white wall; a steep striped plane stays bit for bit.
+
+**Seen before this plan: the bedroom**, on which the rule was chosen and its settings swept. Not one ScanNet++ room was run.
+
+| bedroom, all pixels | Chamfer (cm) | F@2cm | normals | flying | edge flying | in the air at edges | thin right | thin kept |
+|---|---|---|---|---|---|---|---|---|
+| LoopMap | 1.25 | 77.4 | 4.75 | 4.95 % | 25.0 % | 13.4 % | 36.1 % | 100 % |
+| other views have a say, w = 2 | 1.42 | 69.9 | 4.73 | 5.52 % | 23.0 % | 5.6 % | 38.7 % | 96.7 % |
+| solid pixels move too, sides summed | 1.28 | 75.0 | 4.70 | 4.80 % | 22.3 % | 5.7 % | 43.0 % | 89.5 % |
+| **as set** | 1.27 | 75.2 | 4.72 | 4.82 % | 22.1 % | 5.8 % | 43.3 % | 99.1 % |
+| the right side every time (oracle) | 1.19 | 79.2 | 4.70 | 4.44 % | 21.3 % | 6.0 % | 45.5 % | 98.8 % |
+
+*Thin right*: pixels of things under 7 px wide whose depth is within 3 % of the true one, one scale per view. *Thin kept*: LoopMap's own such pixels, ramps aside, that did not move.
+- The brief asked for the other views and colour together. The views were built and swept: every weight, .25 to 2, made thin things and Chamfer worse, so w = 0. They stay as an ablation on dev.
+- Summed over a side, a wall of nearly the bar's colour outvoted the bars by its number of pixels, and the arch broke in the picture while *thin right* rose. Hence the mean, the rule that solid pixels stay, and *thin kept*.
+- F@2cm falls by the alignment: for the first version, 70.2 % of the true points had a point within 2 cm under LoopMap's Sim(3), 69.8 % for LoopMap; under its own, 67.7 %.
+- **The oracle is the news: 21.3 %.** Whoever picks among LoopMap's own surfaces cannot go below that. The rest is LoopMap's outlines being a few pixels off, which one view cannot see.
+
+**Gates** (means over the 5 ScanNet++ dev rooms unless said):
+- **G1 edges:** edge flying below E161b's best, 10.6 %, and at most 9.7 %, half way to the filter's 8.7 %; bedroom below 20.8 %. *The bedroom half fails already, 22.1 %, and its oracle fails too.*
+- **G2 geometry:** Chamfer at most .74 cm, F@2cm at least 94.6 %, normals below 2.9 degrees, compared unrounded with LoopMap's.
+- **G3 labels:** mIoU, PQ things, CA-PQ and PQ things on the surface at most .003 below LoopMap's.
+- **G4 eyes:** four blinded close-ups, scored before the key or any dev score is read: bed arch, lamp stem, monitor stands and plant stems at least as good as LoopMap's, spray clearly better, mean 4 or more for both.
+
+Val only if all four hold. At most one change after the audit.
+
+**Prediction.** G2 and G3 hold, for 1 to 2 % of the pixels move. G1 fails on ScanNet++ too: near 13 %, since a pixel on the right surface of a wrong outline still flies. By eye the scattered points go and slightly fat outlines stay, so spray scores 3 to 4.
+
+## E161c: result -> the gates fail; Self-Snap clears the loose spray in .01 s, but no choice among LoopMap's own depths gets below 11.5 % edge flying (issue #162, 25.12.)
+**ScanNet++ dev, means over 5 rooms.** Every row but the filter keeps all points.
+
+| | Chamfer (cm) | F@2cm | normals | flying | edge flying | edge found | in the air at edges | mIoU | PQ things | CA-PQ | PQ things, surface | extra s per room |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | .738 | 94.63 | 2.91 | 2.09 % | 14.2 % | 91.2 % | 6.3 % | .465 | .458 | .605 | .475 | - |
+| LoopMap, filtered (94.1 % kept) | .744 | 94.52 | 1.66 | 1.27 % | 8.7 % | 82.4 % | - | .432 | .397 | .525 | .468 | - |
+| E161b's best: snapped by DAV2, where views agree | .737 | 94.50 | 2.93 | 1.87 % | 10.6 % | 90.5 % | 2.8 % | .464 | .456 | .603 | .475 | about 1.9, DAV2 .95 of it |
+| **Self-Snap** | .736 | 94.57 | 2.91 | 1.96 % | 11.7 % | 90.1 % | 2.2 % | .465 | .455 | .599 | .472 | .01 |
+
+**Bedroom.**
+
+| | Chamfer (cm) | F@2cm | normals | flying | edge flying | edge found | in the air at edges | mIoU | PQ things | CA-PQ | PQ things, surface |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | 1.25 | 77.4 | 4.75 | 4.95 % | 25.0 % | 90.7 % | 13.4 % | .403 | .286 | .416 | .295 |
+| LoopMap, filtered (92.3 % kept) | 1.28 | 76.5 | 4.11 | 2.52 % | 10.4 % | 75.1 % | - | .361 | .234 | .297 | .288 |
+| E161b's best | 1.39 | 70.8 | 4.73 | 5.23 % | 21.5 % | 88.4 % | 6.6 % | .419 | .299 | .402 | .305 |
+| **Self-Snap** | 1.27 | 75.2 | 4.72 | 4.82 % | 22.1 % | 89.6 % | 5.8 % | .395 | .286 | .420 | .294 |
+
+**Blind audit,** means over four close-ups, written before the key and the dev scores. The filter is given away by its holes and LoopMap by its spray, so only E161b's best against Self-Snap was blind.
+
+| | spray | thin | surfaces | instances | mean |
+|---|---|---|---|---|---|
+| LoopMap | 1.25 | 2.75 | 2.9 | 1.75 | 2.2 |
+| LoopMap, filtered | 4.75 | 2.0 | 4.1 | 3.75 | 3.7 |
+| E161b's best | 2.6 | 3.25 | 3.4 | 3.1 | 3.1 |
+| **Self-Snap** | 3.25 | 3.4 | 3.6 | 3.6 | 3.5 |
+
+**Gates.** G1 fails: 11.7 %, not 9.7 % (bedroom 22.1 %, not 20.8 %). G2 fails by .06 points of F@2cm; Chamfer holds and the normals do not change. G3 fails on CA-PQ, -.006, all of it from one room, 825d228aec (-.030); PQ things (-.0034) and PQ things on the surface (-.0035) miss by less than .001, mIoU holds. G4 fails: above LoopMap in both, below 4 in both. No val.
+
+**What was learned.**
+- **The ceiling is the finding.** With the truth choosing the side each time, edge flying is still 11.5 % (bedroom 21.3 %). Self-Snap is within .2 points of it on dev, so no better cue for the choice, colour, views or a network, can help this design.
+- **Why.** Over half of the flying edge points left were never on a ramp (54 %, bedroom 50 %). On the bedroom 62 % of them have the right depth in their own view, within 3 %: they fly because views do not meet to the pixel. On dev it is 18 %, and 57 % are off by more than 10 %: there LoopMap's outline itself is off.
+- E161b's best is below that ceiling, probably (not ablated) because its donors lie up to 7 px away and it may move solid pixels; it pays with the slab over the picture and, on the bedroom, with 6.6 points of F@2cm, partly by alignment.
+- **Parts, dev:** without colour 12.0 %, with the views' vote (w = .5) 11.5 %, one pass 11.7 %. Colour matters on the bedroom (F@2cm 72.1 without) and little on dev, where thin things are even .6 points better without.
+- **The one change after the audit is rejected.** Small clumps still hang in the air; pixels between a nearer and a farther surface were denied the status of a surface (`strict`). Worse on both: 12.0 % and 22.4 %, thin things kept 96.2 % for 99.2 %. Not labelled, not drawn.
+
+**Prediction.** Right on G1 failing (11.7 %, better than the 13 % foreseen) and on the eye; wrong on G2 and G3, which miss narrowly.
+
+**Next.** What is left is between views, not within one: the outlines and cameras of LoopMap. The filter stays the shipped answer for clean pictures. MDA's clone and weights are deleted; E161's and E161b's MDA rows now need a download to repeat.
+
+## E161d: is a two-label Potts snap of the whole edge band worth building? Its ceiling first, plan (issue #162, 25.12.)
+**Question.** E161c moved ramp pixels only and came within .2 points of its oracle on dev, 11.5 % edge flying. LoopMap's outlines are also a pixel or two too fat, and those pixels look solid. If all pixels within 3 or 4 of a ramp may go to the near or the far surface, how low can edge flying get? Same rooms and scorers; dev only.
+
+**Before any solver** (`experiments/scripts/e161d_oracle.py`): the truth chooses, in LoopMap's scale, for every band pixel between the closest solid pixel's depth on either side of the widest depth gap (*two*), those and its own (*three*), any solid depth of the window (*any*, no local snap can do better by depth), or it is the true depth itself (*true*). A pixel without two sides stays.
+
+**Gate, set by the brief:** go on to a Potts solver only if *two* or *three* falls below 9.5 % edge flying on ScanNet++ dev, or clearly below 18 % on the bedroom. The better of r = 3 and 4 counts. Otherwise stop and log the ceiling.
+
+**Prediction.** Bedroom fails: 62 % of what E161c left there had the right depth in its own view. Dev is near the line, 9 to 10 %.
+
+## E161d: result -> stopped at the ceiling: near or far for the whole edge band gives 10.4 % edge flying at best, no Potts solver built (issue #162, 25.12.)
+Edge flying, the truth choosing, all points kept but for the filter:
+
+| | dev, 5 rooms | bedroom |
+|---|---|---|
+| LoopMap | 14.2 % | 25.0 % |
+| E161c's oracle, ramps only | 11.5 % | 21.3 % |
+| *two*: near or far, r = 3 / 4 | 11.4 / 11.4 % | 20.5 / 20.4 % |
+| *three*: or its own depth, r = 3 / 4 | **10.4** / 10.5 % | 19.7 / **19.6** % |
+| *any* solid depth of the window, r = 3 / 4 | 7.8 / 7.5 % | 16.9 / 16.3 % |
+| *true* depth in the band, r = 3 / 4 | 3.6 / 3.2 % | 9.2 / 8.5 % |
+| LoopMap, filtered (94.1 / 92.3 % kept) | 8.7 % | 10.4 % |
+
+With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; bedroom .95 cm, 92.1 %, 4.57. The band holds 11.2 / 13.6 % of dev's pixels and 13.2 / 15.9 % of the bedroom's, more than the 5 to 10 % expected.
+
+**Gate.** Fails on both: 10.4 % against 9.5 %, 19.6 % against 18 %. Stopped as planned: no solver, no labels, no blind audit, no val.
+
+**What was learned.**
+- Unlocking solid outlines is worth .1 points on dev with two labels and 1.0 with the pixel's own depth as a third. A solver without the truth would get less.
+- The place is right, the candidates are not: the true depth in the same band gives 3.2 %. Two copied depths are too coarse a choice, and most of what is missing is a depth that neither side offers.
+- *Any* passes 9.5 %, but it is no two-label problem and flatters itself: the truth picks the closest of up to 121 or 169 depths, and with so many one fits by chance. It was in the plan as a bound, not as a way through the gate.
+- **Limits of these ceilings.** The truth picks by depth error, not by flying points, so they are not strict bounds: E161b's best reached 10.6 % on dev, below *two*. They also hold for one definition of the sides, the closest solid pixel across the widest gap; others were not tried after the gate had failed.
+
+**Prediction.** Right on the bedroom; on dev 9 to 10 % was foreseen, 10.4 % came.
+
+**So** E161 to E161d agree: at 100 % of the points, moving LoopMap's edge pixels onto its own nearby surfaces ends near 10 to 11 % edge flying on dev, the filter gives 8.7 %. Going lower needs new depth at edges, which is another project.
