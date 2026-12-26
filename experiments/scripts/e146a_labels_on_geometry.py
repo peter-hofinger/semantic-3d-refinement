@@ -87,8 +87,9 @@ def room(scene: str, split: str) -> str:
             continue
         for kind, seg in labels.items():
             out["arms"][f"{name} | {kind}"] = scored(seg, points, ctx)
-        if name in OWN:
-            seg = Segmentation.load(path_of(scene, name, "things"))
+        own = path_of(scene, name, "things")
+        if name in OWN and own.is_file():
+            seg = Segmentation.load(own)
             out["arms"][f"{name} | own"] = scored(seg, points, ctx)
     perfect = out["arms"][f"{TRUE} | true"]
     assert all(np.isnan(v) or v in {1, 100} for v in perfect.values()), perfect
