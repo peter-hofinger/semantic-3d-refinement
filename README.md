@@ -192,7 +192,8 @@ s: median seconds a room for all stages. In v0.2's, SAM 3 counts as timed in one
 - What SAM 3 misses in every photo stays missing, or becomes floor or wall. On dev, 4 % of the
   pixels of ScanNet++'s scored things end as floor, wall or ceiling (2 to 7 % a room), and 8 %
   on Hypersim (5 to 11 %). With objects outside the benchmark's classes it is 23 % on ScanNet++.
-- Names are SAM 3's. The naming probe [below](#next-to-the-teams-other-label-steps) does better.
+- Names are SAM 3's. The trained naming probe [below](#next-to-the-teams-other-label-steps) does
+  better, `--names` switches it on.
 - Better geometry gives better labels only in part, see above. EB-ResDBA helps Déjà View and
   hurts LoopMap on ScanNet++, where LoopMap's cameras are already good. On Hypersim plain
   [ResDBA v0.2](docs/refinement.md#one-frozen-pipeline-against-panst3r-v2-e152o-p) rescues
@@ -233,13 +234,20 @@ most. 0.482 is E59d's mean plus the mean gain E136a reports.
 | SAM 3 masks, linked, touching ones merged (E9-E17, E59c) | Mircea, Pouya, Peter | 0.234 / 0.204 / 0.158 | 0.349 / 0.286 / 0.198 | no |
 | + parts absorbed into their object (E59d, scored in E130h) | Pouya, Mircea | 0.276 / 0.281 / 0.225 | 0.381 / 0.336 / 0.252 | no |
 | + only parts under 500 px: the *lifted masks* above (E152n) | Peter | 0.283 / 0.286 / 0.232 | 0.386 / 0.339 / 0.256 | no |
-| **votes and one energy on the surface (E158)** | Peter | 0.307 / **0.336** / **0.272** | 0.420 / **0.397** / **0.319** | no |
-| E59d's objects, renamed by a probe on DINOv3 features (E136a, E136d) | Mircea | **0.334** / 0.310 / 0.258 | **0.482** / **0.398** / - | on each dataset's train split |
+| votes and one energy on the surface (E158) | Peter | 0.307 / 0.336 / 0.272 | 0.420 / 0.397 / 0.319 | no |
+| E59d's objects, renamed by a probe on DINOv3 features (E136a, E136d) | Mircea | 0.334 / 0.310 / 0.258 | 0.482 / 0.398 / - | on each dataset's train split |
+| **the surface labels (v0.2), things renamed by that probe (E145a)** | Pouya, on Peter's and Mircea's parts | **0.357** / **0.378** / **0.319** | **0.506** / **0.463** / **0.396** | on each dataset's train split |
 
-**The trained probe beats ours in mIoU on both datasets,** by 0.03 and 0.06: it learns how a
-dataset uses its names, we take SAM 3's. Ours is ahead in PQ on ScanNet++ and level on
-Hypersim. The two change different things, names and regions; together they are untested
-([#145](https://github.com/peter-hofinger/semantic-3d-refinement/issues/145)).
+**Regions from the surface, names from the probe: together they beat either alone** (E145a).
+The probe learns how a dataset uses its names from 150 labelled rooms, so this row is trained and
+stays an option (`--names`). Against SAM 3's names on the same regions, mIoU rises by 0.049 on
+ScanNet++ (standard error 0.012, 15 of 20 rooms) and by 0.083 on Hypersim (0.034, 8 of 11), and by
+0.05 to 0.10 on the other three geometries. PanSt3R v2's lead in mIoU on ScanNet++ shrinks to
+0.012 to 0.026, under two standard errors. Over the probe on E59d's objects the gain is clear in PQ
+on ScanNet++ (18 of 20 rooms); in mIoU, 0.02 on both datasets, it is under two standard errors.
+Perfect names on the same regions would reach 0.573 and 0.631 mIoU.
+
+![Top: the bedroom with SAM 3's names, the probe's and the true ones; the sideboard becomes a cabinet, the wardrobe is wrong both times. Bottom: mIoU of every val room before and after; five ScanNet++ and three Hypersim rooms lose](experiments/figures/e145a_surface_names.jpg)
 
 Votes of other views had failed here twice: at mask borders (E109a) and as a majority over
 finished objects (E152m, +0.003 PQ things). In E158 they vote on classes *before* objects
@@ -279,8 +287,10 @@ uv run dejaview-predict data/processed/hypersim/ai_006_007_cam_00/views_n20_unif
 uv run python -m src.panoptic_surface data/processed/hypersim/ai_006_007_cam_00/{,dejaview_k16_}views_n20_uniform_504.npz --prompts configs/prompts/nyu40.txt --out outputs/bedroom.ply
 ```
 
-Add `--filter-visible` for the clean cloud and `--refine` for EB-ResDBA. The second needs two
-clones and both on the path; without the first, its tests skip:
+Add `--names <probe.npz>` for the trained names (`experiments/scripts/e145a_surface_names.py fit`
+writes the probes from features of the train rooms), `--filter-visible` for the clean cloud and
+`--refine` for EB-ResDBA. The last needs two clones and both on the path; without the first, its
+tests skip:
 
 ```bash
 T=data/third_party; git clone https://github.com/peter-hofinger/resdba $T/resdba_release && git -C $T/resdba_release checkout 774fa91

@@ -14547,3 +14547,37 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 | E59d / + probe | .378 / .403 / .449 / .448 | | .418 / .373 / .463 / .410 | | |
 
 *Before* leads *things* by .0005, inside the .005 that go to the simpler arm, so ***things* is chosen**; none of its mIoU means is below *SAM 3*. Prediction 3 holds only as a tie. No gain is certain on dev: 2 or 3 of 5 and 2 of 3 rooms rise.
+
+## E145a: result -> the probe's names on the surface labels are the best labels so far on both datasets; predictions 1 and 2 hold (issue #145, 26.12.)
+
+- Run on the 3080 server at 2b4914d plus this branch's script (dirty tree), val read once with *things*. Naming takes 1.1 s a room (DINOv3 on 20 views and pooling), about 3 s with loading, peak 1.3 GB. Scores `runs/e145a/labels/*.json`, figure `experiments/figures/e145a_surface_names.jpg`.
+- **Val, means over rooms.** Differences: mean (standard error), rooms up / down, two-sided sign test.
+
+  | ScanNet++ val (20) | mIoU | PQ | PQ things | CA-PQ | mIoU against SAM 3 |
+  |---|---|---|---|---|---|
+  | PanSt3R v2 (E158k) | **.383** | .374 | .307 | .413 | |
+  | E59d / + probe | .276 / .336 | .281 / .311 | .225 / .259 | .363 / .354 | +.060 (.013), 18 / 2 |
+  | Déjà View, SAM 3 / *things* | .307 / .357 | .337 / .378 | .273 / .319 | .456 / .453 | +.049 (.012), 15 / 5, p .041 |
+  | Déjà View + EB | .310 / .364 | .350 / .393 | .289 / .337 | .485 / .481 | +.053 (.014), 16 / 4, p .012 |
+  | LoopMap | .312 / .371 | .351 / .400 | .290 / .344 | .496 / .494 | +.059 (.013), 16 / 4, p .012 |
+  | LoopMap + EB | .314 / .370 | .353 / **.401** | .293 / **.346** | .497 / .495 | +.056 (.013), 16 / 4, p .012 |
+  | *oracle*, Déjà View | .573 | .496 | .457 | .472 | |
+
+  | Hypersim val (11) | mIoU | PQ | PQ things | CA-PQ | mIoU against SAM 3 |
+  |---|---|---|---|---|---|
+  | PanSt3R v2 (E158k) | .363 | .320 | .230 | .307 | |
+  | E59d / + probe | .381 / .481 | .336 / .399 | .252 / .337 | .337 / .343 | +.101 (.032), 8 / 3 |
+  | Déjà View, SAM 3 / *things* | .423 / .506 | .397 / .463 | .319 / .396 | .418 / .414 | +.083 (.034), 8 / 3, p .23 |
+  | Déjà View + EB | .420 / **.516** | .406 / **.485** | .326 / **.420** | .432 / .431 | +.097 (.034), 9 / 2, p .065 |
+  | LoopMap | .426 / .509 | .398 / .464 | .318 / .394 | .436 / .433 | +.082 (.035), 8 / 3, p .23 |
+  | LoopMap + EB | .426 / .506 | .401 / .469 | .323 / .402 | .447 / .443 | +.080 (.035), 8 / 3, p .23 |
+  | *oracle*, Déjà View | .631 | .592 | .539 | .428 | |
+
+- **Prediction 1 holds:** +.049 and +.083 mIoU on Déjà View, 15 of 20 and 8 of 11 rooms up. On Hypersim 11 rooms are too few for the sign test (p .23); the mean gain is 2.4 standard errors.
+- **Prediction 2 holds:** ahead of *E59d + probe* in all four means. PQ is clear on ScanNet++ (+.067 (.014), 18 / 2) and likely on Hypersim (+.064 (.026), 9 / 2); mIoU is not certain (+.020 (.012), 13 / 7 and +.025 (.020), 7 / 4). So the regions add PQ, the names add both.
+- **Against PanSt3R v2:** on ScanNet++, its training domain, its mIoU lead shrinks from .07-.08 to .012-.026 and no longer exceeds two standard errors (rooms ahead for ours: 6 to 9 of 20). PQ things is now ahead by .012 to .039, also within the noise. On Hypersim ours leads by .14 to .15 mIoU, 10 of 11 rooms; there the probe was trained on Hypersim's train split and PanSt3R was not, so that is no fair gain over E158k's lead.
+- **Losses:** the worst rooms are ai_031_004 (-.129, the courtyard, also E136a's worst) and three ScanNet++ rooms at -.013 to -.017. CA-PQ falls by .001 to .004; points only change segment where the probe turns a thing into floor, wall or ceiling, so that must be the cause. *Oracle* names would add another .22 (ScanNet++) and .13 (Hypersim) mIoU; the rest up to 1 is regions and objects that were missed, a larger gap.
+- **Cost of the claim:** with `--names` something is trained (a linear layer on 150 or 152 labelled train rooms of the dataset), so "nothing is trained" holds only without it. It stays an option.
+- **In the pipeline:** `src/segmentation/naming.py`, `src.panoptic_surface --names <probe.npz>`; the probes are written by `e145a_surface_names fit`. The moved code gives the same labels in all 48 dev files. From photos to labels, SAM 3 included: 23 s (bedroom) and 34 s (7b6477cb95) while val was being scored on the CPU; classes equal the experiment's on 99.98 % of the bedroom's pixels, and in 7b6477cb95 on 99.7 %, where the command renames after the vote but E158 also maps names before it.
+- **Not tested:** a probe fit on surface segments instead of E59d's objects, p = 1/2, names behind the filter. Test unread.
+

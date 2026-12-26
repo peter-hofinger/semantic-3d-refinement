@@ -19,8 +19,10 @@ there: Hypersim E136a's *dino+sam* (lambda 1e-2), ScanNet++ E136d's *dino+sam p1
 ScanNet++ probe is fit on SAM 3's classes mapped the same way.
 
 `uv run python -m experiments.scripts.e145a_surface_names <command> <dev|val> [arm ...]`:
-`label` writes each arm's labels to runs/e145a (GPU), `score` scores them with E158's
-scorer and `table` prints means and paired differences. Every command resumes.
+`fit` saves both probes for `src.panoptic_surface --names` to runs/e145a/probes (its
+split is not used), `label` writes each arm's labels to runs/e145a (GPU), `score` scores them with E158's
+scorer, `table` prints means and paired differences and `figure` draws the bedroom and
+val's gains. Every command resumes.
 """
 
 import json
@@ -32,6 +34,7 @@ from itertools import product
 from multiprocessing import get_context
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 import torch
 from scipy.stats import binomtest
@@ -40,9 +43,10 @@ from experiments.scripts import e134a_naming, e136a_pooled, e136b_scannetpp_prob
 from experiments.scripts import e152n_table1 as t1
 from experiments.scripts.e130a_label_errors import STEM, STUFF, mains
 from experiments.scripts.e130c_scannetpp import VAGUE_NAME
-from experiments.scripts.e136a_pooled import Dino, Probe
+from experiments.scripts.e136a_pooled import Dino
 from experiments.scripts.e136d_balanced_probe import weights
-from experiments.scripts.e144a_panst3r import pooled_dino, probes, renamed
+from experiments.scripts.e141a_probe_readouts import coloured
+from experiments.scripts.e144a_panst3r import pooled_dino, probes
 from experiments.scripts.e158_surface import (
     ARMS,
     context,
@@ -59,7 +63,9 @@ from src.loaders.ground_truth import GroundTruth
 from src.loaders.scannetpp.config import load_config
 from src.panoptic_surface import Settings, panoptic_surface
 from src.segmentation.base import Segmentation
-from src.segmentation.linked import working_associator
+from src.segmentation.linked import TOP100, working_associator
+from src.segmentation.naming import Namer, relabelled
+from src.segmentation.sam3 import load_prompts
 
 OUT = Path("runs/e145a")
 STORED = {"dev": Path("runs/e159/v02/labels"), "val": Path("runs/e159/val/labels")}
@@ -69,10 +75,11 @@ NAMED = (SAM3, "things", "all", "before", "oracle")
 LAMBDA = 1e-2  # E136a's and E136d's choice, on train
 KEYS = ("miou", "pq", "pq_th", "pq_agnostic", "floor right")
 WORKERS = 6
-Fitted = tuple[Probe, list[str]]
+BEDROOM, SHOWN = "ai_006_007_cam_00", (18, 0, 12, 6)
+FIGURE = Path("experiments/figures/e145a_surface_names.jpg")
 
 
-def scannetpp_probe() -> Fitted:
+def scannetpp_probe() -> Namer:
     """E136d's *dino+sam p1*, SAM 3's classes mapped to the benchmark's."""
     data = t1.dataset("scannetpp")
     splits = load_config(Path("configs/scannetpp.yaml")).splits
@@ -88,37 +95,24 @@ def scannetpp_probe() -> Fitted:
     vocabulary = sorted({*data.evaluated, VAGUE_NAME})
     x, y, area = e136a_pooled.stacked(caches, "dino+sam", vocabulary)
     print(f"ScanNet++ probe fit on {len(caches)} scenes", flush=True)
-    return e136a_pooled.fit(x, y, weights(y, area, 1.0), LAMBDA), vocabulary
+    probe = e136a_pooled.fit(x, y, weights(y, area, 1.0), LAMBDA)
+    raw = sorted(set(load_prompts([TOP100]).values()))
+    alias = dict(zip(raw, data.names(dict(enumerate(raw))).values(), strict=True))
+    return Namer(probe, tuple(vocabulary), alias)
 
 
-def hypersim_probe() -> Fitted:
+def hypersim_probe() -> Namer:
     """E136a's *dino+sam*."""
     fitted, vocabulary = probes()
-    return fitted["dino+sam"], vocabulary
+    return Namer(fitted["dino+sam"], tuple(vocabulary), {})
 
 
-def relabelled(seg: Segmentation, names: dict[int, str]) -> Segmentation:
-    """Give segments new names; those named alike floor, wall or ceiling become one."""
-    assert names.keys() == seg.classes.keys(), "a segment without a new name"
-    first: dict[str, int] = {}
-    to = {
-        i: first.setdefault(c, i) if c in STUFF else i for i, c in sorted(names.items())
-    }
-    ids = seg.instance_ids.copy()
-    for old, new in to.items():
-        if old != new:
-            ids[seg.instance_ids == old] = new
-    stay = sorted(set(to.values()))
-    scores = {i: seg.scores[i] for i in stay} if seg.scores else {}
-    return Segmentation(ids, {i: names[i] for i in stay}, scores)
-
-
-def probed(seg: Segmentation, views: Views, dino: Dino, fitted: Fitted) -> dict:
+def probed(seg: Segmentation, views: Views, dino: Dino, fitted: Namer) -> dict:
     """The probe's name of every segment that has pixels, its own name for the rest."""
     found, x = pooled_dino(views, seg.instance_ids, dino)
     assert set(found) <= set(seg.classes), "pixels of a segment without a class"
-    probe, vocabulary = fitted
-    return seg.classes | renamed(probe, x, found, seg.classes, vocabulary)
+    names = fitted.named(x, [seg.classes[i] for i in found])
+    return seg.classes | dict(zip(found, names, strict=True))
 
 
 def true_names(seg: Segmentation, gt: GroundTruth, names: Callable) -> dict[int, str]:
@@ -143,7 +137,7 @@ def scenes_in(split: str) -> list[str]:
 
 
 def surface_arms(
-    scene: str, split: str, arm: str, dino: Dino, fitted: Fitted, kinds: list[str]
+    scene: str, split: str, arm: str, dino: Dino, fitted: Namer, kinds: list[str]
 ) -> dict[str, float]:
     """Write the wanted arms of one room and geometry; seconds of the naming."""
     data, folder = data_of(scene), folder_of(scene, split)
@@ -177,7 +171,7 @@ def surface_arms(
     return seconds
 
 
-def old_arms(scene: str, split: str, dino: Dino, fitted: Fitted) -> None:
+def old_arms(scene: str, split: str, dino: Dino, fitted: Namer) -> None:
     """E59d's objects with SAM 3's names and with the probe's."""
     data, folder = data_of(scene), folder_of(scene, split)
     dv = Geometry.load(folder / f"dejaview_k16_{STEM}.npz")
@@ -255,12 +249,76 @@ def table(split: str) -> None:
             print(f"{arm}, {kind} | {' | '.join(cells)}")
 
 
+def figure() -> None:
+    """The bedroom's classes before and after, and every val room's mIoU gain."""
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415 - after the backend is set
+
+    folder = folder_of(BEDROOM, "dev")
+    images = Views.load(folder / f"{STEM}.npz").images
+    gt = GroundTruth.load(folder / f"gt_{STEM}.npz")
+    before, after = (
+        Segmentation.load(path_of(BEDROOM, "Déjà View", k)) for k in (SAM3, "things")
+    )
+    rows = {
+        "SAM 3's names (v0.2)": (before.instance_ids, before.classes),
+        "named by the probe": (after.instance_ids, after.classes),
+        "true": (gt.instance_ids, gt.classes),
+    }
+    shown = {
+        c for ids, names in rows.values() for i, c in names.items()
+        if (ids[list(SHOWN)] == i).sum() > 300
+    }  # fmt: skip
+    palette = [*plt.get_cmap("tab20").colors, *plt.get_cmap("tab20b").colors]
+    colours = dict(zip(sorted(shown), palette, strict=False))
+    fig, axes = plt.subplots(5, 4, figsize=(12, 13), height_ratios=[1, 1, 1, 1, 1.25])
+    for column, v in enumerate(SHOWN):
+        axes[0, column].imshow(images[v])
+        for ax, (title, (ids, names)) in zip(
+            axes[1:4, column], rows.items(), strict=True
+        ):
+            ax.imshow(coloured(ids[v], names, colours))
+            if not column:
+                ax.set_ylabel(title)
+    for ax in axes[:4].flat:
+        ax.set(xticks=[], yticks=[])
+    axes[0, 0].set_ylabel("photo")
+    grid = axes[4, 0].get_gridspec()
+    for ax in axes[4]:
+        ax.remove()
+    for k, name in enumerate(("scannetpp", "hypersim")):
+        ax = fig.add_subplot(grid[4, 2 * k : 2 * k + 2])
+        scenes = t1.scenes_of(t1.dataset(name), "val")
+        old, new = (read(scenes, "Déjà View", x)[:, 0] for x in (SAM3, "things"))
+        order, x = np.argsort(new - old), np.arange(len(scenes))
+        up = new[order] > old[order]
+        ax.vlines(
+            x, old[order], new[order], colors=np.where(up, "tab:green", "tab:red")
+        )
+        ax.scatter(
+            x, old[order], facecolors="none", edgecolors="0.4", label="SAM 3's names"
+        )
+        ax.scatter(x, new[order], color="black", s=18, label="probe's names")
+        ax.set(title=f"{name} val, Déjà View", xticks=[], ylabel="mIoU", ylim=(0, 0.85))
+        ax.set_xlabel("rooms, by gain")
+        ax.legend(frameon=False, loc="upper left", ncols=2)
+    patches = [plt.Rectangle((0, 0), 1, 1, color=c) for c in colours.values()]
+    fig.legend(patches, colours, loc="lower center", ncols=9, frameon=False)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    fig.savefig(FIGURE, dpi=110)
+
+
 def main() -> None:
     """Run one command on one split."""
     command, split, *kinds = sys.argv[1:]
     assert split in STORED, f"{split}: test is not read"
     assert set(kinds) <= set(NAMED), kinds
-    if command == "label":
+    if command == "fit":
+        hypersim_probe().save(OUT / "probes" / "hypersim.npz")
+        scannetpp_probe().save(OUT / "probes" / "scannetpp.npz")
+    elif command == "figure":
+        figure()
+    elif command == "label":
         label(split, kinds or list(NAMED))
     else:
         {"score": score, "table": table}[command](split)
