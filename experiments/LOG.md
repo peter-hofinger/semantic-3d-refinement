@@ -14774,7 +14774,7 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
   4. *Joining*: `label_points` with `least` = 1.
   5. *Size limit*: v0.2 as configured.
 - **Attribution:** an object not found after step 5 is lost, at the first step at which it is not found. Steps 3 to 5 can also repair: an object missed at step 1 or 2 and found in the end is counted as *recovered*, not as lost. Because of repairs the first failure need not be the one that mattered, so a second reading blames the step after the last one at which the object was found (step 1 if it never was).
-- **What went wrong at that step:** the object's pixels outside its best segment lie in another object, in floor / wall / ceiling, or have no label; the best segment's surplus pixels lie on other things. The largest of the four is the cause.
+- **What went wrong at that step:** the object's pixels outside its best segment lie in another object, in floor / wall / ceiling, or have no label; the best segment's surplus pixels lie on other things. The largest of the four is the cause. Floor, wall and ceiling never count as the object's own segment here, so a picture inside a wall is lost to the wall and not to a segment that is too large.
 - **Splits:** by the object's pixels over all views (< 500, < 2000, < 10000, more), by the number of views that show it, and by class.
 - **Data:** v0.2 on Déjà View and on LoopMap; step 1 is the same for both. Dev (5 ScanNet++, 3 Hypersim rooms) first, then val (20, 11) read once with the script unchanged. Val is not blind (E145a, E158 and others read its scores). Test is not read.
 - **Known answers first:**
