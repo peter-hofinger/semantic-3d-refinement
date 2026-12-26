@@ -55,6 +55,7 @@ STEPS = ("SAM 3", "linking", "voting", "joining", "size limit")
 CAUSES = ("in another object", "in floor, wall, ceiling", "no label", "too large")
 ARMS = ("Déjà View", "LoopMap")
 KINDS = ("sam3", "true")
+NEVER_ASKED = {"otherprop", "otherstructure", "otherfurniture"}  # not in nyu40.txt
 NO_JOIN = -1e18  # an object cost that no join can pay
 SIZES = (0, 500, 2000, 10000)  # pixels over all views
 SEEN = (1, 2, 5, 10)  # views
@@ -303,15 +304,20 @@ def report(split: str) -> None:
         print(f"recovered (missed at some step, found at the end): {back}")
         print(f"\n| {' | '.join(STEPS)}")
         print("found after | " + " | ".join(f"{x:.3f}" for x in found.mean(0)))
-        for title, blame in (("first", first_failure), ("last", last_failure)):
-            count, (low, high) = shares(rooms, blame)
+        asked = [[r for r in room if r["class"] not in NEVER_ASKED] for room in rooms]
+        for title, chosen, blame in (
+            ("first failure", rooms, first_failure),
+            ("last failure", rooms, last_failure),
+            ("first failure, classes SAM 3 is asked for", asked, first_failure),
+        ):
+            count, (low, high) = shares(chosen, blame)
             total = count.sum(0)
-            assert total.sum() == lost, (total, lost)
+            assert chosen is asked or total.sum() == lost, (total, lost)
             cells = [
-                f"{n} = {n / max(lost, 1):.2f} [{a:.2f}, {b:.2f}]"
+                f"{n} = {n / max(total.sum(), 1):.2f} [{a:.2f}, {b:.2f}]"
                 for n, a, b in zip(total, low, high, strict=True)
             ]
-            print(f"lost, {title} failure | {' | '.join(cells)}")
+            print(f"lost, {title} | {' | '.join(cells)}")
         print(f"\ncause at the first failure | {' | '.join(CAUSES)}")
         for step in STEPS:
             why = Counter(
