@@ -1,12 +1,28 @@
 # Refining Déjà View with linked segments
 
 The energy behind `--refiner joint`, the values it uses and why, and what it does to the
-geometry on Hypersim and ETH3D. The short answer is in the [README](../README.md): it does
+geometry on Hypersim and ETH3D. The short answer: it does
 not beat the raw prediction, and the segments are not what helps where it does. Moved here
-from the README, as are the [first tables against PanSt3R v2](#one-frozen-pipeline-against-panst3r-v2-e152o-p);
+from the [README](../README.md), as are the [first tables against PanSt3R v2](#one-frozen-pipeline-against-panst3r-v2-e152o-p);
 paths in the text are relative to the repository's root.
 
 ![Déjà View and the refined output on the shared bedroom, views 18, 0, 12, 6: image, ground-truth objects, linked SAM 3 objects, each output's distance to the nearest ground-truth point (cm), and refined minus Déjà View. Blue is closer, red further. Refinement helps in patches (bed frame, far wall in view 6) and hurts in others (walls in views 18 and 12).](../figures/eval_hypersim-20261110-093416/presentation/ai_006_007_cam_00_views.png)
+
+## Does refinement guided by segments help? No
+
+The question this repository started with. Chamfer distance in cm, lower is better, 20 views
+at 504 px on Hypersim: **dev** is 3 rooms where choices were made, **val** 11 rooms that
+checked them. Noise floor 0.036 cm (E40).
+
+| Question | Baseline | Result | Where |
+|---|---|---|---|
+| Does joint refinement (Gauss-Newton on inverse depth) beat the raw prediction? | Déjà View: dev 3.50, val 5.10 | No: dev 3.93, val 5.64. Accuracy improves (4.68 → 4.20 on dev), completeness loses more (2.32 → 3.66). On ETH3D it is worse on 13 of 13 scenes | [below](#evaluation-hypersim), E26a |
+| Does it beat simply dropping Déjà View's least dense points, at equal completeness? | Voxel-density filter | No: dev accuracy 3.09 cm for the filter, 4.20 for the refiner. Val was not run | E45 |
+| Do the segments explain what small gain there is? | The same refiner with no segments | No: ids permuted at random beat SAM 3 beyond noise, and ground-truth ids gain less than SAM 3's. Chamfer against no segments, dev: SAM 3 -0.069, ground truth -0.021, permuted -0.249 (val: -0.119, -0.043, -0.346) | E8a, E26a |
+| Does the best filter's semantic part help? | The same cut, every pixel one instance (plain voxel density): val 3.76 | No: SAM 3's instances 3.82 (better on 3 of 11 scenes), ground truth 3.70 (6 of 11, median within noise), ids permuted per view 4.31 | E86a |
+| Does a learned refiner do better? | Déjà View | Per-view U-Net: val Chamfer 5.06 against 5.10, the size of the noise floor, masks or not. Fused voxel grid with a 3D U-Net: no model beats Déjà View on val | E11a, E41b |
+| Does fine-tuning Déjà View (LoRA) help? | Déjà View: val 5.10 | Barely: val 4.74, lower on 7 of 11 scenes, but one scene (Déjà View 16.4 cm) carries the mean; without it 4.01 against 3.98, and two scenes get 12-35% worse. Kept states were picked on val, so this is an upper estimate | E52b, E94a |
+| Do segments help inside Déjà View, as token pooling learned next to LoRA? | LoRA without segments: val 4.743, seed range 0.096 | No: pooling over ground-truth instances 4.727, over 3×3 grid tiles 4.699; with a per-token gate 4.704 and 4.731, all within the seed range of LoRA alone and of each other (dev, where they trailed by 0.07-0.10, the same). Three seeds per arm | E52b, E87a, E94a |
 
 ## Refinement (joint, all views)
 
@@ -183,10 +199,10 @@ issue #7 (18, 0, 12, 6), `debug/` everything else. Déjà View → Refined:
 
 ## One frozen pipeline against PanSt3R v2 (E152o-p)
 
-These are the numbers before E158. The README's tables use the same views, truth and scorer,
+These are the numbers before E158. The tables of [surface_labels.md](surface_labels.md) use the same views, truth and scorer,
 and their *lifted masks* rows on raw Déjà View and LoopMap repeat the labels below. What only this section holds: ResDBA v0.2, which on Hypersim rescues LoopMap further
-than the README's EB-ResDBA does (4.33 against 6.06 cm), AUC@3 and spatial QA. `test`, called
-unread below, was read twice before, on other questions; see the README's footnote ‡.
+than EB-ResDBA does (4.33 against 6.06 cm), AUC@3 and spatial QA. `test`, called
+unread below, was read twice before, on other questions; see footnote ‡ there.
 
 Our decoupled pipeline: a frozen backbone (Déjà View or LoopMap), optionally refined by
 [ResDBA v2](https://github.com/peter-hofinger/resdba) (774fa91), then SAM 3 masks
