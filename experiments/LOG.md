@@ -14534,3 +14534,16 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **Known answers first:** on dev, solving v0.2 again must give the stored labels in every pixel, and the scorer v0.2's published means.
 - **Rule on dev:** the arm with the highest mean of mIoU and PQ over the four means (dataset x geometry); within .005 the simpler one, in the order *things*, *all*, *before*. It goes to val only if none of its four mIoU means is below *SAM 3* by more than .003.
 - **Predictions, val, Déjà View, means over rooms:** (1) the chosen arm raises mIoU over *SAM 3* by at least .02 on both datasets; refuted if a gain is under .01 or not more than half of the rooms rise. (2) It beats *E59d + probe* in mIoU and in PQ on both; refuted if it is behind in any of the four. (3) On dev *before* is not better than *things*: a linked mask shows less of an object than the finished one, so its name is noisier.
+
+**Dev, read before val.** Known answers hold: v0.2 solved again gives the stored labels in every pixel of the 8 rooms and both geometries, and *E59d + probe* repeats E136d's ScanNet++ dev scores (.449 mIoU, .448 PQ). mIoU / PQ, means over rooms:
+
+| | ScanNet++ (5), Déjà View | LoopMap | Hypersim (3), Déjà View | LoopMap | mean of all |
+|---|---|---|---|---|---|
+| SAM 3 (v0.2) | .455 / .504 | .465 / .513 | .442 / .407 | .441 / .407 | .4543 |
+| *things* | .481 / .540 | .490 / .547 | .472 / .426 | .476 / .440 | .4840 |
+| *all* | .481 / .540 | .490 / .547 | .455 / .409 | .459 / .423 | .4755 |
+| *before* | .473 / .531 | .487 / .549 | .474 / .444 | .472 / .447 | .4845 |
+| *oracle* | .626 / .588 | .653 / .612 | .663 / .604 | .672 / .632 | .6312 |
+| E59d / + probe | .378 / .403 / .449 / .448 | | .418 / .373 / .463 / .410 | | |
+
+*Before* leads *things* by .0005, inside the .005 that go to the simpler arm, so ***things* is chosen**; none of its mIoU means is below *SAM 3*. Prediction 3 holds only as a tie. No gain is certain on dev: 2 or 3 of 5 and 2 of 3 rooms rise.
