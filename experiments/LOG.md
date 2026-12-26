@@ -14706,3 +14706,58 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **Decision, by the plan's rule:** a VLM list per scene is the candidate for domains top100 was not made for; top100 stays the list for indoor scenes, since neither VLM arm beats it there in object recall and both lose precision. Nano Banana 3, planned only if prediction 1 failed, is not needed for this question. Limits: one outdoor dataset with two drives, one VLM, mask finding only (no naming), and nothing here measures the effect on geometry. ScanNet++ test unread.
 - **Figure** `experiments/figures/e140a_prompt_lists.jpg` (looked at): recall and precision per split, then one view of each group's median scene and of the worst val scene, with the masks that find an object. In 578511c8a9 the desks and chairs that top100 finds are missing under both VLM lists (7 of 32 in this view, top100 23). The median val scene's view is cluttered and every list finds at most 2 of 22 there.
 - **Run:** `experiments/scripts/e140a_prompt_lists.py`: `segment` and `score` at fc1ed67, `report` and `without` at this entry's commit; output in `experiments/results/e140a_report.txt`.
+
+## E171a: weight classes alike in the Hypersim naming probe, plan (issue #171, 26.12.)
+
+- **Why:** E136a's probe, the one `--names` uses on Hypersim, weights an object by its area. Walls, floors and ceilings are 68 % of the training area, 25 of the 38 classes have under 1 % each, and pooled mIoU is a mean over classes. On ScanNet++ weighting classes alike raised cross-validated pooled mIoU from .316 to .399 (E136d, *dino+sam*, p = 0 to p = 1). CAMFusion reports a large gain from balancing too (Tab. 1, `docs/literature.md`).
+- **Change:** the weight of object i in the loss, w_i = a_i / A(y_i)^p, with a_i its pixels and A(c) the training area of class c, as in E136d. p = 0 is area weights, p = 1 gives every class the same total weight, p = 1/2 lies between. Objects, features (*dino+sam*), targets, solver and the 152 train rooms are E136a's.
+- **Lambda** is chosen by pooled mIoU for every p alike, from E136d's grid {1e-4 .. 1}, so p is the only difference between the arms. If an arm's best value is at an edge of the grid, the grid grows by one step there for all arms before they are compared (E136d's p = 0 ended at the edge).
+- **Cross-validation on train:** E136d's 5 folds (room i in fold i mod 5); a fold's lambda is the best on the other four folds' held-out names.
+- **Arms:** *current* (SAM 3's names); *in use* (p = 0, lambda 1e-2, E136a's setting); p = 0, 1/2, 1; *labelled* (ceiling, E141a). *In use* is a cell of the grid and costs no extra fit.
+- **Scoring:** E141a's tables (scored points of each class under each object) give the exact counts of any naming. They exist for dev and val only, so `tabulate` builds the 152 missing ones first.
+- **Checks first:**
+  1. Every new table lists the same objects with the same SAM 3 names as E136a's feature cache of that room.
+  2. Rung 1, fit and scored on the bedroom ai_006_007 (lambda 1e-4): every training object is named right for each p.
+  3. Rung 2, fit and scored on dev: pooled mIoU at least *oracle*'s (.569) minus .01 for each p.
+  4. *In use*, refit on all train rooms, gives E136a's pooled mIoU on dev (.465) and val (.523) within .002, E141a's tolerance for a refit.
+- **Read:** pooled mIoU with the 95 % interval of each difference (rooms resampled); IoU per class against its training area; classes never named.
+- **Prediction, cross-validated on train:** the better of p = 1/2 and p = 1 is at least .01 pooled mIoU above p = 0. Refuted if the gain is smaller or its interval reaches 0. Expected below ScanNet++'s .08: fewer classes, and here the area-weighted probe already beats SAM 3's names (E136a), which it did not on ScanNet++.
+- **Decision rule:**
+  1. The better of the two is the candidate if the prediction holds and its gain over *in use* has an interval above 0. Otherwise the current probe stays, and dev and val are not scored with the new ones.
+  2. The candidate then names the surface labels, only finished objects as in E145a's *things*, with *things* itself as the control. Dev (3 rooms, Déjà View and LoopMap): mean mIoU up by at least .01, PQ down by at most .01.
+  3. If dev passes, val (11 rooms, all four geometries) is read once and must agree in the sign of the mean mIoU gain. Then the candidate replaces the current probe.
+- **Limits known now:** taking the better of two p favours the candidate slightly. Some classes are rare (person in 1 room, curtain in 2, paper in 3), so a fold can miss them entirely, and p = 1 gives their few objects the weight of all walls. Neighbouring Hypersim rooms (ai_001_001, ai_001_002, ...) can look alike and fall into different folds, which may flatter every arm. Three dev rooms are few. Val is not blind (E136a, E141a and E145a read it). Test is not read.
+- **Cost:** CPU on the 3080 server. Tables about 15 min (E141a: 77 s for 14 rooms in 4 processes), 75 fits of about 7 s each. Scoring the surface labels, if it comes to that, needs the GPU for minutes. `experiments/scripts/e171a_hypersim_balance.py`.
+
+## E171a: result -> equal class weights beat area weights by .048 pooled mIoU, the prediction holds; over the probe in use the gain misses the rule by a hair and rests on rare classes, so the probe stays (issue #171, 26.12.)
+
+- Run at fb51750 on the 3080 server, CPU only: tables 9:07 min (152 rooms, 12 processes, peak 2.4 GB each), checks 11 s, cross-validation 3:32 min (90 fits, five processes). Figure `experiments/figures/e171a_hypersim_balance.jpg` (looked at): the rooms p = 1 helps and hurts most, the gains, the change per class.
+- **Checks hold:** all 152 tables list the caches' objects and names. Rung 1: 34 of 34 objects right for each p, pooled mIoU .622 = *oracle*. Rung 2: .617-.618 against *oracle* .569. *In use*, refit, gives .4655 on dev and .5230 on val, E136a's to four digits.
+- **Pooled mIoU, cross-validated on the 152 train rooms,** gains with their 95 % interval over rooms:
+
+  | | pooled mIoU | over p = 0 | over *in use* | lambda per fold; all folds |
+  |---|---|---|---|---|
+  | current (SAM 3) | .388 | -.059 [-.090, -.039] | -.068 [-.097, -.049] | |
+  | *in use* (p = 0, 1e-2) | .456 | +.009 [-.004, +.023] | | |
+  | p = 0 | .447 | | -.009 [-.023, +.004] | 1e-4, 1e-5, 1e-5, 1e-5, 1e-2; 1e-5 |
+  | p = 1/2 | .492 | +.045 [+.005, +.063] | +.036 [-.004, +.054] | 1e-3, 1e-4, 1e-2, 1e-3, 1e-3; 1e-3 |
+  | **p = 1** | **.495** | **+.048 [+.010, +.066]** | **+.039 [-.0002, +.058]** | 1e-2, 1e-4, 1e-2, 1e-2, 1e-2; 1e-2 |
+  | *labelled* | .717 | +.270 [+.223, +.289] | +.261 [+.214, +.280] | |
+
+  p = 0 again chose the end of the grid, so 1e-5 was added for all arms as planned. It chose that end too, but its curve is flat there (.4686 at 1e-5, .4681 at 1e-4).
+- **Prediction holds:** p = 1 is .048 above p = 0, the interval above 0, and below ScanNet++'s .08 as expected. Part of it is the control's own weakness: p = 0 picks a different lambda in most folds and ends below *in use*.
+- **Decision, by the rule: the probe in use stays,** and dev and val are not scored with the new ones. The second condition, a gain over *in use* with an interval above 0, fails by .0002, which is less than the noise of 2000 resamples. This is a tie with the bar, not evidence against the weights. Two facts, looked at after the run, speak against bending the rule:
+  - *The gain sits in rare classes.* Curtain goes from 0 to .66, and all of its hits lie in one room (ai_003_008). Without that class the gain over *in use* is .022, without dresser (4 rooms) too .017. 19 classes rise and 16 fall; wall, floor, chair and table move by under .03.
+  - *The typical room does not gain.* The mean of the rooms' own mIoU changes by -.008 (standard error .005): 63 rooms up, 80 down. The surface labels are scored by that mean (E145a), so the next step of the rule would probably have failed.
+- **Rooms that look alike, checked after the run** (`grouped`: a volume's rooms in one fold; lambdas fixed at the values of all folds, which flatters p > 0 slightly). Gain over *in use*:
+
+  | | folds by room | folds by volume (45) |
+  |---|---|---|
+  | *in use* | .456 | .444 |
+  | p = 1/2 | +.046 [+.007, +.063] | +.021 [-.004, +.033] |
+  | p = 1 | +.047 [+.008, +.066] | +.042 [+.006, +.059] |
+
+  So neighbours flatter every arm by .01 to .04, and p = 1's gain does not come from them. With lambda fixed the interval clears 0, which shows how close the verdict is.
+- **Against ScanNet++ (E136d):** there the area-weighted probe never named large groups of classes and fell below SAM 3. Here it already beats SAM 3 by .068, so little is left for the weights but the rare classes.
+- **Limits:** one linear probe, one dataset; the train rooms were scored on E59d's objects, not on the surface labels. *In use* leaves .26 to the ceiling of true names, and the weights reach .04 of it.
+- **If rare classes matter for a use,** p = 1 with lambda 1e-2 is the setting to try. Test is not read.
