@@ -2,7 +2,8 @@
 
 Hypersim and ScanNet++ are in Déjà View's and RoMa v2's training data. HiRoom (30 rooms),
 NRGBD (9) and SAGE-10k's val rooms (10) are in no published list, but were only read with
-the older map refiner (E121a, E122a, E122b). Same rooms, 20 views, caches and scorer here:
+the older map refiner (E121a, E122a, E122b). Same rooms, up to 20
+views, caches and scorer here:
 
 - *Déjà View*: its depth on a pinhole per view, as the pipeline reads it;
 - *+ ResDBA v0.2*: the release 774fa91 as shipped;
@@ -12,7 +13,8 @@ Nothing is tuned. One Sim(3) per arm on the pixel pairs, then Chamfer, F-scores,
 consistency and AUC@3.
 
 `uv run python -m experiments.scripts.e148a_heldout_refined run` (GPU; ResDBA and RoMa v2
-on the path) writes runs/e148a/<dataset>/<room>.json, `table` reads them.
+on the path) writes runs/e148a/<dataset>/<room>.json, `table` reads them, `figure` draws
+every room before and after.
 """
 
 import json
@@ -20,6 +22,7 @@ import sys
 import time
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 import torch
 import yaml
@@ -38,6 +41,7 @@ from src.loaders.ground_truth import GroundTruth
 from src.panoptic_surface import pinholes, surface
 
 OUT, ROOT = Path("runs/e148a"), Path("data/processed")
+FIGURE = Path("experiments/figures/e148a_heldout_refined.jpg")
 STEM = "views_n20_uniform_504"
 DATASETS = ("hiroom", "nrgbd", "sage")
 RAW, V02, EB = "Déjà View", "Déjà View + ResDBA v0.2", "Déjà View + EB-ResDBA"
@@ -159,9 +163,38 @@ def table() -> None:
             print(f"  {rooms(dataset)[i]}: {got[RAW][i, 0]:.2f} -> {got[EB][i, 0]:.2f}")
 
 
+def figure() -> None:
+    """Chamfer and AUC@3 of every room, raw against refined by EB-ResDBA."""
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415 - after the backend is set
+
+    names = {"hiroom": "HiRoom", "nrgbd": "NRGBD", "sage": "SAGE-10k val"}
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 4.7))
+    for dataset in DATASETS:
+        rows = [
+            json.loads((OUT / dataset / f"{r}.json").read_text())["arms"]
+            for r in rooms(dataset)
+        ]
+        for ax, key in zip(axes, ("chamfer_cm", "pose_auc_3"), strict=True):
+            x, y = (np.array([r[a][key] for r in rows]) for a in (RAW, EB))
+            label = f"{names[dataset]}, {len(rows)} rooms"
+            ax.scatter(x, y, s=22, label=label, alpha=0.8)
+    axes[0].set(
+        xscale="log", yscale="log", title="Chamfer (cm), below the line is better"
+    )
+    axes[1].set(title="Pose AUC@3, above the line is better")
+    for ax, ends in zip(axes, ((0.3, 12), (0, 1.02)), strict=True):
+        ax.plot(ends, ends, color="0.6", lw=1, zorder=0)
+        ax.set(xlim=ends, ylim=ends, xlabel=RAW, aspect="equal")
+    axes[0].set_ylabel(EB)
+    axes[0].legend(frameon=False, loc="upper left")
+    fig.tight_layout()
+    fig.savefig(FIGURE, dpi=130)
+
+
 def main() -> None:
-    """Run the rooms or print the table."""
-    {"run": run, "table": table}[sys.argv[1]]()
+    """Run the rooms, print the table or draw the figure."""
+    {"run": run, "table": table, "figure": figure}[sys.argv[1]]()
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""E158: Tables 1 and 2 of the README, all label rows through `src.panoptic_surface`.
+"""E158: Tables 1 and 2 of docs/surface_labels.md, all label rows through `src.panoptic_surface`.
 
 `uv run python -m experiments.scripts.e158_surface <command> <dev|val>`:
 

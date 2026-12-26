@@ -14665,3 +14665,29 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **Change:** none. EB-ResDBA as `src.panoptic_surface --refine` runs it, ResDBA v0.2 (774fa91) next to it, on the cached Déjà View geometry of the same rooms (30, 9 and SAGE's 10 val rooms), 20 views, same scorer. Nothing is tuned, each room is read once. Not blind for Déjà View and the older refiner. LoopMap has no caches there and is left out.
 - **Known answer:** *Déjà View* repeats the older means, Chamfer 1.995, 2.030 and 1.393 cm, within .01.
 - **Prediction:** EB-ResDBA lowers the mean Chamfer on all three sets, in at least 20 of 30, 6 of 9 and 7 of 10 rooms, the bars of the earlier plans, and raises the mean AUC@3 on all three. Refuted per set where one of these is missed.
+
+## E148a: result -> on unseen datasets EB-ResDBA makes the cameras much better on all three sets and the surface better on SAGE-10k and NRGBD, not on HiRoom; the prediction is refuted there (issue #148, 26.12.)
+
+- Run on the 3080 server at a05a9ec plus this branch's script (dirty tree), 49 rooms, each read once. Scores `runs/e148a/<dataset>/<room>.json`, figure `experiments/figures/e148a_heldout_refined.jpg`. The known answer holds: Déjà View scores 1.995, 2.030 and 1.393 cm, as before.
+- Means over rooms; s: median seconds a room for matching and solving. Differences to Déjà View: mean (standard error), rooms better / worse.
+
+  | | Chamfer (cm) | F@2cm | F@5cm | NC | AUC@3 | s | Chamfer, difference | AUC@3, difference |
+  |---|---|---|---|---|---|---|---|---|
+  | **HiRoom (30)** Déjà View | 1.995 | .717 | .919 | .898 | .827 | | | |
+  | + ResDBA v0.2 | 1.978 | .724 | .915 | .893 | .897 | 4.7 | -0.02 (0.27), 18 / 12 | +.070 (.022), 24 / 6 |
+  | + EB-ResDBA | 2.107 | .715 | .908 | .892 | .887 | 4.7 | +0.11 (0.34), 17 / 13 | +.060 (.023), 24 / 6 |
+  | **NRGBD (9)** Déjà View | 2.030 | .730 | .919 | .879 | .917 | | | |
+  | + ResDBA v0.2 | 1.902 | .775 | .918 | .879 | .983 | 7.8 | -0.13 (0.08), 8 / 1 | +.066 (.022), 9 / 0 |
+  | + EB-ResDBA | 1.929 | .774 | .914 | .879 | .982 | 7.9 | -0.10 (0.09), 7 / 2 | +.065 (.022), 9 / 0 |
+  | **SAGE-10k val (10)** Déjà View | 1.393 | .793 | .961 | .904 | .431 | | | |
+  | + ResDBA v0.2 | 1.192 | .843 | .970 | .909 | .915 | 5.3 | -0.20 (0.07), 8 / 2 | +.484 (.026), 10 / 0 |
+  | + EB-ResDBA | 1.172 | .844 | .971 | .910 | .937 | 5.3 | -0.22 (0.08), 7 / 3 | +.506 (.037), 10 / 0 |
+
+- **HiRoom refutes the prediction:** the mean Chamfer rises and only 17 of 30 rooms gain, 20 were needed. The median room gains 0.05 cm. Single rooms move by a lot in both directions: 828745 falls from 7.95 to 1.79 cm, 828785 rises from 2.61 to 9.71, 828794 from 1.33 to 3.47, 828815 from 1.78 to 3.44. Normal consistency falls in 24 rooms (p .001), by .006.
+- **NRGBD and SAGE-10k hold it, narrowly in rooms:** 7 of 9 and 7 of 10, exactly at or one above the bar. Neither sign test is significant (p .18 and .34); on SAGE-10k the mean gain is 2.7 standard errors.
+- **AUC@3 holds on all three** (p .001, .004, .002). Better cameras do not always give a better surface: 828794 and 828815 lose surface while their AUC@3 rises.
+- **EB-ResDBA against v0.2:** no better on these sets (2.11 / 1.93 / 1.17 against 1.98 / 1.90 / 1.19 cm). Its calibration was made to spare good cameras, and it does not prevent the four failures on HiRoom.
+- **Against the older map refiner** (E102i; HiRoom 1.876, NRGBD 1.938, SAGE-10k 1.274 cm, better in 25 of 30 HiRoom rooms): that one is safer on HiRoom and weaker in the cameras.
+- **For the README:** `--refine` is worth it for the cameras; for the surface it helps on four of five datasets and can break a room.
+- **Not tested:** why the HiRoom rooms fail (they have 10 to 20 views, but the number of views does not explain it, correlation -.02), LoopMap on these sets, a check that rejects a bad solve.
+- **The README's three commands from a fresh clone** (a05a9ec, v0.2, 3080): 94, 18 and 23 s with packages and weights cached; the bedroom's classes equal E145a's *SAM 3* labels on 99.97 % of the points.
