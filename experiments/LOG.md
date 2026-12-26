@@ -14658,3 +14658,10 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **SAM 3's labels** find these regions with a median IoU of .51. Better ones cannot rescue the idea, since *true* is its ceiling.
 - **Decision:** ResDBA keeps all matches; nothing changes in the pipeline.
 - **Not tested:** lowering the weight of such matches instead of dropping them, dropping only those that disagree with the pane's plane, real photos with a truth for glass.
+
+## E148a: the pipeline's refiner on rooms no backbone was trained on, plan (issue #148, 26.12.)
+
+- **Why:** the README should say whether `--refine` helps outside the training data. Hypersim and ScanNet++ are in Déjà View's mix; HiRoom, NRGBD and SAGE-10k are in no published list, and only the older map refiner (E102i) was read there (E121a, E122a, E122b).
+- **Change:** none. EB-ResDBA as `src.panoptic_surface --refine` runs it, ResDBA v0.2 (774fa91) next to it, on the cached Déjà View geometry of the same rooms (30, 9 and SAGE's 10 val rooms), 20 views, same scorer. Nothing is tuned, each room is read once. Not blind for Déjà View and the older refiner. LoopMap has no caches there and is left out.
+- **Known answer:** *Déjà View* repeats the older means, Chamfer 1.995, 2.030 and 1.393 cm, within .01.
+- **Prediction:** EB-ResDBA lowers the mean Chamfer on all three sets, in at least 20 of 30, 6 of 9 and 7 of 10 rooms, the bars of the earlier plans, and raises the mean AUC@3 on all three. Refuted per set where one of these is missed.
