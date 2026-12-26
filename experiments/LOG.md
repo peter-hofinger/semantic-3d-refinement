@@ -14829,3 +14829,31 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **What follows:** if one change dominates, it is built into the pipeline and measured against v0.2 in mIoU and PQ, as its own issue. If none does, SAM 3's settings are not enough, and the choice is a second source of masks or leaving this step alone.
 - **Limits known now:** the choice of masks is made with the truth, so more masks can only help once they may overlap. That is a bound and not a gain, and false objects do not show in it. So the masks per view and the seconds are reported beside it. Crops enlarge the 504 px view and add no detail that the pipeline does not have.
 - **Cost:** nothing is trained or downloaded. SAM 3 on the 3080, one room is timed first. `experiments/scripts/e173b_sam3_losses.py`.
+
+## E173b: result -> no single change reaches a third of SAM 3's misses on ScanNet++ val (best: overlaps kept, 24 %), other prompts bring back 58 % on Hypersim val; kept overlaps and threshold 0.1 together reach 68 % on ScanNet++, at five times the masks (issue #173, 26.12.)
+
+- Counted on the 3080 server, val at 4bb209b in one run with the script unchanged since train. Train stopped twice and was resumed: on a room without evaluated things (e14caea) and on a view with about 3000 masks that did not fit the GPU (4bb209b, the same sums in blocks). Rooms counted before stay valid. Figure `experiments/figures/e173b_sam3_losses.jpg` (looked at), tables `experiments/results/e173b_report.txt`.
+- **Known answers hold:** the recounted working setting finds the same objects as the cached masks in all 71 rooms (at least .998 of a room's pixels equal); on the bedroom and on all 31 val rooms the cached masks give E173a's step 1 exactly; the asserts that more masks lower no IoU never fired.
+- **Misses of 500+ px that a change brings back,** pooled over rooms, 95 % interval over rooms, and the masks a view:
+
+  | | ScanNet++ train (20), 146 missed | ScanNet++ val (20), 157 missed | masks, val | Hypersim train (18), 363 missed | Hypersim val (11), 136 missed | masks, val |
+  |---|---|---|---|---|---|---|
+  | working setting | 0 | 0 | 59 | 0 | 0 | 27 |
+  | overlap | .27 [.17, .39] | **.24** [.16, .35] | 77 | .10 [.07, .12] | .03 [.00, .08] | 30 |
+  | threshold | .21 [.14, .31] | .17 [.09, .26] | 146 | .13 [.09, .20] | .33 [.22, .43] | 79 |
+  | prompts | .14 [.07, .22] | .06 [.02, .13] | 78 | .38 [.30, .50] | **.58** [.45, .72] | 56 |
+  | crops | .11 [.06, .17] | .16 [.07, .25] | 115 | .05 [.03, .07] | .18 [.08, .28] | 54 |
+  | overlap + threshold | .60 [.49, .71] | .68 [.58, .77] | 307 | .34 [.29, .38] | .52 [.31, .72] | 125 |
+  | overlap + prompts | .37 | .35 [.23, .51] | 110 | .54 [.48, .64] | .67 [.52, .83] | 71 |
+  | overlap + threshold + prompts | .63 | .72 [.62, .81] | 433 | .79 [.71, .87] | .88 [.81, .95] | 279 |
+  | all four | .66 [.55, .79] | .82 [.74, .89] | 958 | .81 [.74, .89] | .93 [.87, .97] | 466 |
+
+  Two of Hypersim's 20 train rooms hold no evaluated object, so 18 count.
+- **The prediction is refuted on ScanNet++ and holds on Hypersim,** on train and on val alike. On ScanNet++ overlaps are the best single change, as guessed, but val's interval only just reaches a third. On Hypersim val the threshold alone ends just under a third (45 of 136).
+- **Overlap and threshold need each other:** on ScanNet++ val .24 and .17 alone, .68 together. While the higher score owns a pixel, a mask between 0.1 and 0.3 only gets what no better mask covers. So the right mask is often there, but scores low and lies under others.
+- **Hypersim's prompts are mostly, not only, the catch-alls** (split added after val was read): of the 95 missed objects in the three classes never asked for, other prompts find 59, of the other 41 they find 20 (mostly lamps, with ScanNet++'s words). Train differs there: 122 of 218, but only 16 of 145.
+- **Crops** are the slowest part (median 102 and 52 s a room on val, the own prompts 26 and 13 s). Next to the other three changes they add 16 and 6 objects on val.
+- **Under 500 px** all four changes find .62 of ScanNet++ val's objects instead of .30, and .49 of Hypersim's instead of .05, but the later steps lose nearly all of those (E173a).
+- **What the bound leaves out:** the truth picks the masks. With about 5 to 17 times as many masks, some match by chance, and nothing here says how a pipeline would find the right one. E59b shows the risk: catch-all prompts that compete with NYU40's lowered val PQ from .258 to .212, and only as a fallback with merge and absorb did they gain, .336 to .349 (E83b), on the pipeline before v0.2.
+- **Decision:** nothing in v0.2 changes yet. By the plan's rule, Hypersim's prompts are the change to build in: as a fallback, as E83b found, measured against v0.2 in mIoU and PQ, as its own issue. On ScanNet++ no single setting is enough. Its candidate is overlapping masks down to 0.1, which linking and voting cannot take today, since they expect one id per pixel; that is a second and larger step. Crops are dropped.
+- **Limits:** objects at IoU 0.5 whatever their name; no gain in mIoU or PQ was measured. Crops enlarge the 504 px view and say nothing about more real resolution. Val is not blind. Test is not read.

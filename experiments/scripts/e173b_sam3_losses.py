@@ -18,7 +18,8 @@ masks of every combination.
 
 `uv run python -m experiments.scripts.e173b_sam3_losses <command> <train|val>`: `count`
 writes one JSON per room to runs/e173b (GPU) and resumes, or counts only the scenes named
-after the split; `report` prints the tables.
+after the split; `report` prints the tables; `figure`
+draws the split's shares and the bedroom's objects.
 """
 
 import json
@@ -27,6 +28,7 @@ import time
 from itertools import product
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 import torch
 import yaml
@@ -34,8 +36,15 @@ from torch import Tensor
 
 from experiments.scripts import e152n_table1 as t1
 from experiments.scripts.e130a_label_errors import STEM, STUFF
+from experiments.scripts.e145a_surface_names import BEDROOM, SHOWN
 from experiments.scripts.e158_surface import data_of, write
-from experiments.scripts.e173a_lost_objects import DRAWS, SIZES, band, best_choice
+from experiments.scripts.e173a_lost_objects import (
+    DRAWS,
+    NEVER_ASKED,
+    SIZES,
+    band,
+    best_choice,
+)
 from src.evaluation.labeled import NONE, PQ_IOU, segments
 from src.loaders import Views
 from src.loaders.ground_truth import GroundTruth
@@ -58,6 +67,17 @@ SIDE = 5 / 8
 ROOMS = 20  # train rooms per dataset
 LEAST = SIZES[1]  # pixels over all views, the main reading
 SOURCES = ("own", "prompts", "crops")
+FIGURE = Path("experiments/figures/e173b_sam3_losses.jpg")
+DRAWN = (
+    *CHANGES, "overlap + threshold", "overlap + prompts",
+    "overlap + threshold + prompts", "overlap + threshold + prompts + crops",
+)  # fmt: skip
+FIRST = {  # colour of an object in the bedroom, by the first setting that finds it
+    "working": "#2ca02c", "overlap + threshold": "#1f77b4",
+    "overlap + threshold + prompts": "#ff7f0e",
+    "overlap + threshold + prompts + crops": "#9467bd",
+}  # fmt: skip
+NEVER = "#d62728"
 BLOCK, ROWS = 256, 48  # masks and rows at a time: dense views have 3000 masks
 Counts = tuple[np.ndarray, np.ndarray]  # (N,) sizes and (N, T) overlaps of masks
 
@@ -382,13 +402,85 @@ def report(split: str) -> None:
                 for a in ("working", *singles)
             ]
             print(f"{size} | {len(of)} | {' | '.join(cells)}")
+        if name == "hypersim":
+            missed = [o for o in big if o["iou"]["working"] <= PQ_IOU]
+            print(f"\nbrought back, {LEAST}+ | missed | {' | '.join(DRAWN)}")
+            for title, never in (("classes never asked for", True), ("others", False)):
+                of = [o for o in missed if (o["class"] in NEVER_ASKED) == never]
+                back = [sum(o["iou"][a] > PQ_IOU for o in of) for a in DRAWN]
+                print(f"{title} | {len(of)} | {' | '.join(map(str, back))}")
+
+
+# --- figure ---------------------------------------------------------------------------
+
+
+def figure(split: str) -> None:
+    """Shares brought back on a split, and the first setting that finds each object."""
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415 - after the backend is set
+
+    fig = plt.figure(figsize=(13, 10), layout="constrained")
+    top, bottom = fig.subfigures(2, 1, height_ratios=[1, 1.25])
+    axes = top.subplots(1, 2, sharey=True)
+    for ax, (name, title) in zip(
+        axes, (("scannetpp", "ScanNet++"), ("hypersim", "Hypersim")), strict=True
+    ):
+        rooms = [
+            json.loads((OUT / f"{s}.json").read_text()) for s in scenes_of(name, split)
+        ]
+        lost = int(brought_back(rooms, "working")[:, 0].sum())
+        for y, arm in enumerate(DRAWN):
+            counts = brought_back(rooms, arm)
+            part, (low, high) = counts[:, 1].sum() / lost, interval(counts)
+            error = [[max(part - low, 0)], [max(high - part, 0)]]
+            colour = "#1f77b4" if arm in CHANGES else "#7f7f7f"
+            ax.barh(y, part, 0.7, color=colour, xerr=error, capsize=3)
+            masks = np.mean([r["masks"][arm] for r in rooms])
+            ax.text(high + 0.02, y, f"{masks:.0f}", va="center", fontsize=9)
+        ax.axvline(1 / 3, color="0.3", lw=0.8, ls="--")
+        masks = np.mean([r["masks"]["working"] for r in rooms])
+        ax.set(
+            title=f"{title} {split}: {lost} missed objects, {masks:.0f} masks a view",
+            xlim=(0, 1.08), xlabel="share of the missed objects brought back",
+        )  # fmt: skip
+        ax.set_yticks(range(len(DRAWN)), DRAWN)
+    axes[0].invert_yaxis()
+    top.suptitle(
+        f"Objects of {LEAST}+ pixels that SAM 3's working setting misses, found after a "
+        "change\n(bound: masks chosen with the truth; bars: 95 % over rooms; number: "
+        "masks a view; dashed: a third)"
+    )
+    folder = DATA / "hypersim" / BEDROOM
+    images = Views.load(folder / f"{STEM}.npz").images
+    gt = GroundTruth.load(folder / f"gt_{STEM}.npz")
+    rows = json.loads((OUT / f"{BEDROOM}.json").read_text())["objects"]
+    views = bottom.subplots(2, len(SHOWN))
+    for (photo, ax), v in zip(views.T, SHOWN, strict=True):
+        photo.imshow(images[v])
+        out = 0.35 * images[v] / 255 + 0.55
+        for r in rows:
+            finds = [c for a, c in FIRST.items() if r["iou"][a] > PQ_IOU]
+            out[gt.instance_ids[v] == r["id"]] = mpl.colors.to_rgb([*finds, NEVER][0])
+        ax.imshow(out)
+        for one in (photo, ax):
+            one.set(xticks=[], yticks=[])
+    views[0, 0].set_ylabel("photo")
+    views[1, 0].set_ylabel("true objects")
+    labels = ("working setting", *(f"with {a}" for a in list(FIRST)[1:]), "never")
+    patches = [plt.Rectangle((0, 0), 1, 1, color=c) for c in (*FIRST.values(), NEVER)]
+    bottom.legend(patches, labels, loc="outside lower center", ncols=3, frameon=False)
+    bottom.suptitle(
+        "Bedroom ai_006_007 (dev), views 18, 0, 12, 6: the first setting that finds "
+        "each object"
+    )
+    fig.savefig(FIGURE, dpi=110)
 
 
 def main() -> None:
     """Run one command on one split."""
     command, split, *only = sys.argv[1:]
     assert split in ("train", "dev", "val"), f"{split}: test is not read"
-    {"count": count_all, "report": report}[command](split, *only)
+    {"count": count_all, "report": report, "figure": figure}[command](split, *only)
 
 
 if __name__ == "__main__":
