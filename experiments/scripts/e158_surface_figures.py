@@ -96,9 +96,10 @@ class Block:
 # --- clouds ---------------------------------------------------------------------------
 
 
-def room_of(scene: str) -> Room:
+def room_of(
+    scene: str, split: str, view: int, aside: tuple[float, float, float], fov: float
+) -> Room:
     """The truth, a camera over the whole room and one between the input cameras."""
-    split, _, view, aside, fov = ROOMS[scene]
     ctx = e.context(scene, split)
     views, points = ctx["views"], true_points(ctx)[ctx["valid"]]
     up = up_of(views.cam_to_world)
@@ -162,9 +163,16 @@ def panst3r_cloud(scene: str, room: Room) -> Cloud:
     return cloud_of(room, points, poses[:, :3, 3].astype(np.float64))
 
 
-def raw_cloud(scene: str, room: Room, arm: str) -> Cloud:
+def part_of(cloud: Cloud, keep: np.ndarray) -> Cloud:
+    """The points of a cloud whose pixels are in keep (V, H, W)."""
+    stay = keep[cloud.keep]
+    parts = (x[stay] for x in (cloud.points, cloud.normals, cloud.radii))
+    return Cloud(*parts, cloud.keep & keep)
+
+
+def raw_cloud(scene: str, room: Room, split: str, arm: str) -> Cloud:
     """An arm's full cloud."""
-    depth, rig = pinholes(e.geometry_of(scene, ROOMS[scene][0], arm))
+    depth, rig = pinholes(e.geometry_of(scene, split, arm))
     return cloud_of(room, lift(depth, rig).numpy(), rig.rotation_centre()[1].numpy())
 
 
@@ -179,10 +187,8 @@ def ours(scene: str, room: Room, arm: str) -> tuple[Cloud, Cloud, Segmentation]:
     )
     eyes = pinholes(geometry)[1].rotation_centre()[1].numpy()
     clean = cloud_of(room, got.points, eyes, got.normals)
-    stay = got.keep[clean.keep]
-    parts = (x[stay] for x in (clean.points, clean.normals, clean.radii))
-    filtered = Cloud(*parts, clean.keep & got.keep)
-    return raw_cloud(scene, room, arm), filtered, got.segmentation
+    full = raw_cloud(scene, room, ROOMS[scene][0], arm)
+    return full, part_of(clean, got.keep), got.segmentation
 
 
 def draw(
@@ -321,13 +327,13 @@ def rgb() -> None:
     heads = ["Déjà View\nfull cloud", "PanSt3R v2\nfar points cut", "LoopMap + EB\nfull cloud",
              "LoopMap + EB\nfiltered", "true depth\ndrawn alike"]  # fmt: skip
     blocks = []
-    for scene, (split, title, *_) in ROOMS.items():
-        room = room_of(scene)
+    for scene, (split, title, *cutout) in ROOMS.items():
+        room = room_of(scene, split, *cutout)
         ctx, photo = room.ctx, room.ctx["views"].images / 255
         full, clean, _ = ours(scene, room, "LoopMap + EB")
         eyes = ctx["views"].cam_to_world[:, :3, 3].astype(np.float64)
         clouds = [
-            raw_cloud(scene, room, "Déjà View"),
+            raw_cloud(scene, room, split, "Déjà View"),
             panst3r_cloud(scene, room) if e.panst3r_path(scene).is_file() else None,
             full, clean, cloud_of(room, true_points(ctx), eyes),
         ]  # fmt: skip
@@ -357,7 +363,8 @@ def panoptic() -> None:
              "ours\nfull cloud", "ours\nfiltered"]  # fmt: skip
     share: dict[str, float] = {}
     for scene in list(ROOMS)[1:]:
-        room, split = room_of(scene), ROOMS[scene][0]
+        split, _, *cutout = ROOMS[scene]
+        room = room_of(scene, split, *cutout)
         ctx, data = room.ctx, room.ctx["data"]
         full, clean, seg = ours(scene, room, arm)
         eyes = ctx["views"].cam_to_world[:, :3, 3].astype(np.float64)

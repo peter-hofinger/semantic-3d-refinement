@@ -9,7 +9,11 @@ energy over the visible surface lets all photos vote on every point. The geometr
 refined first by ResDBA, our bundle adjustment. Nothing is trained, except an optional
 linear probe that names objects.
 
-![Points of three rooms in the photographs' colours, from above and from between the cameras. Look at the bed post, the orange bench and the doorway: the smear in front of them is gone in the filtered cloud, and so is the bed's curved headboard, which is a loss. A few flying points remain by the wardrobe](experiments/figures/e158i_val_rgb_teaser.webp)
+![A classroom from 20 photos. Rows: Déjà View with SAM 3's masks painted on, ours, ours filtered, the laser scan. Columns: the points, their distance to the truth, the classes. Look at the tables: a brown cloud before, separate tables and chairs after filtering](experiments/figures/e150a_scannetpp.webp)
+
+*The ScanNet++ val room where our pipeline gains the most, picked by its scores before any picture was
+drawn; a median room is [here](docs/surface_labels.md#results). The filter clears the view and costs label scores, since a
+dropped pixel counts as unlabelled. Our presentation room: [bedroom](experiments/figures/e150a_bedroom.webp).*
 
 ## Results
 

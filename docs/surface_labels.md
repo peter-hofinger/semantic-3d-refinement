@@ -64,6 +64,8 @@ on an RTX 3080. "Lifted masks" is our earlier pipeline, the same linked masks pa
 the same points (E152n), with small parts absorbed as in E59d. More columns, among them pose
 AUC and PQ of stuff: `experiments/LOG.md`, E158k.
 
+![Points of three rooms in the photographs' colours, from above and from between the cameras. Look at the bed post, the orange bench and the doorway: the smear in front of them is gone in the filtered cloud, and so is the bed's curved headboard, which is a loss. A few flying points remain by the wardrobe](../experiments/figures/e158i_val_rgb_teaser.webp)
+
 - **Labels: ahead of painted masks everywhere.** On the same points, PQ of objects rises by
   0.039 to 0.055 on ScanNet++ (standard error at most 0.009, better in 16 to 20 of 20 rooms)
   and by 0.062 to 0.067 on Hypersim (at most 0.020, 10 or 11 of 11). mIoU rises by 0.024 to

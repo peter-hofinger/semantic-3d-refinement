@@ -14842,3 +14842,17 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **For the README:** `--refine` is worth it for the cameras; for the surface it helps on four of five datasets and can break a room.
 - **Not tested:** why the HiRoom rooms fail (they have 10 to 20 views, but the number of views does not explain it, correlation -.02), LoopMap on these sets, a check that rejects a bad solve.
 - **The README's three commands from a fresh clone** (a05a9ec, v0.2, 3080): 94, 18 and 23 s with packages and weights cached; the bedroom's classes equal E145a's *SAM 3* labels on 99.97 % of the points.
+
+## E150a: teaser and qualitative figure for the paper, plan (issue #150, 26.12.)
+
+- **What:** one figure, before and after side by side: *before* is raw Déjà View with SAM 3's masks painted onto it, *after* is our whole pipeline, Déjà View + EB-ResDBA, surface labels, trained names. Input photos, the cloud, each point's distance to the true surface on one shared scale, the classes, and the truth.
+- **Rooms:** the bedroom ai_006_007 (views 18, 0, 12, 6) and one ScanNet++ val room. That room is chosen by its scores before any picture is drawn: rank the 20 rooms by the relative fall in Chamfer and by the rise in PQ things from *before* to *after*, take the smallest sum of ranks, ties by PQ things. It is the clearest gain and not a typical room, and the caption has to say so.
+- **Nothing is claimed from it** beyond E158k, E145a and E148a; the numbers under the panels are the stored val scores.
+
+## E150a: result -> two figures, before against after, one per room (issue #150, 26.12.)
+
+- **Room by the rule:** c4c04e6d6c, rank sum 8, next 578511c8a9 and c49a8c6cff with 9. Chamfer 2.00 to 1.55 cm, PQ things .270 to .480. The means over the 20 rooms are 1.94 to 1.71 and .232 to .337, so this room gains about twice the average and stands for the best case.
+- **Added after a first drawing:** a row *filtered*. Seen from above, the points that hang in the air hide the furniture in both full clouds, so the filter's cloud is the one that can be read. It keeps 78 % of c4c04e6d6c's pixels and 90 % of the bedroom's, and with the dropped ones unlabelled it scores mIoU .40 and PQ things .24 in the classroom (full .52, .48) and .44 and .28 in the bedroom (full .51, .37). *Before* is not filtered, so what separates the first row from the third is our whole pipeline and the filter together.
+- **The bedroom** goes from 1.85 to 1.17 cm, mIoU .43 to .51, PQ things .26 to .37. Its names are wrong in places (the wardrobe is a bookshelf), as in E145a.
+- **How it was made:** at f404e2d plus this branch's scripts, on the 3080 server's CPU, since the GPU was taken. DINOv3 ran in float32 there for the bedroom's names; the same way repeats the stored names of all 88 segments of c4c04e6d6c.
+- Files: `experiments/figures/e150a_scannetpp.webp` (now the README's first figure) and `e150a_bedroom.webp`, both looked at; PDFs for LaTeX in `runs/e150a`.
