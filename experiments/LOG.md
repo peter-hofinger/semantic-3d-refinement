@@ -14809,3 +14809,23 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **Voting, joining and the size limit** together cost 13 % of ScanNet++'s lost objects and 5 % of Hypersim's. Voting also repairs: 53 and 8 objects missed at some step are found in the end.
 - **Decision:** the next step is a source of better masks for objects of at least 500 px, since the later steps of v0.2 repair few of its misses. Its ceiling with everything else unchanged is the true-mask row, +.11 and +.19 objects found. Objects under 500 px need the later steps changed as well, and are not a mask problem alone.
 - **Limits:** counts of objects at IoU 0.5, whatever their name; not mIoU or PQ, and no gain was measured. SAM 3's masks are cached without overlap at threshold 0.3, so step 1 includes what the overlap rule loses. Which of prompts, threshold, resolution or that rule is to blame is not separated here. Val is not blind. Test is not read.
+
+## E173b: which part of SAM 3's step loses the objects? plan (issue #173, 26.12.)
+
+- **Why:** E173a blames SAM 3's step first for 149 of 269 lost objects of at least 500 px on ScanNet++ val and for 129 of 154 on Hypersim val (Déjà View). It could not say whether the prompts, the threshold, the resolution or the rule against overlaps is at fault.
+- **Changes,** each added alone to the working setting (top100 or NYU40 prompts, threshold 0.3, the higher score takes a shared pixel):
+  1. *overlap*: every mask is kept as SAM 3 returns it.
+  2. *threshold*: 0.1 in place of 0.3.
+  3. *prompts*: the working list and every prompt of the others (ScanNet++'s top100, NYU40, the catch-alls of `catchall.txt`).
+  4. *crops*: SAM 3 also sees 2 x 2 crops of the same 504 px view, each 5/8 of its sides, so 1.6 times larger. Neighbours share a quarter of the view, so whatever is smaller lies whole in one of them. A crop's mask that touches a cut edge is dropped, since its object goes on outside.
+  All 16 combinations are counted from the same detections, SAM 3 being run once at threshold 0.1. The other prompts are not run on the crops, to save time.
+- **Score:** E173a's step 1. An object is found if the best choice of at most one mask per view, made with the truth, has IoU > 0.5 with it over all views. Main reading: objects of at least 500 px, pooled over rooms. *Brought back* is the share of the working setting's misses that a change finds; 95 % interval over rooms.
+- **Rooms:** 20 train rooms per dataset, evenly spaced in name order (ScanNet++ from its 150, Hypersim from its 153). Dev is too small to choose on: its share at SAM 3 did not carry over to val (E173a). Val is read once, at the end, with the script unchanged. Test is not read.
+- **Known answers first:**
+  1. The working setting, recounted from the detections at 0.1, gives the cached masks. SAM 3 rounds differently when other prompts share a batch of its mask decoder, so the share of equal pixels is reported and every difference in found objects is named.
+  2. Without the rule, more masks can never lower an IoU. With the rule, the masks between 0.1 and 0.3 only take pixels that no other mask covers, so they cannot lower one either. Both are asserted for every object.
+  3. On the bedroom (dev) the cached masks give E173a's step 1.
+- **Prediction, a guess:** on each dataset one change alone brings back at least a third of the misses from 500 px up. My guess is the overlap rule on ScanNet++, where E173a's masks were mostly too large, and the prompts on Hypersim. Refuted on a dataset where every change stays under a third.
+- **What follows:** if one change dominates, it is built into the pipeline and measured against v0.2 in mIoU and PQ, as its own issue. If none does, SAM 3's settings are not enough, and the choice is a second source of masks or leaving this step alone.
+- **Limits known now:** the choice of masks is made with the truth, so more masks can only help once they may overlap. That is a bound and not a gain, and false objects do not show in it. So the masks per view and the seconds are reported beside it. Crops enlarge the 504 px view and add no detail that the pipeline does not have.
+- **Cost:** nothing is trained or downloaded. SAM 3 on the 3080, one room is timed first. `experiments/scripts/e173b_sam3_losses.py`.
