@@ -272,8 +272,9 @@ checked them. Noise floor 0.036 cm (E40).
 | Do segments help inside Déjà View, as token pooling learned next to LoRA? | LoRA without segments: val 4.743, seed range 0.096 | No: pooling over ground-truth instances 4.727, over 3×3 grid tiles 4.699; with a per-token gate 4.704 and 4.731, all within the seed range of LoRA alone and of each other (dev, where they trailed by 0.07-0.10, the same). Three seeds per arm | E52b, E87a, E94a |
 
 The energy, its constants, the full protocol and the ETH3D comparison are in
-[docs/refinement.md](docs/refinement.md). `experiments/LOG.md` holds every setting we kept,
-what we rejected, and the plan written before each run.
+[docs/refinement.md](docs/refinement.md). What 14 papers report on the same question, and on
+naming objects: [docs/literature.md](docs/literature.md). `experiments/LOG.md` holds
+every setting we kept, what we rejected, and the plan written before each run.
 
 ## Reproduce
 
