@@ -162,6 +162,7 @@ experiments they cannot.
 | The other way: refined points for better labels | Objects gain a little: PQ things within 5 cm of the true surface rises by 0.028 (ScanNet++) and 0.019 (Hypersim). A simulated reader of object counts, sizes and distances does not gain, because label errors hide it | E146a |
 
 More of them, with baselines and spreads: [docs/refinement.md](docs/refinement.md#does-refinement-guided-by-segments-help-no).
+What 14 papers report on the same question, and on naming objects: [docs/literature.md](docs/literature.md).
 
 ## Limitations
 
@@ -252,6 +253,6 @@ src/refinement/     EB-ResDBA, and the refiners of docs/refinement.md
 src/backbone/, src/loaders/, src/geometry.py, src/output.py
 src/evaluation/, src/analysis/   metrics, the Hypersim protocol, renders
 experiments/        LOG.md, one script per experiment, results, figures
-docs/               the full evaluation, the first refiner, the data
+docs/               the full evaluation, the first refiner, the literature, the data
 tests/              CPU only, in minutes, no weights or data needed
 ```

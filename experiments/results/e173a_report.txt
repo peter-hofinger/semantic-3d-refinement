@@ -1,0 +1,678 @@
+
+=== scannetpp dev, Déjà View, masks: sam3
+5 rooms, 179 objects, 63 lost
+recovered (missed at some step, found at the end): 12
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 0.849 | 0.687 | 0.687 | 0.687 | 0.648
+lost, first failure | 25 = 0.40 [0.30, 0.45] | 20 = 0.32 [0.25, 0.41] | 6 = 0.10 [0.06, 0.11] | 6 = 0.10 [0.03, 0.15] | 6 = 0.10 [0.06, 0.20]
+lost, last failure | 25 = 0.40 [0.30, 0.45] | 17 = 0.27 [0.17, 0.37] | 6 = 0.10 [0.06, 0.11] | 8 = 0.13 [0.05, 0.24] | 7 = 0.11 [0.06, 0.26]
+lost, first failure, classes SAM 3 is asked for | 25 = 0.40 [0.30, 0.45] | 20 = 0.32 [0.25, 0.41] | 6 = 0.10 [0.06, 0.11] | 6 = 0.10 [0.03, 0.15] | 6 = 0.10 [0.06, 0.20]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 4 | 2 | 7 | 12
+linking | 6 | 2 | 2 | 10
+voting | 1 | 1 | 0 | 4
+joining | 1 | 0 | 0 | 5
+size limit | 0 | 0 | 2 | 4
+
+found with true masks, of the lost | SAM 3 | linking | voting | joining | size limit
+all | 13 of 25 | 10 of 20 | 2 of 6 | 1 of 6 | 1 of 6
+500+ pixels | 13 of 19 | 10 of 16 | 2 of 3 | 1 of 6 | 0 of 0
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 22 | 0.14 | 6 | 4 | 3 | 0 | 6
+500-1999 | 36 | 0.39 | 13 | 4 | 2 | 3 | 0
+2000-9999 | 54 | 0.74 | 4 | 7 | 1 | 2 | 0
+10000+ | 67 | 0.88 | 2 | 5 | 0 | 1 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 5 | 0.00 | 2 | 0 | 0 | 0 | 3
+2-4 | 20 | 0.50 | 7 | 1 | 0 | 0 | 2
+5-9 | 111 | 0.65 | 12 | 15 | 5 | 6 | 1
+10+ | 43 | 0.79 | 4 | 4 | 1 | 0 | 0
+
+class | objects | found | SAM 3 | linking | voting | joining | size limit
+box | 22 | 0.64 | 3 | 2 | 3 | 0 | 0
+socket | 11 | 0.45 | 3 | 0 | 2 | 0 | 1
+light switch | 9 | 0.56 | 2 | 1 | 0 | 0 | 1
+table | 9 | 0.67 | 0 | 3 | 0 | 0 | 0
+door | 8 | 0.88 | 0 | 0 | 0 | 1 | 0
+ceiling lamp | 6 | 0.67 | 1 | 1 | 0 | 0 | 0
+monitor | 6 | 1.00 | 0 | 0 | 0 | 0 | 0
+cabinet | 6 | 0.83 | 1 | 0 | 0 | 0 | 0
+plant | 6 | 0.67 | 0 | 2 | 0 | 0 | 0
+plant pot | 6 | 0.33 | 2 | 2 | 0 | 0 | 0
+toilet paper | 6 | 0.67 | 0 | 0 | 0 | 0 | 2
+book | 5 | 0.80 | 0 | 1 | 0 | 0 | 0
+office chair | 5 | 1.00 | 0 | 0 | 0 | 0 | 0
+curtain | 5 | 1.00 | 0 | 0 | 0 | 0 | 0
+window | 4 | 0.25 | 2 | 1 | 0 | 0 | 0
+heater | 4 | 0.00 | 2 | 1 | 1 | 0 | 0
+pillow | 4 | 0.75 | 0 | 1 | 0 | 0 | 0
+whiteboard | 3 | 1.00 | 0 | 0 | 0 | 0 | 0
+blinds | 3 | 0.67 | 1 | 0 | 0 | 0 | 0
+power strip | 3 | 0.33 | 2 | 0 | 0 | 0 | 0
+trash can | 3 | 1.00 | 0 | 0 | 0 | 0 | 0
+keyboard | 3 | 0.67 | 0 | 0 | 0 | 1 | 0
+shelf | 3 | 0.33 | 2 | 0 | 0 | 0 | 0
+stapler | 3 | 0.33 | 0 | 0 | 0 | 2 | 0
+storage cabinet | 2 | 0.50 | 0 | 1 | 0 | 0 | 0
+bottle | 2 | 0.50 | 0 | 1 | 0 | 0 | 0
+mouse | 2 | 0.50 | 0 | 0 | 0 | 1 | 0
+towel | 2 | 1.00 | 0 | 0 | 0 | 0 | 0
+bag | 2 | 0.00 | 1 | 1 | 0 | 0 | 0
+picture | 2 | 1.00 | 0 | 0 | 0 | 0 | 0
+smoke detector | 2 | 0.00 | 0 | 0 | 0 | 0 | 2
+exhaust fan | 2 | 0.00 | 0 | 2 | 0 | 0 | 0
+speaker | 2 | 1.00 | 0 | 0 | 0 | 0 | 0
+whiteboard eraser | 1 | 0.00 | 0 | 0 | 0 | 1 | 0
+container | 1 | 0.00 | 1 | 0 | 0 | 0 | 0
+telephone | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+bookshelf | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+cup | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+microwave | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+refrigerator | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+sofa | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+sink | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+toilet | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+chair | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+basket | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+bed | 1 | 0.00 | 1 | 0 | 0 | 0 | 0
+tv | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+pot | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+spray bottle | 1 | 0.00 | 1 | 0 | 0 | 0 | 0
+blanket | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+printer | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+
+=== scannetpp dev, Déjà View, masks: true
+5 rooms, 179 objects, 45 lost
+recovered (missed at some step, found at the end): 8
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 1.000 | 0.933 | 0.883 | 0.793 | 0.749
+lost, first failure | 0 = 0.00 [0.00, 0.00] | 9 = 0.20 [0.09, 0.25] | 5 = 0.11 [0.03, 0.21] | 26 = 0.58 [0.49, 0.67] | 5 = 0.11 [0.07, 0.20]
+lost, last failure | 0 = 0.00 [0.00, 0.00] | 7 = 0.16 [0.05, 0.23] | 4 = 0.09 [0.03, 0.15] | 26 = 0.58 [0.49, 0.67] | 8 = 0.18 [0.08, 0.29]
+lost, first failure, classes SAM 3 is asked for | 0 = 0.00 [0.00, 0.00] | 9 = 0.20 [0.09, 0.25] | 5 = 0.11 [0.03, 0.21] | 26 = 0.58 [0.49, 0.67] | 5 = 0.11 [0.07, 0.20]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 0 | 0 | 0 | 0
+linking | 9 | 0 | 0 | 0
+voting | 2 | 2 | 0 | 1
+joining | 3 | 0 | 0 | 23
+size limit | 0 | 0 | 5 | 0
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 22 | 0.09 | 0 | 3 | 5 | 7 | 5
+500-1999 | 36 | 0.58 | 0 | 5 | 0 | 10 | 0
+2000-9999 | 54 | 0.85 | 0 | 0 | 0 | 8 | 0
+10000+ | 67 | 0.97 | 0 | 1 | 0 | 1 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 5 | 0.20 | 0 | 0 | 1 | 1 | 2
+2-4 | 20 | 0.70 | 0 | 1 | 2 | 2 | 1
+5-9 | 111 | 0.72 | 0 | 8 | 2 | 19 | 2
+10+ | 43 | 0.91 | 0 | 0 | 0 | 4 | 0
+
+=== scannetpp dev, LoopMap, masks: sam3
+5 rooms, 179 objects, 60 lost
+recovered (missed at some step, found at the end): 8
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 0.849 | 0.726 | 0.765 | 0.715 | 0.665
+lost, first failure | 25 = 0.42 [0.28, 0.49] | 17 = 0.28 [0.21, 0.32] | 3 = 0.05 [0.00, 0.07] | 8 = 0.13 [0.09, 0.22] | 7 = 0.12 [0.06, 0.30]
+lost, last failure | 24 = 0.40 [0.28, 0.45] | 14 = 0.23 [0.12, 0.28] | 3 = 0.05 [0.00, 0.07] | 10 = 0.17 [0.13, 0.24] | 9 = 0.15 [0.08, 0.37]
+lost, first failure, classes SAM 3 is asked for | 25 = 0.42 [0.28, 0.49] | 17 = 0.28 [0.21, 0.32] | 3 = 0.05 [0.00, 0.07] | 8 = 0.13 [0.09, 0.22] | 7 = 0.12 [0.06, 0.30]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 5 | 2 | 5 | 13
+linking | 3 | 2 | 0 | 12
+voting | 0 | 1 | 0 | 2
+joining | 0 | 0 | 0 | 8
+size limit | 0 | 0 | 4 | 3
+
+found with true masks, of the lost | SAM 3 | linking | voting | joining | size limit
+all | 13 of 25 | 9 of 17 | 1 of 3 | 3 of 8 | 1 of 7
+500+ pixels | 13 of 18 | 9 of 13 | 1 of 2 | 3 of 8 | 0 of 0
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 22 | 0.14 | 7 | 4 | 1 | 0 | 7
+500-1999 | 36 | 0.44 | 13 | 1 | 1 | 5 | 0
+2000-9999 | 54 | 0.80 | 3 | 5 | 1 | 2 | 0
+10000+ | 67 | 0.85 | 2 | 7 | 0 | 1 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 5 | 0.00 | 2 | 0 | 0 | 0 | 3
+2-4 | 20 | 0.50 | 7 | 1 | 0 | 0 | 2
+5-9 | 111 | 0.68 | 13 | 11 | 2 | 8 | 2
+10+ | 43 | 0.79 | 3 | 5 | 1 | 0 | 0
+
+=== scannetpp dev, LoopMap, masks: true
+5 rooms, 179 objects, 43 lost
+recovered (missed at some step, found at the end): 2
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 1.000 | 0.972 | 0.922 | 0.810 | 0.760
+lost, first failure | 0 = 0.00 [0.00, 0.00] | 4 = 0.09 [0.04, 0.14] | 9 = 0.21 [0.06, 0.31] | 25 = 0.58 [0.47, 0.74] | 5 = 0.12 [0.00, 0.23]
+lost, last failure | 0 = 0.00 [0.00, 0.00] | 2 = 0.05 [0.00, 0.07] | 7 = 0.16 [0.00, 0.28] | 25 = 0.58 [0.47, 0.74] | 9 = 0.21 [0.04, 0.36]
+lost, first failure, classes SAM 3 is asked for | 0 = 0.00 [0.00, 0.00] | 4 = 0.09 [0.04, 0.14] | 9 = 0.21 [0.06, 0.31] | 25 = 0.58 [0.47, 0.74] | 5 = 0.12 [0.00, 0.23]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 0 | 0 | 0 | 0
+linking | 4 | 0 | 0 | 0
+voting | 7 | 2 | 0 | 0
+joining | 1 | 0 | 0 | 24
+size limit | 0 | 0 | 3 | 2
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 22 | 0.14 | 0 | 2 | 7 | 5 | 5
+500-1999 | 36 | 0.61 | 0 | 2 | 1 | 11 | 0
+2000-9999 | 54 | 0.85 | 0 | 0 | 0 | 8 | 0
+10000+ | 67 | 0.97 | 0 | 0 | 1 | 1 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 5 | 0.20 | 0 | 0 | 1 | 2 | 1
+2-4 | 20 | 0.70 | 0 | 1 | 2 | 2 | 1
+5-9 | 111 | 0.75 | 0 | 3 | 5 | 17 | 3
+10+ | 43 | 0.88 | 0 | 0 | 1 | 4 | 0
+
+=== hypersim dev, Déjà View, masks: sam3
+3 rooms, 166 objects, 97 lost
+recovered (missed at some step, found at the end): 3
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 0.488 | 0.434 | 0.440 | 0.416 | 0.416
+lost, first failure | 85 = 0.88 [0.81, 0.95] | 6 = 0.06 [0.04, 0.12] | 2 = 0.02 [0.00, 0.04] | 4 = 0.04 [0.00, 0.08] | 0 = 0.00 [0.00, 0.00]
+lost, last failure | 85 = 0.88 [0.81, 0.95] | 6 = 0.06 [0.04, 0.12] | 2 = 0.02 [0.00, 0.04] | 4 = 0.04 [0.00, 0.08] | 0 = 0.00 [0.00, 0.00]
+lost, first failure, classes SAM 3 is asked for | 33 = 0.79 [0.76, 0.81] | 6 = 0.14 [0.10, 0.20] | 2 = 0.05 [0.00, 0.10] | 1 = 0.02 [0.00, 0.05] | 0 = 0.00 [0.00, 0.00]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 5 | 0 | 37 | 43
+linking | 4 | 0 | 2 | 0
+voting | 1 | 0 | 0 | 1
+joining | 0 | 0 | 0 | 4
+size limit | 0 | 0 | 0 | 0
+
+found with true masks, of the lost | SAM 3 | linking | voting | joining | size limit
+all | 24 of 85 | 3 of 6 | 1 of 2 | 1 of 4 | 0 of 0
+500+ pixels | 24 of 34 | 3 of 6 | 0 of 1 | 1 of 4 | 0 of 0
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 52 | 0.00 | 51 | 0 | 1 | 0 | 0
+500-1999 | 31 | 0.19 | 20 | 2 | 0 | 3 | 0
+2000-9999 | 26 | 0.58 | 8 | 2 | 0 | 1 | 0
+10000+ | 57 | 0.84 | 6 | 2 | 1 | 0 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 13 | 0.23 | 10 | 0 | 0 | 0 | 0
+2-4 | 30 | 0.23 | 21 | 1 | 1 | 0 | 0
+5-9 | 57 | 0.44 | 27 | 3 | 1 | 1 | 0
+10+ | 66 | 0.52 | 27 | 2 | 0 | 3 | 0
+
+class | objects | found | SAM 3 | linking | voting | joining | size limit
+otherprop | 52 | 0.02 | 48 | 0 | 0 | 3 | 0
+table | 19 | 0.63 | 5 | 2 | 0 | 0 | 0
+sofa | 15 | 0.53 | 6 | 1 | 0 | 0 | 0
+pillow | 14 | 0.86 | 0 | 1 | 0 | 1 | 0
+books | 13 | 0.00 | 12 | 0 | 1 | 0 | 0
+picture | 11 | 0.91 | 1 | 0 | 0 | 0 | 0
+lamp | 11 | 0.64 | 4 | 0 | 0 | 0 | 0
+door | 7 | 0.86 | 0 | 1 | 0 | 0 | 0
+chair | 5 | 0.80 | 1 | 0 | 0 | 0 | 0
+otherstructure | 4 | 0.00 | 4 | 0 | 0 | 0 | 0
+clothes | 4 | 0.00 | 3 | 0 | 1 | 0 | 0
+bed | 2 | 1.00 | 0 | 0 | 0 | 0 | 0
+desk | 2 | 1.00 | 0 | 0 | 0 | 0 | 0
+blinds | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+window | 1 | 0.00 | 0 | 1 | 0 | 0 | 0
+dresser | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+mirror | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+floor mat | 1 | 0.00 | 1 | 0 | 0 | 0 | 0
+night stand | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+cabinet | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+
+=== hypersim dev, Déjà View, masks: true
+3 rooms, 166 objects, 68 lost
+recovered (missed at some step, found at the end): 0
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 1.000 | 0.783 | 0.711 | 0.620 | 0.590
+lost, first failure | 0 = 0.00 [0.00, 0.00] | 36 = 0.53 [0.33, 1.00] | 13 = 0.19 [0.00, 0.31] | 15 = 0.22 [0.00, 0.31] | 4 = 0.06 [0.00, 0.12]
+lost, last failure | 0 = 0.00 [0.00, 0.00] | 35 = 0.51 [0.33, 1.00] | 12 = 0.18 [0.00, 0.28] | 16 = 0.24 [0.00, 0.31] | 5 = 0.07 [0.00, 0.12]
+lost, first failure, classes SAM 3 is asked for | 0 = 0.00 [0.00, 0.00] | 16 = 0.59 [0.00, 0.67] | 3 = 0.11 [0.00, 0.20] | 5 = 0.19 [0.00, 0.20] | 3 = 0.11 [0.00, 0.17]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 0 | 0 | 0 | 0
+linking | 36 | 0 | 0 | 0
+voting | 10 | 2 | 0 | 1
+joining | 4 | 0 | 0 | 11
+size limit | 0 | 0 | 3 | 1
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 52 | 0.02 | 0 | 25 | 12 | 10 | 4
+500-1999 | 31 | 0.55 | 0 | 10 | 0 | 4 | 0
+2000-9999 | 26 | 0.92 | 0 | 1 | 0 | 1 | 0
+10000+ | 57 | 0.98 | 0 | 0 | 1 | 0 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 13 | 0.62 | 0 | 0 | 1 | 1 | 3
+2-4 | 30 | 0.50 | 0 | 3 | 3 | 8 | 1
+5-9 | 57 | 0.51 | 0 | 14 | 9 | 5 | 0
+10+ | 66 | 0.70 | 0 | 19 | 0 | 1 | 0
+
+=== hypersim dev, LoopMap, masks: sam3
+3 rooms, 166 objects, 95 lost
+recovered (missed at some step, found at the end): 5
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 0.488 | 0.434 | 0.440 | 0.434 | 0.428
+lost, first failure | 85 = 0.89 [0.78, 0.95] | 6 = 0.06 [0.02, 0.15] | 0 = 0.00 [0.00, 0.00] | 3 = 0.03 [0.00, 0.07] | 1 = 0.01 [0.00, 0.02]
+lost, last failure | 85 = 0.89 [0.78, 0.95] | 6 = 0.06 [0.02, 0.15] | 0 = 0.00 [0.00, 0.00] | 3 = 0.03 [0.00, 0.07] | 1 = 0.01 [0.00, 0.02]
+lost, first failure, classes SAM 3 is asked for | 33 = 0.82 [0.76, 0.89] | 5 = 0.12 [0.06, 0.20] | 0 = 0.00 [0.00, 0.00] | 2 = 0.05 [0.00, 0.06] | 0 = 0.00 [0.00, 0.00]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 5 | 0 | 37 | 43
+linking | 4 | 0 | 2 | 0
+voting | 0 | 0 | 0 | 0
+joining | 0 | 0 | 0 | 3
+size limit | 0 | 0 | 0 | 1
+
+found with true masks, of the lost | SAM 3 | linking | voting | joining | size limit
+all | 24 of 85 | 2 of 6 | 0 of 0 | 1 of 3 | 0 of 1
+500+ pixels | 24 of 34 | 2 of 6 | 0 of 0 | 1 of 3 | 0 of 1
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 52 | 0.02 | 51 | 0 | 0 | 0 | 0
+500-1999 | 31 | 0.16 | 20 | 3 | 0 | 2 | 1
+2000-9999 | 26 | 0.62 | 8 | 1 | 0 | 1 | 0
+10000+ | 57 | 0.86 | 6 | 2 | 0 | 0 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 13 | 0.23 | 10 | 0 | 0 | 0 | 0
+2-4 | 30 | 0.27 | 21 | 0 | 0 | 1 | 0
+5-9 | 57 | 0.46 | 27 | 3 | 0 | 0 | 1
+10+ | 66 | 0.52 | 27 | 3 | 0 | 2 | 0
+
+=== hypersim dev, LoopMap, masks: true
+3 rooms, 166 objects, 71 lost
+recovered (missed at some step, found at the end): 0
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 1.000 | 0.801 | 0.675 | 0.602 | 0.572
+lost, first failure | 0 = 0.00 [0.00, 0.00] | 33 = 0.46 [0.35, 0.85] | 21 = 0.30 [0.15, 0.38] | 13 = 0.18 [0.00, 0.28] | 4 = 0.06 [0.00, 0.07]
+lost, last failure | 0 = 0.00 [0.00, 0.00] | 32 = 0.45 [0.33, 0.85] | 21 = 0.30 [0.15, 0.38] | 13 = 0.18 [0.00, 0.28] | 5 = 0.07 [0.00, 0.10]
+lost, first failure, classes SAM 3 is asked for | 0 = 0.00 [0.00, 0.00] | 14 = 0.48 [0.00, 0.50] | 6 = 0.21 [0.00, 0.23] | 6 = 0.21 [0.00, 0.23] | 3 = 0.10 [0.00, 0.12]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 0 | 0 | 0 | 0
+linking | 33 | 0 | 0 | 0
+voting | 17 | 2 | 0 | 2
+joining | 1 | 0 | 0 | 12
+size limit | 0 | 0 | 3 | 1
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 52 | 0.00 | 0 | 25 | 17 | 6 | 4
+500-1999 | 31 | 0.48 | 0 | 7 | 3 | 6 | 0
+2000-9999 | 26 | 0.92 | 0 | 1 | 0 | 1 | 0
+10000+ | 57 | 0.98 | 0 | 0 | 1 | 0 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 13 | 0.62 | 0 | 0 | 2 | 1 | 2
+2-4 | 30 | 0.43 | 0 | 4 | 6 | 5 | 2
+5-9 | 57 | 0.51 | 0 | 12 | 11 | 5 | 0
+10+ | 66 | 0.68 | 0 | 17 | 2 | 2 | 0
+
+=== scannetpp val, Déjà View, masks: sam3
+20 rooms, 1121 objects, 499 lost
+recovered (missed at some step, found at the end): 53
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 0.715 | 0.571 | 0.571 | 0.581 | 0.555
+lost, first failure | 311 = 0.62 [0.57, 0.68] | 123 = 0.25 [0.20, 0.30] | 22 = 0.04 [0.03, 0.06] | 18 = 0.04 [0.02, 0.05] | 25 = 0.05 [0.03, 0.08]
+lost, last failure | 309 = 0.62 [0.56, 0.67] | 113 = 0.23 [0.17, 0.28] | 22 = 0.04 [0.03, 0.06] | 26 = 0.05 [0.03, 0.08] | 29 = 0.06 [0.03, 0.09]
+lost, first failure, classes SAM 3 is asked for | 311 = 0.62 [0.57, 0.68] | 123 = 0.25 [0.20, 0.30] | 22 = 0.04 [0.03, 0.06] | 18 = 0.04 [0.02, 0.05] | 25 = 0.05 [0.03, 0.08]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 76 | 26 | 62 | 147
+linking | 70 | 7 | 24 | 22
+voting | 6 | 13 | 1 | 2
+joining | 0 | 0 | 0 | 18
+size limit | 0 | 0 | 14 | 11
+
+found with true masks, of the lost | SAM 3 | linking | voting | joining | size limit
+all | 84 of 311 | 61 of 123 | 16 of 22 | 6 of 18 | 1 of 25
+500+ pixels | 82 of 149 | 61 of 85 | 16 of 18 | 6 of 14 | 0 of 3
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 234 | 0.02 | 162 | 38 | 4 | 4 | 22
+500-1999 | 239 | 0.49 | 74 | 28 | 9 | 7 | 3
+2000-9999 | 345 | 0.72 | 61 | 32 | 1 | 4 | 0
+10000+ | 303 | 0.83 | 14 | 25 | 8 | 3 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 45 | 0.07 | 32 | 1 | 0 | 1 | 8
+2-4 | 243 | 0.46 | 88 | 28 | 3 | 2 | 10
+5-9 | 562 | 0.55 | 155 | 67 | 16 | 8 | 7
+10+ | 271 | 0.73 | 36 | 27 | 3 | 7 | 0
+
+class | objects | found | SAM 3 | linking | voting | joining | size limit
+chair | 121 | 0.76 | 12 | 15 | 2 | 0 | 0
+box | 78 | 0.59 | 21 | 9 | 1 | 0 | 1
+ceiling lamp | 76 | 0.53 | 23 | 7 | 3 | 0 | 3
+table | 62 | 0.52 | 12 | 14 | 1 | 3 | 0
+socket | 59 | 0.20 | 27 | 14 | 1 | 1 | 4
+book | 48 | 0.25 | 29 | 3 | 1 | 3 | 0
+bottle | 40 | 0.28 | 21 | 5 | 1 | 0 | 2
+door | 39 | 0.67 | 5 | 3 | 5 | 0 | 0
+cabinet | 38 | 0.66 | 9 | 4 | 0 | 0 | 0
+window | 32 | 0.47 | 10 | 6 | 0 | 1 | 0
+trash can | 30 | 0.90 | 2 | 0 | 0 | 0 | 1
+monitor | 29 | 0.90 | 0 | 2 | 0 | 1 | 0
+light switch | 28 | 0.18 | 16 | 2 | 1 | 0 | 4
+towel | 22 | 0.59 | 5 | 3 | 0 | 0 | 1
+shoes | 21 | 0.24 | 12 | 3 | 0 | 0 | 1
+office chair | 21 | 0.95 | 0 | 1 | 0 | 0 | 0
+picture | 20 | 0.95 | 0 | 1 | 0 | 0 | 0
+shelf | 19 | 0.58 | 6 | 2 | 0 | 0 | 0
+keyboard | 18 | 0.67 | 3 | 1 | 1 | 1 | 0
+bag | 14 | 0.71 | 1 | 3 | 0 | 0 | 0
+jar | 14 | 0.00 | 14 | 0 | 0 | 0 | 0
+mouse | 13 | 0.08 | 5 | 4 | 2 | 1 | 0
+kitchen cabinet | 12 | 0.75 | 1 | 1 | 1 | 0 | 0
+whiteboard | 12 | 0.75 | 1 | 0 | 1 | 1 | 0
+computer tower | 12 | 0.42 | 5 | 1 | 1 | 0 | 0
+backpack | 11 | 0.55 | 4 | 0 | 0 | 0 | 1
+cup | 11 | 0.55 | 2 | 1 | 0 | 2 | 0
+storage cabinet | 11 | 0.73 | 1 | 2 | 0 | 0 | 0
+sink | 10 | 0.90 | 1 | 0 | 0 | 0 | 0
+smoke detector | 10 | 0.30 | 5 | 0 | 0 | 0 | 2
+heater | 10 | 0.10 | 8 | 1 | 0 | 0 | 0
+crate | 10 | 0.90 | 1 | 0 | 0 | 0 | 0
+plant | 8 | 0.25 | 4 | 1 | 0 | 1 | 0
+blinds | 8 | 1.00 | 0 | 0 | 0 | 0 | 0
+exhaust fan | 8 | 0.50 | 4 | 0 | 0 | 0 | 0
+bookshelf | 7 | 1.00 | 0 | 0 | 0 | 0 | 0
+pillow | 7 | 0.57 | 0 | 3 | 0 | 0 | 0
+speaker | 7 | 0.57 | 3 | 0 | 0 | 0 | 0
+poster | 7 | 0.57 | 3 | 0 | 0 | 0 | 0
+telephone | 7 | 0.43 | 1 | 2 | 0 | 0 | 1
+plant pot | 6 | 0.00 | 1 | 2 | 0 | 1 | 2
+paper towel | 6 | 0.17 | 3 | 1 | 0 | 0 | 1
+blanket | 5 | 0.80 | 1 | 0 | 0 | 0 | 0
+curtain | 5 | 0.80 | 1 | 0 | 0 | 0 | 0
+suitcase | 5 | 0.40 | 3 | 0 | 0 | 0 | 0
+power strip | 5 | 0.20 | 4 | 0 | 0 | 0 | 0
+bucket | 5 | 1.00 | 0 | 0 | 0 | 0 | 0
+tap | 4 | 0.25 | 2 | 1 | 0 | 0 | 0
+microwave | 4 | 1.00 | 0 | 0 | 0 | 0 | 0
+bed | 4 | 0.75 | 1 | 0 | 0 | 0 | 0
+laptop | 4 | 0.75 | 0 | 1 | 0 | 0 | 0
+toilet | 4 | 0.50 | 1 | 1 | 0 | 0 | 0
+soap dispenser | 4 | 0.75 | 0 | 1 | 0 | 0 | 0
+sofa | 3 | 1.00 | 0 | 0 | 0 | 0 | 0
+slippers | 3 | 0.00 | 3 | 0 | 0 | 0 | 0
+cutting board | 3 | 0.67 | 1 | 0 | 0 | 0 | 0
+kettle | 3 | 0.67 | 0 | 0 | 0 | 0 | 1
+jacket | 3 | 1.00 | 0 | 0 | 0 | 0 | 0
+toilet paper | 3 | 0.33 | 1 | 1 | 0 | 0 | 0
+pan | 3 | 0.33 | 2 | 0 | 0 | 0 | 0
+coat hanger | 3 | 0.00 | 3 | 0 | 0 | 0 | 0
+whiteboard eraser | 3 | 0.00 | 0 | 1 | 0 | 2 | 0
+spray bottle | 3 | 0.67 | 1 | 0 | 0 | 0 | 0
+binder | 3 | 1.00 | 0 | 0 | 0 | 0 | 0
+toilet brush | 3 | 0.00 | 3 | 0 | 0 | 0 | 0
+shoe rack | 2 | 0.50 | 1 | 0 | 0 | 0 | 0
+refrigerator | 2 | 1.00 | 0 | 0 | 0 | 0 | 0
+printer | 2 | 1.00 | 0 | 0 | 0 | 0 | 0
+bowl | 2 | 0.50 | 1 | 0 | 0 | 0 | 0
+tv | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+basket | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+paper bag | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+table lamp | 1 | 0.00 | 1 | 0 | 0 | 0 | 0
+headphones | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+clock | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+
+=== scannetpp val, Déjà View, masks: true
+20 rooms, 1121 objects, 372 lost
+recovered (missed at some step, found at the end): 37
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 1.000 | 0.895 | 0.815 | 0.745 | 0.668
+lost, first failure | 0 = 0.00 [0.00, 0.00] | 97 = 0.26 [0.19, 0.32] | 82 = 0.22 [0.16, 0.28] | 122 = 0.33 [0.26, 0.39] | 71 = 0.19 [0.13, 0.29]
+lost, last failure | 0 = 0.00 [0.00, 0.00] | 83 = 0.22 [0.16, 0.29] | 74 = 0.20 [0.14, 0.26] | 129 = 0.35 [0.28, 0.41] | 86 = 0.23 [0.16, 0.33]
+lost, first failure, classes SAM 3 is asked for | 0 = 0.00 [0.00, 0.00] | 97 = 0.26 [0.19, 0.32] | 82 = 0.22 [0.16, 0.28] | 122 = 0.33 [0.26, 0.39] | 71 = 0.19 [0.13, 0.29]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 0 | 0 | 0 | 0
+linking | 96 | 0 | 0 | 1
+voting | 69 | 7 | 0 | 6
+joining | 15 | 0 | 0 | 107
+size limit | 0 | 0 | 43 | 28
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 234 | 0.02 | 0 | 60 | 49 | 60 | 61
+500-1999 | 239 | 0.62 | 0 | 26 | 19 | 37 | 10
+2000-9999 | 345 | 0.87 | 0 | 10 | 12 | 24 | 0
+10000+ | 303 | 0.99 | 0 | 1 | 2 | 1 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 45 | 0.07 | 0 | 0 | 7 | 14 | 21
+2-4 | 243 | 0.51 | 0 | 20 | 21 | 36 | 41
+5-9 | 562 | 0.69 | 0 | 58 | 46 | 61 | 8
+10+ | 271 | 0.86 | 0 | 19 | 8 | 11 | 1
+
+=== scannetpp val, LoopMap, masks: sam3
+20 rooms, 1121 objects, 454 lost
+recovered (missed at some step, found at the end): 45
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 0.715 | 0.629 | 0.638 | 0.632 | 0.595
+lost, first failure | 304 = 0.67 [0.63, 0.71] | 71 = 0.16 [0.12, 0.20] | 25 = 0.06 [0.04, 0.07] | 21 = 0.05 [0.03, 0.07] | 33 = 0.07 [0.04, 0.11]
+lost, last failure | 298 = 0.66 [0.61, 0.70] | 55 = 0.12 [0.09, 0.16] | 25 = 0.06 [0.04, 0.07] | 34 = 0.07 [0.04, 0.11] | 42 = 0.09 [0.06, 0.13]
+lost, first failure, classes SAM 3 is asked for | 304 = 0.67 [0.63, 0.71] | 71 = 0.16 [0.12, 0.20] | 25 = 0.06 [0.04, 0.07] | 21 = 0.05 [0.03, 0.07] | 33 = 0.07 [0.04, 0.11]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 73 | 24 | 61 | 146
+linking | 32 | 7 | 15 | 17
+voting | 6 | 15 | 1 | 3
+joining | 0 | 0 | 0 | 21
+size limit | 0 | 0 | 21 | 12
+
+found with true masks, of the lost | SAM 3 | linking | voting | joining | size limit
+all | 96 of 304 | 37 of 71 | 17 of 25 | 8 of 21 | 3 of 33
+500+ pixels | 94 of 142 | 37 of 44 | 17 of 20 | 8 of 15 | 2 of 5
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 234 | 0.03 | 162 | 27 | 5 | 6 | 28
+500-1999 | 239 | 0.54 | 72 | 14 | 9 | 10 | 5
+2000-9999 | 345 | 0.79 | 56 | 15 | 1 | 2 | 0
+10000+ | 303 | 0.86 | 14 | 15 | 10 | 3 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 45 | 0.07 | 32 | 1 | 0 | 1 | 8
+2-4 | 243 | 0.48 | 85 | 22 | 4 | 2 | 14
+5-9 | 562 | 0.61 | 151 | 29 | 15 | 13 | 11
+10+ | 271 | 0.76 | 36 | 19 | 6 | 5 | 0
+
+=== scannetpp val, LoopMap, masks: true
+20 rooms, 1121 objects, 327 lost
+recovered (missed at some step, found at the end): 6
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 1.000 | 0.945 | 0.899 | 0.784 | 0.708
+lost, first failure | 0 = 0.00 [0.00, 0.00] | 61 = 0.19 [0.13, 0.24] | 58 = 0.18 [0.12, 0.23] | 134 = 0.41 [0.33, 0.48] | 74 = 0.23 [0.17, 0.32]
+lost, last failure | 0 = 0.00 [0.00, 0.00] | 47 = 0.14 [0.10, 0.18] | 54 = 0.17 [0.11, 0.21] | 141 = 0.43 [0.35, 0.50] | 85 = 0.26 [0.20, 0.35]
+lost, first failure, classes SAM 3 is asked for | 0 = 0.00 [0.00, 0.00] | 61 = 0.19 [0.13, 0.24] | 58 = 0.18 [0.12, 0.23] | 134 = 0.41 [0.33, 0.48] | 74 = 0.23 [0.17, 0.32]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 0 | 0 | 0 | 0
+linking | 61 | 0 | 0 | 0
+voting | 46 | 5 | 1 | 6
+joining | 10 | 0 | 0 | 124
+size limit | 0 | 0 | 42 | 32
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 234 | 0.02 | 0 | 45 | 45 | 72 | 67
+500-1999 | 239 | 0.70 | 0 | 14 | 8 | 42 | 7
+2000-9999 | 345 | 0.92 | 0 | 2 | 4 | 20 | 0
+10000+ | 303 | 1.00 | 0 | 0 | 1 | 0 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 45 | 0.07 | 0 | 0 | 5 | 16 | 21
+2-4 | 243 | 0.57 | 0 | 15 | 18 | 37 | 35
+5-9 | 562 | 0.73 | 0 | 34 | 33 | 65 | 17
+10+ | 271 | 0.89 | 0 | 12 | 2 | 16 | 1
+
+=== hypersim val, Déjà View, masks: sam3
+11 rooms, 444 objects, 284 lost
+recovered (missed at some step, found at the end): 8
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 0.417 | 0.372 | 0.372 | 0.372 | 0.360
+lost, first failure | 252 = 0.89 [0.84, 0.94] | 19 = 0.07 [0.03, 0.12] | 8 = 0.03 [0.00, 0.07] | 2 = 0.01 [0.00, 0.03] | 3 = 0.01 [0.00, 0.02]
+lost, last failure | 250 = 0.88 [0.82, 0.94] | 19 = 0.07 [0.03, 0.12] | 8 = 0.03 [0.00, 0.07] | 2 = 0.01 [0.00, 0.03] | 5 = 0.02 [0.00, 0.03]
+lost, first failure, classes SAM 3 is asked for | 97 = 0.81 [0.64, 0.86] | 13 = 0.11 [0.00, 0.19] | 5 = 0.04 [0.00, 0.18] | 2 = 0.02 [0.00, 0.17] | 3 = 0.03 [0.00, 0.06]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 17 | 12 | 134 | 89
+linking | 8 | 0 | 10 | 1
+voting | 1 | 4 | 2 | 1
+joining | 0 | 0 | 0 | 2
+size limit | 0 | 0 | 2 | 1
+
+found with true masks, of the lost | SAM 3 | linking | voting | joining | size limit
+all | 68 of 252 | 8 of 19 | 5 of 8 | 2 of 2 | 0 of 3
+500+ pixels | 68 of 129 | 8 of 15 | 5 of 7 | 2 of 2 | 0 of 1
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 130 | 0.00 | 123 | 4 | 1 | 0 | 2
+500-1999 | 95 | 0.21 | 60 | 10 | 3 | 1 | 1
+2000-9999 | 95 | 0.54 | 40 | 2 | 1 | 1 | 0
+10000+ | 124 | 0.72 | 29 | 3 | 3 | 0 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 44 | 0.07 | 39 | 1 | 0 | 0 | 1
+2-4 | 81 | 0.22 | 55 | 4 | 1 | 1 | 2
+5-9 | 150 | 0.32 | 88 | 11 | 2 | 1 | 0
+10+ | 169 | 0.54 | 70 | 3 | 5 | 0 | 0
+
+class | objects | found | SAM 3 | linking | voting | joining | size limit
+otherprop | 142 | 0.11 | 120 | 5 | 1 | 0 | 0
+lamp | 119 | 0.20 | 81 | 9 | 2 | 0 | 3
+chair | 37 | 0.84 | 5 | 1 | 0 | 0 | 0
+otherstructure | 37 | 0.16 | 29 | 0 | 2 | 0 | 0
+pillow | 21 | 0.86 | 0 | 1 | 0 | 2 | 0
+table | 16 | 0.81 | 1 | 1 | 1 | 0 | 0
+otherfurniture | 8 | 0.12 | 6 | 1 | 0 | 0 | 0
+sofa | 7 | 1.00 | 0 | 0 | 0 | 0 | 0
+books | 7 | 0.43 | 4 | 0 | 0 | 0 | 0
+sink | 6 | 0.83 | 1 | 0 | 0 | 0 | 0
+blinds | 5 | 1.00 | 0 | 0 | 0 | 0 | 0
+door | 5 | 0.40 | 2 | 1 | 0 | 0 | 0
+floor mat | 4 | 0.50 | 2 | 0 | 0 | 0 | 0
+picture | 4 | 1.00 | 0 | 0 | 0 | 0 | 0
+curtain | 4 | 1.00 | 0 | 0 | 0 | 0 | 0
+towel | 3 | 1.00 | 0 | 0 | 0 | 0 | 0
+window | 3 | 0.67 | 0 | 0 | 1 | 0 | 0
+cabinet | 3 | 1.00 | 0 | 0 | 0 | 0 | 0
+mirror | 2 | 1.00 | 0 | 0 | 0 | 0 | 0
+television | 2 | 1.00 | 0 | 0 | 0 | 0 | 0
+desk | 2 | 0.50 | 0 | 0 | 1 | 0 | 0
+shelves | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+toilet | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+bathtub | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+clothes | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+counter | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+night stand | 1 | 1.00 | 0 | 0 | 0 | 0 | 0
+bed | 1 | 0.00 | 1 | 0 | 0 | 0 | 0
+
+=== hypersim val, Déjà View, masks: true
+11 rooms, 444 objects, 202 lost
+recovered (missed at some step, found at the end): 2
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 1.000 | 0.797 | 0.716 | 0.669 | 0.545
+lost, first failure | 0 = 0.00 [0.00, 0.00] | 89 = 0.44 [0.31, 0.64] | 35 = 0.17 [0.12, 0.22] | 28 = 0.14 [0.05, 0.39] | 50 = 0.25 [0.07, 0.39]
+lost, last failure | 0 = 0.00 [0.00, 0.00] | 85 = 0.42 [0.30, 0.60] | 34 = 0.17 [0.12, 0.22] | 28 = 0.14 [0.05, 0.39] | 55 = 0.27 [0.07, 0.40]
+lost, first failure, classes SAM 3 is asked for | 0 = 0.00 [0.00, 0.00] | 45 = 0.46 [0.00, 0.70] | 22 = 0.23 [0.17, 0.32] | 5 = 0.05 [0.00, 0.47] | 25 = 0.26 [0.11, 0.43]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 0 | 0 | 0 | 0
+linking | 87 | 0 | 0 | 2
+voting | 22 | 11 | 0 | 2
+joining | 1 | 0 | 0 | 27
+size limit | 0 | 0 | 33 | 17
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 130 | 0.00 | 0 | 56 | 19 | 7 | 48
+500-1999 | 95 | 0.45 | 0 | 30 | 12 | 8 | 2
+2000-9999 | 95 | 0.83 | 0 | 1 | 3 | 12 | 0
+10000+ | 124 | 0.97 | 0 | 2 | 1 | 1 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 44 | 0.14 | 0 | 1 | 4 | 4 | 29
+2-4 | 81 | 0.41 | 0 | 16 | 12 | 3 | 17
+5-9 | 150 | 0.47 | 0 | 56 | 15 | 5 | 4
+10+ | 169 | 0.79 | 0 | 16 | 4 | 16 | 0
+
+=== hypersim val, LoopMap, masks: sam3
+11 rooms, 444 objects, 281 lost
+recovered (missed at some step, found at the end): 6
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 0.417 | 0.383 | 0.383 | 0.381 | 0.367
+lost, first failure | 253 = 0.90 [0.87, 0.94] | 15 = 0.05 [0.02, 0.10] | 7 = 0.02 [0.00, 0.06] | 2 = 0.01 [0.00, 0.03] | 4 = 0.01 [0.00, 0.03]
+lost, last failure | 251 = 0.89 [0.85, 0.94] | 15 = 0.05 [0.02, 0.10] | 7 = 0.02 [0.00, 0.06] | 2 = 0.01 [0.00, 0.03] | 6 = 0.02 [0.00, 0.03]
+lost, first failure, classes SAM 3 is asked for | 98 = 0.82 [0.64, 0.87] | 11 = 0.09 [0.00, 0.16] | 5 = 0.04 [0.00, 0.18] | 2 = 0.02 [0.00, 0.17] | 3 = 0.03 [0.00, 0.06]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 17 | 12 | 134 | 90
+linking | 7 | 0 | 7 | 1
+voting | 1 | 5 | 0 | 1
+joining | 0 | 0 | 0 | 2
+size limit | 0 | 0 | 2 | 2
+
+found with true masks, of the lost | SAM 3 | linking | voting | joining | size limit
+all | 82 of 253 | 8 of 15 | 4 of 7 | 1 of 2 | 0 of 4
+500+ pixels | 82 of 130 | 8 of 12 | 4 of 7 | 1 of 2 | 0 of 0
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 130 | 0.00 | 123 | 3 | 0 | 0 | 4
+500-1999 | 95 | 0.23 | 61 | 8 | 2 | 2 | 0
+2000-9999 | 95 | 0.55 | 41 | 1 | 1 | 0 | 0
+10000+ | 124 | 0.72 | 28 | 3 | 4 | 0 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 44 | 0.07 | 39 | 1 | 0 | 0 | 1
+2-4 | 81 | 0.26 | 55 | 3 | 0 | 0 | 2
+5-9 | 150 | 0.30 | 90 | 9 | 3 | 2 | 1
+10+ | 169 | 0.56 | 69 | 2 | 4 | 0 | 0
+
+=== hypersim val, LoopMap, masks: true
+11 rooms, 444 objects, 188 lost
+recovered (missed at some step, found at the end): 2
+
+| SAM 3 | linking | voting | joining | size limit
+found after | 1.000 | 0.822 | 0.764 | 0.709 | 0.577
+lost, first failure | 0 = 0.00 [0.00, 0.00] | 79 = 0.42 [0.25, 0.61] | 27 = 0.14 [0.11, 0.18] | 29 = 0.15 [0.04, 0.50] | 53 = 0.28 [0.07, 0.44]
+lost, last failure | 0 = 0.00 [0.00, 0.00] | 74 = 0.39 [0.23, 0.59] | 24 = 0.13 [0.10, 0.17] | 31 = 0.16 [0.06, 0.50] | 59 = 0.31 [0.07, 0.48]
+lost, first failure, classes SAM 3 is asked for | 0 = 0.00 [0.00, 0.00] | 41 = 0.45 [0.00, 0.67] | 19 = 0.21 [0.18, 0.62] | 3 = 0.03 [0.00, 0.25] | 29 = 0.32 [0.11, 0.53]
+
+cause at the first failure | in another object | in floor, wall, ceiling | no label | too large
+SAM 3 | 0 | 0 | 0 | 0
+linking | 79 | 0 | 0 | 0
+voting | 17 | 9 | 1 | 0
+joining | 0 | 0 | 0 | 29
+size limit | 0 | 0 | 32 | 21
+
+pixels | objects | found | SAM 3 | linking | voting | joining | size limit
+0-499 | 130 | 0.00 | 0 | 52 | 17 | 10 | 51
+500-1999 | 95 | 0.49 | 0 | 25 | 7 | 14 | 2
+2000-9999 | 95 | 0.93 | 0 | 1 | 1 | 5 | 0
+10000+ | 124 | 0.98 | 0 | 1 | 2 | 0 | 0
+
+views | objects | found | SAM 3 | linking | voting | joining | size limit
+1-1 | 44 | 0.14 | 0 | 0 | 3 | 4 | 31
+2-4 | 81 | 0.41 | 0 | 18 | 13 | 4 | 13
+5-9 | 150 | 0.51 | 0 | 47 | 8 | 12 | 7
+10+ | 169 | 0.83 | 0 | 14 | 3 | 9 | 2

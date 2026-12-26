@@ -14707,6 +14707,109 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **Figure** `experiments/figures/e140a_prompt_lists.jpg` (looked at): recall and precision per split, then one view of each group's median scene and of the worst val scene, with the masks that find an object. In 578511c8a9 the desks and chairs that top100 finds are missing under both VLM lists (7 of 32 in this view, top100 23). The median val scene's view is cluttered and every list finds at most 2 of 22 there.
 - **Run:** `experiments/scripts/e140a_prompt_lists.py`: `segment` and `score` at fc1ed67, `report` and `without` at this entry's commit; output in `experiments/results/e140a_report.txt`.
 
+## E171a: weight classes alike in the Hypersim naming probe, plan (issue #171, 26.12.)
+
+- **Why:** E136a's probe, the one `--names` uses on Hypersim, weights an object by its area. Walls, floors and ceilings are 68 % of the training area, 25 of the 38 classes have under 1 % each, and pooled mIoU is a mean over classes. On ScanNet++ weighting classes alike raised cross-validated pooled mIoU from .316 to .399 (E136d, *dino+sam*, p = 0 to p = 1). CAMFusion reports a large gain from balancing too (Tab. 1, `docs/literature.md`).
+- **Change:** the weight of object i in the loss, w_i = a_i / A(y_i)^p, with a_i its pixels and A(c) the training area of class c, as in E136d. p = 0 is area weights, p = 1 gives every class the same total weight, p = 1/2 lies between. Objects, features (*dino+sam*), targets, solver and the 152 train rooms are E136a's.
+- **Lambda** is chosen by pooled mIoU for every p alike, from E136d's grid {1e-4 .. 1}, so p is the only difference between the arms. If an arm's best value is at an edge of the grid, the grid grows by one step there for all arms before they are compared (E136d's p = 0 ended at the edge).
+- **Cross-validation on train:** E136d's 5 folds (room i in fold i mod 5); a fold's lambda is the best on the other four folds' held-out names.
+- **Arms:** *current* (SAM 3's names); *in use* (p = 0, lambda 1e-2, E136a's setting); p = 0, 1/2, 1; *labelled* (ceiling, E141a). *In use* is a cell of the grid and costs no extra fit.
+- **Scoring:** E141a's tables (scored points of each class under each object) give the exact counts of any naming. They exist for dev and val only, so `tabulate` builds the 152 missing ones first.
+- **Checks first:**
+  1. Every new table lists the same objects with the same SAM 3 names as E136a's feature cache of that room.
+  2. Rung 1, fit and scored on the bedroom ai_006_007 (lambda 1e-4): every training object is named right for each p.
+  3. Rung 2, fit and scored on dev: pooled mIoU at least *oracle*'s (.569) minus .01 for each p.
+  4. *In use*, refit on all train rooms, gives E136a's pooled mIoU on dev (.465) and val (.523) within .002, E141a's tolerance for a refit.
+- **Read:** pooled mIoU with the 95 % interval of each difference (rooms resampled); IoU per class against its training area; classes never named.
+- **Prediction, cross-validated on train:** the better of p = 1/2 and p = 1 is at least .01 pooled mIoU above p = 0. Refuted if the gain is smaller or its interval reaches 0. Expected below ScanNet++'s .08: fewer classes, and here the area-weighted probe already beats SAM 3's names (E136a), which it did not on ScanNet++.
+- **Decision rule:**
+  1. The better of the two is the candidate if the prediction holds and its gain over *in use* has an interval above 0. Otherwise the current probe stays, and dev and val are not scored with the new ones.
+  2. The candidate then names the surface labels, only finished objects as in E145a's *things*, with *things* itself as the control. Dev (3 rooms, Déjà View and LoopMap): mean mIoU up by at least .01, PQ down by at most .01.
+  3. If dev passes, val (11 rooms, all four geometries) is read once and must agree in the sign of the mean mIoU gain. Then the candidate replaces the current probe.
+- **Limits known now:** taking the better of two p favours the candidate slightly. Some classes are rare (person in 1 room, curtain in 2, paper in 3), so a fold can miss them entirely, and p = 1 gives their few objects the weight of all walls. Neighbouring Hypersim rooms (ai_001_001, ai_001_002, ...) can look alike and fall into different folds, which may flatter every arm. Three dev rooms are few. Val is not blind (E136a, E141a and E145a read it). Test is not read.
+- **Cost:** CPU on the 3080 server. Tables about 15 min (E141a: 77 s for 14 rooms in 4 processes), 75 fits of about 7 s each. Scoring the surface labels, if it comes to that, needs the GPU for minutes. `experiments/scripts/e171a_hypersim_balance.py`.
+
+## E171a: result -> equal class weights beat area weights by .048 pooled mIoU, the prediction holds; over the probe in use the gain misses the rule by a hair and rests on rare classes, so the probe stays (issue #171, 26.12.)
+
+- Run at fb51750 on the 3080 server, CPU only: tables 9:07 min (152 rooms, 12 processes, peak 2.4 GB each), checks 11 s, cross-validation 3:32 min (90 fits, five processes). Figure `experiments/figures/e171a_hypersim_balance.jpg` (looked at): the rooms p = 1 helps and hurts most, the gains, the change per class.
+- **Checks hold:** all 152 tables list the caches' objects and names. Rung 1: 34 of 34 objects right for each p, pooled mIoU .622 = *oracle*. Rung 2: .617-.618 against *oracle* .569. *In use*, refit, gives .4655 on dev and .5230 on val, E136a's to four digits.
+- **Pooled mIoU, cross-validated on the 152 train rooms,** gains with their 95 % interval over rooms:
+
+  | | pooled mIoU | over p = 0 | over *in use* | lambda per fold; all folds |
+  |---|---|---|---|---|
+  | current (SAM 3) | .388 | -.059 [-.090, -.039] | -.068 [-.097, -.049] | |
+  | *in use* (p = 0, 1e-2) | .456 | +.009 [-.004, +.023] | | |
+  | p = 0 | .447 | | -.009 [-.023, +.004] | 1e-4, 1e-5, 1e-5, 1e-5, 1e-2; 1e-5 |
+  | p = 1/2 | .492 | +.045 [+.005, +.063] | +.036 [-.004, +.054] | 1e-3, 1e-4, 1e-2, 1e-3, 1e-3; 1e-3 |
+  | **p = 1** | **.495** | **+.048 [+.010, +.066]** | **+.039 [-.0002, +.058]** | 1e-2, 1e-4, 1e-2, 1e-2, 1e-2; 1e-2 |
+  | *labelled* | .717 | +.270 [+.223, +.289] | +.261 [+.214, +.280] | |
+
+  p = 0 again chose the end of the grid, so 1e-5 was added for all arms as planned. It chose that end too, but its curve is flat there (.4686 at 1e-5, .4681 at 1e-4).
+- **Prediction holds:** p = 1 is .048 above p = 0, the interval above 0, and below ScanNet++'s .08 as expected. Part of it is the control's own weakness: p = 0 picks a different lambda in most folds and ends below *in use*.
+- **Decision, by the rule: the probe in use stays,** and dev and val are not scored with the new ones. The second condition, a gain over *in use* with an interval above 0, fails by .0002, which is less than the noise of 2000 resamples. This is a tie with the bar, not evidence against the weights. Two facts, looked at after the run, speak against bending the rule:
+  - *The gain sits in rare classes.* Curtain goes from 0 to .66, and all of its hits lie in one room (ai_003_008). Without that class the gain over *in use* is .022, without dresser (4 rooms) too .017. 19 classes rise and 16 fall; wall, floor, chair and table move by under .03.
+  - *The typical room does not gain.* The mean of the rooms' own mIoU changes by -.008 (standard error .005): 63 rooms up, 80 down. The surface labels are scored by that mean (E145a), so the next step of the rule would probably have failed.
+- **Rooms that look alike, checked after the run** (`grouped`: a volume's rooms in one fold; lambdas fixed at the values of all folds, which flatters p > 0 slightly). Gain over *in use*:
+
+  | | folds by room | folds by volume (45) |
+  |---|---|---|
+  | *in use* | .456 | .444 |
+  | p = 1/2 | +.046 [+.007, +.063] | +.021 [-.004, +.033] |
+  | p = 1 | +.047 [+.008, +.066] | +.042 [+.006, +.059] |
+
+  So neighbours flatter every arm by .01 to .04, and p = 1's gain does not come from them. With lambda fixed the interval clears 0, which shows how close the verdict is.
+- **Against ScanNet++ (E136d):** there the area-weighted probe never named large groups of classes and fell below SAM 3. Here it already beats SAM 3 by .068, so little is left for the weights but the rare classes.
+- **Limits:** one linear probe, one dataset; the train rooms were scored on E59d's objects, not on the surface labels. *In use* leaves .26 to the ceiling of true names, and the weights reach .04 of it.
+- **If rare classes matter for a use,** p = 1 with lambda 1e-2 is the setting to try. Test is not read.
+
+## E173a: at which step does the surface pipeline lose a true object? plan (issue #173, 26.12.)
+
+- **Why:** with true names on v0.2's segments, mIoU stops at .573 (ScanNet++ val) and .631 (Hypersim val), PQ things at .457 and .539 (E145a, *oracle*, Déjà View). The rest is missed objects and wrong regions, and which step causes them is unknown. E130g traced merged objects only, on the older pipeline.
+- **Objects:** every true object of an evaluated class except floor, wall and ceiling, as PQ things counts them, small ones included. Unscored classes are void, as in PQ: their pixels count neither for nor against a segment.
+- **Found:** one segment has IoU > 0.5 with the object, pooled over the pixels of all views that have true depth, whatever its name. Above 0.5 at most one segment can match (the issue says >= 0.5; the difference is a measure-zero tie).
+- **Steps,** each a set of segments the pipeline really has at that point:
+  1. *SAM 3*: the best choice of at most one mask per view, made with the truth. With I_v and m_v the overlap and size of the mask chosen in view v and |G| the object's size, IoU = sum I_v / (|G| + sum (m_v - I_v)). Views may stay empty. The maximum of this ratio is found exactly (Dinkelbach 1967): for a fixed value t every view chooses alone, by the largest I - t (m - I) above 0.
+  2. *Linking*: the linked masks of `working_associator`. A linked object has at most one mask per view, so its IoU can never exceed step 1's.
+  3. *Voting*: `label_points` with `object_cost` = -1e18 (no join pays) and `least` = 1 (nothing is dropped).
+  4. *Joining*: `label_points` with `least` = 1.
+  5. *Size limit*: v0.2 as configured.
+- **Attribution:** an object not found after step 5 is lost, at the first step at which it is not found. Steps 3 to 5 can also repair: an object missed at step 1 or 2 and found in the end is counted as *recovered*, not as lost. Because of repairs the first failure need not be the one that mattered, so a second reading blames the step after the last one at which the object was found (step 1 if it never was).
+- **What went wrong at that step:** the object's pixels outside its best segment lie in another object, in floor / wall / ceiling, or have no label; the best segment's surplus pixels lie on other things. The largest of the four is the cause. Floor, wall and ceiling never count as the object's own segment here, so a picture inside a wall is lost to the wall and not to a segment that is too large.
+- **Splits:** by the object's pixels over all views (< 500, < 2000, < 10000, more), by the number of views that show it, and by class.
+- **Data:** v0.2 on Déjà View and on LoopMap; step 1 is the same for both. Dev (5 ScanNet++, 3 Hypersim rooms) first, then val (20, 11) read once with the script unchanged. Val is not blind (E145a, E158 and others read its scores). Test is not read.
+- **Known answers first:**
+  1. Step 5 equals v0.2's stored labels in every pixel, with the same classes.
+  2. No object has a higher IoU after linking than at step 1.
+  3. True masks (one per object and view) in place of SAM 3's lose nothing at step 1. What the later steps lose of them is their loss on perfect masks.
+- **Prediction, a guess written in the issue:** more than half of the lost objects are lost at step 1, on both datasets. Refuted if it is half or fewer on either. Read on val, Déjà View, objects pooled over rooms, by the first failure; the 95 % interval resamples rooms.
+- **What follows:** mostly step 1: tuning the later steps cannot bring these objects back, so look at SAM 3's prompts, threshold and resolution or at a second source of masks. Mostly steps 2 to 5: repair the step that loses most, against v0.2 in mIoU and PQ things.
+- **Limits known now:** SAM 3's cached masks do not overlap, the higher score took each shared pixel, so step 1 also holds what that rule loses. Step 1 judges masks at threshold 0.3 with the working prompts, not SAM 3 at its best. Dev's 3 Hypersim rooms are few.
+- **Cost:** nothing is trained or downloaded. Three solves of seconds each per room and geometry on the 3080. `experiments/scripts/e173a_lost_objects.py`.
+
+## E173a: result -> SAM 3 is the first step to miss 62 % (ScanNet++) and 89 % (Hypersim) of val's lost objects, the prediction holds; but true masks would bring back only 27 % of those, because the later steps lose nearly every object under 500 px (issue #173, 26.12.)
+
+- Traced at 650a3f2 on the 3080 server; one val process ran out of GPU memory beside the other and its missing Déjà View rooms were traced alone at c73b379, where only the report differs. Figure `experiments/figures/e173a_lost_objects.jpg` (looked at), tables `experiments/results/e173a_report.txt`.
+- **Known answers hold:** v0.2 solved again equals its stored labels in every pixel (39 rooms, both geometries); linking never raises an IoU above step 1's; true masks lose nothing at step 1.
+- **Val, lost objects by the first step without them,** pooled over rooms, 95 % interval over rooms:
+
+  | | lost | SAM 3 | linking | voting | joining | size limit |
+  |---|---|---|---|---|---|---|
+  | ScanNet++ (20), Déjà View | 499 of 1121 | **311 = 62 %** [57, 68] | 123 = 25 % | 22 = 4 % | 18 = 4 % | 25 = 5 % |
+  | ScanNet++, LoopMap | 454 | 304 = 67 % [63, 71] | 71 = 16 % | 25 = 6 % | 21 = 5 % | 33 = 7 % |
+  | Hypersim (11), Déjà View | 284 of 444 | **252 = 89 %** [84, 94] | 19 = 7 % | 8 = 3 % | 2 = 1 % | 3 = 1 % |
+  | Hypersim, LoopMap | 281 | 253 = 90 % [87, 94] | 15 = 5 % | 7 = 2 % | 2 = 1 % | 4 = 1 % |
+
+- **The prediction holds:** more than half on both datasets, on both geometries and by the last failure too (62 % and 88 %, Déjà View). Dev did not show it on ScanNet++: 25 of 63 = 40 % [30, 45] (Hypersim 85 of 97 = 88 %). So ScanNet++'s share did not carry over from dev to val; dev is 5 rooms with fewer small objects (12 % under 500 px, val 21 %).
+- **Not only the prompts:** on Hypersim 155 of the 252 are catch-all classes that SAM 3 is never asked for (*otherprop* 120). Without those three classes it is 97 of 120 = 81 % [64, 86]; 81 of the 97 are lamps. This row was added after dev and before val.
+- **Not only small objects:** from 500 px up SAM 3's share is 149 of 269 = 55 % on ScanNet++ and 129 of 154 = 84 % on Hypersim (Déjà View).
+- **What is wrong with the masks** (largest loss, Déjà View): on ScanNet++ the best masks are too large in 147 of 311, the object lies in another object's mask in 76, no mask covers it in 62, floor, wall or ceiling does in 26. On Hypersim no mask is the main cause (134 of 252), then too large (89).
+- **True masks in place of SAM 3's** find .668 of ScanNet++ val's objects instead of .555 and .545 of Hypersim's instead of .360 (Déjà View; LoopMap .708 for .595, .577 for .367). So a perfect segmenter alone leaves a third to nearly half of the objects lost. Under 500 px the rest of the pipeline finds 2 % (ScanNet++) and 0 % (Hypersim) even then; from 10000 px up 99 % and 97 %.
+- **How much of step 1's loss could come back** (table added after val was read): of the objects SAM 3 loses, true masks bring back 84 of 311 on ScanNet++ and 68 of 252 on Hypersim, 27 % each. Nearly all of them have at least 500 px, where it is 82 of 149 and 68 of 129. The first failure names where an object goes missing, not what alone would save it.
+- **Linking is the second loss on ScanNet++ and depends on the geometry:** 123 objects with Déjà View, 71 with LoopMap, from the same masks. Most of Déjà View's are split among several linked objects (70 of 123).
+- **Voting, joining and the size limit** together cost 13 % of ScanNet++'s lost objects and 5 % of Hypersim's. Voting also repairs: 53 and 8 objects missed at some step are found in the end.
+- **Decision:** the next step is a source of better masks for objects of at least 500 px, since the later steps of v0.2 repair few of its misses. Its ceiling with everything else unchanged is the true-mask row, +.11 and +.19 objects found. Objects under 500 px need the later steps changed as well, and are not a mask problem alone.
+- **Limits:** counts of objects at IoU 0.5, whatever their name; not mIoU or PQ, and no gain was measured. SAM 3's masks are cached without overlap at threshold 0.3, so step 1 includes what the overlap rule loses. Which of prompts, threshold, resolution or that rule is to blame is not separated here. Val is not blind. Test is not read.
+
 ## E148a: the pipeline's refiner on rooms no backbone was trained on, plan (issue #148, 26.12.)
 
 - **Why:** the README should say whether `--refine` helps outside the training data. Hypersim and ScanNet++ are in Déjà View's mix; HiRoom, NRGBD and SAGE-10k are in no published list, and only the older map refiner (E102i) was read there (E121a, E122a, E122b).
