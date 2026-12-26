@@ -14590,3 +14590,39 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **Splits:** dev only checks the code, nothing is tuned; val (20 + 11) is read once. Not blind. Test is not read. ResDBA v0.2 is cached for val, on Hypersim dev for one room only.
 - **Known answer:** true labels on true points score 100 in the reader and 1 in every label score.
 - **Predictions, val, fixed probe labels, EB-ResDBA against Déjà View:** (1) the reader's overall mean rises by at least 2 points on Hypersim, where Chamfer falls from 5.1 to 3.9 cm, and by less than 2 on ScanNet++ (1.9 to 1.7). (2) PQ things within 5 cm rises by at least .02 on both. (3) True labels gain more in the reader than the probe's on both datasets, so label errors hide part of the geometry's worth. Each is refuted if its number is missed, (1) and (2) also if not more than half of the rooms rise.
+
+## E146a: result -> better points put our labels closer to the surface but do not improve the object reader; predictions 1 and 2 are refuted on Hypersim, 3 holds (issue #146, 26.12.)
+
+- Run on the 3080 server at 12d9592 plus this branch's script (dirty tree), val read once. Scores `runs/e146a/<room>.json`, figure `experiments/figures/e146a_labels_on_geometry.jpg`. The known answer holds in every room: true labels on true points score 100 and 1.
+- **Val, means over rooms.** The labels are fixed per row group, voted on Déjà View, except *own*. Reader in percent; PQ things counts a pixel only within 5 cm of the true surface. Differences to the same labels on Déjà View (*own*: to the probe's): mean (standard error), rooms up / down.
+
+  | ScanNet++ val (20) | reader | PQ things, 5 cm | reader, difference | PQ things, difference |
+  |---|---|---|---|---|
+  | probe on Déjà View | 41.3 | .216 | | |
+  | + ResDBA v0.2 | 40.7 | .242 | -0.7 (0.8), 7 / 12 | +.026 (.006), 19 / 0 |
+  | + EB | 40.7 | .244 | -0.6 (0.9), 8 / 12 | +.028 (.007), 18 / 1 |
+  | LoopMap | 39.6 | .289 | -1.7 (0.7), 5 / 14 | +.073 (.010), 20 / 0 |
+  | LoopMap + EB | 40.3 | .281 | -1.1 (0.9), 8 / 12 | +.065 (.011), 20 / 0 |
+  | true points | 37.7 | .319 | -3.6 (0.9), 2 / 18 | +.102 (.015), 20 / 0 |
+  | *own* on DV + EB / LoopMap / LoopMap + EB | 43.9 / 43.7 / 45.0 | .260 / .312 / .305 | +2.6 (1.0) / +2.4 (1.0) / +3.6 (1.1) | +.044 / +.096 / +.089 |
+  | true labels on Déjà View / + EB / LoopMap | 78.2 / 79.5 / 80.0 | .687 / .757 / .879 | +1.3 (0.8) / +1.8 (0.9) | +.070 / +.191 |
+
+  | Hypersim val (11) | reader | PQ things, 5 cm | reader, difference | PQ things, difference |
+  |---|---|---|---|---|
+  | probe on Déjà View | 54.0 | .208 | | |
+  | + ResDBA v0.2 | 50.9 | .232 | -3.1 (1.4), 0 / 5 | +.024 (.013), 8 / 2 |
+  | + EB | 51.0 | .226 | -2.9 (1.4), 0 / 5 | +.019 (.011), 8 / 2 |
+  | LoopMap | 47.8 | .194 | -6.2 (2.2), 0 / 6 | -.014 (.046), 4 / 6 |
+  | LoopMap + EB | 48.5 | .206 | -5.4 (2.0), 0 / 6 | -.002 (.049), 6 / 5 |
+  | true points | 51.0 | .396 | -2.9 (1.6), 0 / 5 | +.189 (.037), 11 / 0 |
+  | *own* on DV + EB / LoopMap / LoopMap + EB | 53.9 / 49.8 / 51.5 | .237 / .203 / .217 | -0.1 (1.1) / -4.2 (2.4) / -2.4 (1.8) | +.029 / -.005 / +.009 |
+  | true labels on Déjà View / + EB / LoopMap | 76.8 / 80.1 / 76.4 | .465 / .532 / .420 | +3.3 (1.1) / -0.4 (2.7) | +.067 / -.045 |
+
+- **Prediction 1 is refuted:** on Hypersim the reader falls by 2.9 points instead of rising by 2. On ScanNet++ it changes by less than 2, as predicted.
+- **Prediction 2 holds on ScanNet++ only:** +.028, 18 of 20 rooms. On Hypersim +.019 misses the .02 it needed, although 8 of 10 rooms rise.
+- **Prediction 3 holds:** EB gives the reader +1.3 and +3.3 with true labels, -0.6 and -2.9 with the probe's.
+- **Why the reader falls:** with predicted labels it falls even on the true points, on both datasets, so it is not the refinement that is at fault. On Hypersim the loss is in the distance questions, which only 8 of 11 rooms have. It comes mostly from ai_007_001 (72 to 30) and ai_009_007 (43 to 15); on the true points they score 22 and 25, and with true labels on Déjà View 36 and 17. Déjà View's lead there is errors of labels and points that cancel. The reader with predicted labels is therefore not a fair judge of geometry.
+- **Labels voted on the geometry they are read on** recover the loss on ScanNet++: +2.4 to +3.6 points, clear for LoopMap + EB only (16 / 4, p .012; the others p .26 and .12). On Hypersim no *own* arm gains.
+- **What limits us is the labels:** true labels on Déjà View reach 78.2 and 76.8 in the reader, the probe's labels on true points 37.7 and 51.0.
+- **To report:** PQ things within 5 cm next to PQ, as it sees points and labels together. No claim that refinement helps a reader of our labels on Hypersim.
+- **Not tested:** why size and distance get worse on true points; labels that bleed over object edges, where accurate points jump to the background, are the likely cause. Test unread.

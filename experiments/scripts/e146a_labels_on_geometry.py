@@ -12,8 +12,9 @@ under them change. Two scores see the points, after one Sim(3) onto the truth:
 Labels: SAM 3's names, the probe's, and the true labels as the control that shows what
 the points alone cost. *own*: labels by the probe, voted on the geometry they are read on.
 
-`uv run python -m experiments.scripts.e146a_labels_on_geometry <run|table> <dev|val>`
-writes runs/e146a/<scene>.json and prints means with paired differences to Déjà View.
+`uv run python -m experiments.scripts.e146a_labels_on_geometry <run|table|figure>
+<dev|val>` writes runs/e146a/<scene>.json, prints means with paired differences to Déjà
+View and draws them.
 """
 
 import json
@@ -22,6 +23,7 @@ from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 import torch
 from scipy.stats import binomtest
@@ -39,6 +41,7 @@ from src.panoptic_surface import pinholes, surface
 from src.segmentation.base import Segmentation
 
 OUT = Path("runs/e146a")
+FIGURE = Path("experiments/figures/e146a_labels_on_geometry.jpg")
 DV, V02, TRUE = "Déjà View", "Déjà View + ResDBA v0.2", "true points"
 POINTS = (DV, V02, "Déjà View + EB", "LoopMap", "LoopMap + EB", TRUE)
 OWN = tuple(p for p in POINTS if p not in (DV, V02, TRUE))
@@ -140,11 +143,42 @@ def table(split: str) -> None:
             print(f"{arm} | {' | '.join([*cells, *gains])}")
 
 
+def figure(split: str) -> None:
+    """Both scores over the points, per kind of label, with standard errors."""
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415 - after the backend is set
+
+    shown = {"true": "0.45", "probe": "tab:blue", SAM3: "tab:orange"}
+    panels = {"overall": "object reader (%)", "pq_th": "PQ things within 5 cm"}
+    fig, axes = plt.subplots(2, 2, figsize=(11, 7), sharex=True)
+    for column, name in enumerate(("scannetpp", "hypersim")):
+        scenes = t1.scenes_of(t1.dataset(name), split)
+        rows = [json.loads((OUT / f"{s}.json").read_text())["arms"] for s in scenes]
+        for ax, (key, title) in zip(axes[:, column], panels.items(), strict=True):
+            for kind, colour in shown.items():
+                x = np.array([[r[f"{p} | {kind}"][key] for p in POINTS] for r in rows])
+                error = np.nanstd(x, 0, ddof=1) / len(x) ** 0.5
+                ax.errorbar(
+                    range(len(POINTS)), np.nanmean(x, 0), error, color=colour,
+                    marker="o", capsize=3, label=f"{kind} labels",
+                )  # fmt: skip
+            ax.set_ylabel(title)
+        axes[0, column].set_title(f"{name} {split}, {len(rows)} rooms")
+        axes[1, column].set_xticks(
+            range(len(POINTS)), [p.replace("Déjà View", "DV") for p in POINTS],
+            rotation=25, ha="right",
+        )  # fmt: skip
+    axes[0, 0].legend(frameon=False)
+    fig.suptitle("The same labels on different points: what better points add")
+    fig.tight_layout()
+    fig.savefig(FIGURE, dpi=130)
+
+
 def main() -> None:
     """Run one command on one split."""
     command, split = sys.argv[1:]
     assert split in {"dev", "val"}, f"{split}: test is not read"
-    {"run": run, "table": table}[command](split)
+    {"run": run, "table": table, "figure": figure}[command](split)
 
 
 if __name__ == "__main__":
