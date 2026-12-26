@@ -14636,3 +14636,25 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **Known answer:** *all* must repeat the cached v0.2 score. Done on the bedroom (dev): 1.206 cm, as E152p. There *true* moved the mirror's median error from 2.1 to 4.4 cm and left Chamfer at 1.21; seen before this plan was written.
 - **Scores:** Chamfer, F@5cm, AUC@3, and the median error on mirror and window pixels and within 16 px around them. Paired per room.
 - **Prediction: refuted.** (1) *true* does not beat *random* in Chamfer by more than two standard errors, nor in most rooms (over 60 %). (2) On mirror rooms the error on the mirror itself is not lower with *true* than with *all*, because most matches there lie on the frame or the pane and the anchor alone keeps Déjà View's error. If (1) fails, *SAM 3* labels are worth a second look; if it holds, better labels cannot rescue the idea, since *true* is its ceiling.
+
+## E147a: result -> dropping matches on mirrors and windows does not help, not even with true labels, and makes the mirrors worse; both predictions hold (issue #147, 26.12.)
+
+- Run on the 3080 server at 12d9592 plus this branch's script (dirty tree): 40 Hypersim train rooms, all 20 with a mirror and 20 of 63 with only a window. 7 s a room for matches and prior, 26 s for the five solves and their scores. Scores `runs/e147a/<room>.json`, figure `experiments/figures/e147a_optical_matches.jpg`.
+- **Medians over rooms**, as one failed room (Chamfer 122 cm in *all*) dominates the means:
+
+  | 40 rooms | dropped | Chamfer (cm) | F@5cm | error on the panes (cm), mirror / window-only rooms | error within 16 px around (cm) |
+  |---|---|---|---|---|---|
+  | Déjà View | | 2.93 | 85.2 | 5.59 / 5.25 | 5.57 |
+  | *all* (v0.2) | 0 % | 2.39 | 91.5 | **3.94 / 4.35** | 3.83 |
+  | *true* | 8.1 % | 2.42 | 90.5 | 5.30 / 4.72 | 3.68 |
+  | *SAM 3* | 8.2 % | 2.45 | 90.5 | 4.94 / 4.64 | 3.87 |
+  | *random* | 8.1 % | 2.39 | 91.6 | 3.90 / 4.39 | 3.83 |
+  | *flipped* | 14.1 % | 2.40 | 90.9 | 3.96 / 4.57 | 3.85 |
+
+- **Prediction 1 holds, the idea is refuted:** *true* against *random* in Chamfer: -0.055 cm (0.088), better in 15 of 40 rooms, worse in 25; without the failed room +0.030 cm. AUC@3 is the same (+0.000).
+- **Prediction 2 holds:** on mirror rooms the error on the panes rises with *true* by 2.3 cm (0.6) against *all*, in 18 of 20 rooms (p < .001). Window-only rooms: +1.8 cm (0.9), 13 of 20, not certain, and there the truth is not always the pane (E152a).
+- **What this says:** the matches on mirrors do more good than harm. With all of them ResDBA brings the panes from 5.6 to 3.9 cm; without them they stay near Déjà View's error. That most of these matches lie on the frame or the pane, not on the reflection, is the likely reason, but was not measured here.
+- **The one gain is tiny:** within 16 px around the panes *true* beats *random* in 29 of 40 rooms (p .006), by 0.06 cm in the median, and is no better than *all* beyond noise (26 / 14, p .08).
+- **SAM 3's labels** find these regions with a median IoU of .51. Better ones cannot rescue the idea, since *true* is its ceiling.
+- **Decision:** ResDBA keeps all matches; nothing changes in the pipeline.
+- **Not tested:** lowering the weight of such matches instead of dropping them, dropping only those that disagree with the pane's plane, real photos with a truth for glass.

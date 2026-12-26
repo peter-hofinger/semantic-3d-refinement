@@ -12,14 +12,15 @@ solved under several choices of which to drop; nothing else changes:
 - *flipped*: by the true mask mirrored left to right, as large and as compact as
   *true* but on other things.
 
-Rooms: every Hypersim train room in which a true mirror covers at least 2 % of a view, and
-as many in which only a window does, drawn with seed 147. ScanNet++ cannot judge this: its laser sees through glass and into mirrors
-(E152a). Scores after one Sim(3): Chamfer, F@5cm, AUC@3 and the median error on the
-mirror and window pixels and within 16 px around them.
+Rooms: every Hypersim train room in which a true mirror covers at least 2 % of a view,
+and as many in which only a window does, drawn with seed 147. ScanNet++ cannot judge
+this: its laser sees through glass and into mirrors (E152a). Scores after one Sim(3):
+Chamfer, F@5cm, AUC@3 and the median error on the mirror and window pixels and within
+16 px around them.
 
 `uv run python -m experiments.scripts.e147a_optical_matches choose <folder of rooms>`
 lists them in runs/e147a/rooms.txt, `run <folder> ...` writes runs/e147a/<room>.json (GPU;
-ResDBA and RoMa v2 on the path) and `table` reads them.
+ResDBA and RoMa v2 on the path), `table` reads them and `figure` draws them.
 """
 
 import json
@@ -27,6 +28,7 @@ import sys
 import time
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 import torch
 import yaml
@@ -58,6 +60,7 @@ from src.refinement import cameras as pinhole
 from src.segmentation.base import Segmentation
 
 OUT = Path("runs/e147a")
+FIGURE = Path("experiments/figures/e147a_optical_matches.jpg")
 SEGMENTS = f"sam3image-nyu40-t0.3_{STEM}.npz"
 OPTICAL = ("mirror", "window")
 LEAST, SEED, AROUND = 0.02, 147, 16
@@ -226,16 +229,53 @@ def paired(new: np.ndarray, old: np.ndarray) -> str:
     return f"{d.mean():+.3f} ({error:.3f}), median {np.median(d):+.3f}, {down}/{up}, p {p:.3f}"
 
 
-def table() -> None:
-    """Means and medians over rooms, and the paired differences that decide."""
+def grouped() -> dict[str, list[dict]]:
+    """The results of all rooms, of those with a mirror and of those without."""
     held = held_out()
     found = {p.stem: json.loads(p.read_text()) for p in sorted(OUT.glob("ai_*.json"))}
-    rows = {s: r for s, r in found.items() if r and s not in held}
-    groups = {
-        "all rooms": list(rows.values()),
-        "mirror": [r for r in rows.values() if r["share"]["mirror"] >= LEAST],
-        "window only": [r for r in rows.values() if r["share"]["mirror"] < LEAST],
+    rows = [r for s, r in found.items() if r and s not in held]
+    return {
+        "all rooms": rows,
+        "mirror": [r for r in rows if r["share"]["mirror"] >= LEAST],
+        "window only": [r for r in rows if r["share"]["mirror"] < LEAST],
     }
+
+
+def figure() -> None:
+    """Per room: the error on the panes and the whole room's Chamfer, before and after."""
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415 - after the backend is set
+
+    fig, axes = plt.subplots(1, 3, figsize=(13, 4.4))
+    panels = (
+        ("inside", "all", "median error on mirrors and windows (cm)"),
+        ("around", "all", "median error within 16 px around them (cm)"),
+        ("chamfer", "random", "Chamfer of the whole room (cm)"),
+    )
+    groups = grouped()
+    for ax, (key, base, title) in zip(axes, panels, strict=True):
+        for name, colour in (("mirror", "tab:blue"), ("window only", "tab:orange")):
+            x, y = (
+                np.array([r["arms"][a][key] for r in groups[name]])
+                for a in (base, "true")
+            )
+            ax.scatter(x, y, s=22, color=colour, label=f"{name}, {len(x)} rooms")
+        ax.set(xscale="log", yscale="log", title=title)
+        low, high = np.array([ax.get_xlim(), ax.get_ylim()]).T
+        ends = [min(low), max(high)]
+        ax.plot(ends, ends, color="0.6", lw=1, zorder=0)
+        ax.set(xlim=ends, ylim=ends)
+        ax.set_xlabel("all matches" if base == "all" else "as many dropped at random")
+    axes[0].set_ylabel("matches on true mirrors and windows dropped")
+    axes[0].legend(frameon=False)
+    fig.suptitle("A dot is a room. Below the line, dropping by label helps.")
+    fig.tight_layout()
+    fig.savefig(FIGURE, dpi=130)
+
+
+def table() -> None:
+    """Means and medians over rooms, and the paired differences that decide."""
+    groups = grouped()
     for name, group in groups.items():
         got = {
             a: np.array([[r["arms"][a][k] for k in KEYS] for r in group])
@@ -266,6 +306,8 @@ def main() -> None:
     """Run the given rooms or print the tables."""
     if sys.argv[1] == "table":
         table()
+    elif sys.argv[1] == "figure":
+        figure()
     elif sys.argv[1] == "choose":
         choose(Path(sys.argv[2]))
     else:
