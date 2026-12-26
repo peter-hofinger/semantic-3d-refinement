@@ -1,8 +1,11 @@
 """Crops cover what they claim, counts equal a plain count, more masks never hurt."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 import torch
+import yaml
 
 from experiments.scripts import e173b_sam3_losses
 from experiments.scripts.e173a_lost_objects import look_up
@@ -165,6 +168,9 @@ def test_only_large_misses_can_be_brought_back() -> None:
 
 def test_train_rooms_are_twenty_and_never_scored_ones() -> None:
     for name in ("scannetpp", "hypersim"):
-        train = scenes_of(name, "train")
-        assert len(set(train)) == 20
-        assert not set(train) & {*scenes_of(name, "dev"), *scenes_of(name, "val")}
+        train = {s.split("_cam_")[0] for s in scenes_of(name, "train")}
+        assert len(train) == 20
+        splits = yaml.safe_load(Path(f"configs/{name}.yaml").read_text())["splits"]
+        scored = {str(s) for k, v in splits.items() if "train" not in k for s in v}
+        assert len(scored) > 20
+        assert not train & scored
