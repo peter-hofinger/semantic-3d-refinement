@@ -7,18 +7,20 @@ becomes a point, and every point gets the label of least energy given what all v
 say about it (`segmentation/surface_labels.py`). Two steps are optional: refining
 geometry that has cross-view drift first (`refinement/calibrated_ba.py`), and dropping
 points that hang in the air last (`reconstruction/visible_points.py`). The filter never
-changes a label, so the filtered cloud is a subset of the full one. Nothing is trained.
+changes a label, so the filtered cloud is a subset of the full one. Nothing is trained,
+unless `--names` gives a probe that renames the finished objects the way a dataset names
+them (`segmentation/naming.py`).
 
 `uv run python -m src.panoptic_surface views.npz geometry.npz [--masks masks.npz]
-[--prompts names.txt] [--keyframes K | --coverage S] [--refine] [--filter-visible]
-[--out cloud.ply]`
+[--prompts names.txt] [--names probe.npz] [--keyframes K | --coverage S] [--refine]
+[--filter-visible] [--out cloud.ply]`
 """
 
 import argparse
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -208,6 +210,11 @@ def main() -> None:
         help="SAM 3's class names; default: ScanNet++'s top 100, from its metadata",
     )
     parser.add_argument(
+        "--names",
+        type=Path,
+        help="rename the objects by a probe (.npz) fit on a dataset",
+    )
+    parser.add_argument(
         "--refine", action="store_true", help="refine the geometry first by EB-ResDBA"
     )
     parser.add_argument(
@@ -255,6 +262,14 @@ def main() -> None:
         filter_visible=args.filter_visible,
         asked=asked,
     )
+    if args.names:
+        from src.segmentation.naming import Dino, Namer  # noqa: PLC0415 - optional, loads DINOv3
+
+        named, spent = timed(
+            Namer.load(args.names), out.segmentation, views.images, Dino()
+        )
+        out = replace(out, segmentation=named)
+        log.info("named in %.1f s", spent)
     cloud = out.cloud(views.images)
     cloud.save_ply(args.out)
     out.segmentation.save(args.out.with_name(f"{args.out.stem}_segmentation.npz"))
