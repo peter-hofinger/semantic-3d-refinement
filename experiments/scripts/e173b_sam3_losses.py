@@ -58,6 +58,7 @@ SIDE = 5 / 8
 ROOMS = 20  # train rooms per dataset
 LEAST = SIZES[1]  # pixels over all views, the main reading
 SOURCES = ("own", "prompts", "crops")
+BLOCK, ROWS = 256, 48  # masks and rows at a time: dense views have 3000 masks
 Counts = tuple[np.ndarray, np.ndarray]  # (N,) sizes and (N, T) overlaps of masks
 
 
@@ -130,13 +131,20 @@ def tally(masks: Tensor, true: Tensor, things: Tensor) -> Counts:
     """
     assert masks.shape[1:] == true.shape, (masks.shape, true.shape)
     scored = true != NONE
-    flat = masks[:, scored]
     on = (true[scored][:, None] == things).float()
-    inter = [part.float() @ on for part in flat.split(256)]
-    overlap = torch.cat([on.new_zeros(0, len(things)), *inter])
-    return (
-        flat.sum(1).cpu().numpy(),
-        overlap.round().long().cpu().numpy(),
+    area, inter = [on.new_zeros(0)], [on.new_zeros(0, len(things))]
+    for part in masks.split(BLOCK):
+        flat = part[:, scored].float()
+        area.append(flat.sum(1))
+        inter.append(flat @ on)
+    sizes, overlap = torch.cat(area), torch.cat(inter)
+    return sizes.long().cpu().numpy(), overlap.round().long().cpu().numpy()
+
+
+def owners(masks: Tensor, score: Tensor) -> Tensor:
+    """`resolve_overlaps` a band of rows at a time: a pixel's owner depends on it alone."""
+    return torch.cat(
+        [resolve_overlaps(band, score) for band in masks.split(ROWS, dim=1)]
     )
 
 
@@ -204,7 +212,7 @@ def count(scene: str, own: Sam3ImageSegmenter, other: Sam3ImageSegmenter) -> dic
                 keep = at.cpu().numpy()
                 got[name_of(setting)].append((area[keep], inter[keep]))
                 continue
-            owner = resolve_overlaps(masks[at], score[at])
+            owner = owners(masks[at], score[at])
             pair = tally_owned(owner, seen, things, int(at.sum()))
             got[name_of(setting)].append(pair)
             if setting == WORKING:

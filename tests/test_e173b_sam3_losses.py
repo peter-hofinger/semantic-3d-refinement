@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 import torch
 
+from experiments.scripts import e173b_sam3_losses
 from experiments.scripts.e173a_lost_objects import look_up
 from experiments.scripts.e173b_sam3_losses import (
     LOW,
@@ -72,6 +73,13 @@ def test_counts_equal_a_plain_count() -> None:
         for t, i in enumerate(THINGS):
             assert inter[k, t] == (mask & (true[0] == i)).sum()
             assert own_inter[k, t] == ((owner == k) & (true[0] == i)).sum()
+
+
+def test_owners_in_bands_are_the_owners(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, masks, scores = drawn(3)
+    monkeypatch.setattr(e173b_sam3_losses, "ROWS", 5)
+    expected = resolve_overlaps(masks[0], scores[0])
+    assert torch.equal(e173b_sam3_losses.owners(masks[0], scores[0]), expected)
 
 
 def test_a_room_without_things_still_counts_its_masks() -> None:
