@@ -14761,3 +14761,27 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **Against ScanNet++ (E136d):** there the area-weighted probe never named large groups of classes and fell below SAM 3. Here it already beats SAM 3 by .068, so little is left for the weights but the rare classes.
 - **Limits:** one linear probe, one dataset; the train rooms were scored on E59d's objects, not on the surface labels. *In use* leaves .26 to the ceiling of true names, and the weights reach .04 of it.
 - **If rare classes matter for a use,** p = 1 with lambda 1e-2 is the setting to try. Test is not read.
+
+## E173a: at which step does the surface pipeline lose a true object? plan (issue #173, 26.12.)
+
+- **Why:** with true names on v0.2's segments, mIoU stops at .573 (ScanNet++ val) and .631 (Hypersim val), PQ things at .457 and .539 (E145a, *oracle*, Déjà View). The rest is missed objects and wrong regions, and which step causes them is unknown. E130g traced merged objects only, on the older pipeline.
+- **Objects:** every true object of an evaluated class except floor, wall and ceiling, as PQ things counts them, small ones included. Unscored classes are void, as in PQ: their pixels count neither for nor against a segment.
+- **Found:** one segment has IoU > 0.5 with the object, pooled over the pixels of all views that have true depth, whatever its name. Above 0.5 at most one segment can match (the issue says >= 0.5; the difference is a measure-zero tie).
+- **Steps,** each a set of segments the pipeline really has at that point:
+  1. *SAM 3*: the best choice of at most one mask per view, made with the truth. With I_v and m_v the overlap and size of the mask chosen in view v and |G| the object's size, IoU = sum I_v / (|G| + sum (m_v - I_v)). Views may stay empty. The maximum of this ratio is found exactly (Dinkelbach 1967): for a fixed value t every view chooses alone, by the largest I - t (m - I) above 0.
+  2. *Linking*: the linked masks of `working_associator`. A linked object has at most one mask per view, so its IoU can never exceed step 1's.
+  3. *Voting*: `label_points` with `object_cost` = -1e18 (no join pays) and `least` = 1 (nothing is dropped).
+  4. *Joining*: `label_points` with `least` = 1.
+  5. *Size limit*: v0.2 as configured.
+- **Attribution:** an object not found after step 5 is lost, at the first step at which it is not found. Steps 3 to 5 can also repair: an object missed at step 1 or 2 and found in the end is counted as *recovered*, not as lost. Because of repairs the first failure need not be the one that mattered, so a second reading blames the step after the last one at which the object was found (step 1 if it never was).
+- **What went wrong at that step:** the object's pixels outside its best segment lie in another object, in floor / wall / ceiling, or have no label; the best segment's surplus pixels lie on other things. The largest of the four is the cause.
+- **Splits:** by the object's pixels over all views (< 500, < 2000, < 10000, more), by the number of views that show it, and by class.
+- **Data:** v0.2 on Déjà View and on LoopMap; step 1 is the same for both. Dev (5 ScanNet++, 3 Hypersim rooms) first, then val (20, 11) read once with the script unchanged. Val is not blind (E145a, E158 and others read its scores). Test is not read.
+- **Known answers first:**
+  1. Step 5 equals v0.2's stored labels in every pixel, with the same classes.
+  2. No object has a higher IoU after linking than at step 1.
+  3. True masks (one per object and view) in place of SAM 3's lose nothing at step 1. What the later steps lose of them is their loss on perfect masks.
+- **Prediction, a guess written in the issue:** more than half of the lost objects are lost at step 1, on both datasets. Refuted if it is half or fewer on either. Read on val, Déjà View, objects pooled over rooms, by the first failure; the 95 % interval resamples rooms.
+- **What follows:** mostly step 1: tuning the later steps cannot bring these objects back, so look at SAM 3's prompts, threshold and resolution or at a second source of masks. Mostly steps 2 to 5: repair the step that loses most, against v0.2 in mIoU and PQ things.
+- **Limits known now:** SAM 3's cached masks do not overlap, the higher score took each shared pixel, so step 1 also holds what that rule loses. Step 1 judges masks at threshold 0.3 with the working prompts, not SAM 3 at its best. Dev's 3 Hypersim rooms are few.
+- **Cost:** nothing is trained or downloaded. Three solves of seconds each per room and geometry on the 3080. `experiments/scripts/e173a_lost_objects.py`.
