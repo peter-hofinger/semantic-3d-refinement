@@ -14785,3 +14785,27 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **What follows:** mostly step 1: tuning the later steps cannot bring these objects back, so look at SAM 3's prompts, threshold and resolution or at a second source of masks. Mostly steps 2 to 5: repair the step that loses most, against v0.2 in mIoU and PQ things.
 - **Limits known now:** SAM 3's cached masks do not overlap, the higher score took each shared pixel, so step 1 also holds what that rule loses. Step 1 judges masks at threshold 0.3 with the working prompts, not SAM 3 at its best. Dev's 3 Hypersim rooms are few.
 - **Cost:** nothing is trained or downloaded. Three solves of seconds each per room and geometry on the 3080. `experiments/scripts/e173a_lost_objects.py`.
+
+## E173a: result -> SAM 3 is the first step to miss 62 % (ScanNet++) and 89 % (Hypersim) of val's lost objects, the prediction holds; but true masks would bring back only 27 % of those, because the later steps lose nearly every object under 500 px (issue #173, 26.12.)
+
+- Traced at 650a3f2 on the 3080 server; one val process ran out of GPU memory beside the other and its missing Déjà View rooms were traced alone at c73b379, where only the report differs. Figure `experiments/figures/e173a_lost_objects.jpg` (looked at), tables `experiments/results/e173a_report.txt`.
+- **Known answers hold:** v0.2 solved again equals its stored labels in every pixel (39 rooms, both geometries); linking never raises an IoU above step 1's; true masks lose nothing at step 1.
+- **Val, lost objects by the first step without them,** pooled over rooms, 95 % interval over rooms:
+
+  | | lost | SAM 3 | linking | voting | joining | size limit |
+  |---|---|---|---|---|---|---|
+  | ScanNet++ (20), Déjà View | 499 of 1121 | **311 = 62 %** [57, 68] | 123 = 25 % | 22 = 4 % | 18 = 4 % | 25 = 5 % |
+  | ScanNet++, LoopMap | 454 | 304 = 67 % [63, 71] | 71 = 16 % | 25 = 6 % | 21 = 5 % | 33 = 7 % |
+  | Hypersim (11), Déjà View | 284 of 444 | **252 = 89 %** [84, 94] | 19 = 7 % | 8 = 3 % | 2 = 1 % | 3 = 1 % |
+  | Hypersim, LoopMap | 281 | 253 = 90 % [87, 94] | 15 = 5 % | 7 = 2 % | 2 = 1 % | 4 = 1 % |
+
+- **The prediction holds:** more than half on both datasets, on both geometries and by the last failure too (62 % and 88 %, Déjà View). Dev did not show it on ScanNet++: 25 of 63 = 40 % [30, 45] (Hypersim 85 of 97 = 88 %). So ScanNet++'s share did not carry over from dev to val; dev is 5 rooms with fewer small objects (12 % under 500 px, val 21 %).
+- **Not only the prompts:** on Hypersim 155 of the 252 are catch-all classes that SAM 3 is never asked for (*otherprop* 120). Without those three classes it is 97 of 120 = 81 % [64, 86]; 81 of the 97 are lamps. This row was added after dev and before val.
+- **Not only small objects:** from 500 px up SAM 3's share is 149 of 269 = 55 % on ScanNet++ and 129 of 154 = 84 % on Hypersim (Déjà View).
+- **What is wrong with the masks** (largest loss, Déjà View): on ScanNet++ the best masks are too large in 147 of 311, the object lies in another object's mask in 76, no mask covers it in 62, floor, wall or ceiling does in 26. On Hypersim no mask is the main cause (134 of 252), then too large (89).
+- **True masks in place of SAM 3's** find .668 of ScanNet++ val's objects instead of .555 and .545 of Hypersim's instead of .360 (Déjà View; LoopMap .708 for .595, .577 for .367). So a perfect segmenter alone leaves a third to nearly half of the objects lost. Under 500 px the rest of the pipeline finds 2 % (ScanNet++) and 0 % (Hypersim) even then; from 10000 px up 99 % and 97 %.
+- **How much of step 1's loss could come back** (table added after val was read): of the objects SAM 3 loses, true masks bring back 84 of 311 on ScanNet++ and 68 of 252 on Hypersim, 27 % each. Nearly all of them have at least 500 px, where it is 82 of 149 and 68 of 129. The first failure names where an object goes missing, not what alone would save it.
+- **Linking is the second loss on ScanNet++ and depends on the geometry:** 123 objects with Déjà View, 71 with LoopMap, from the same masks. Most of Déjà View's are split among several linked objects (70 of 123).
+- **Voting, joining and the size limit** together cost 13 % of ScanNet++'s lost objects and 5 % of Hypersim's. Voting also repairs: 53 and 8 objects missed at some step are found in the end.
+- **Decision:** the next step is a source of better masks for objects of at least 500 px, since the later steps of v0.2 repair few of its misses. Its ceiling with everything else unchanged is the true-mask row, +.11 and +.19 objects found. Objects under 500 px need the later steps changed as well, and are not a mask problem alone.
+- **Limits:** counts of objects at IoU 0.5, whatever their name; not mIoU or PQ, and no gain was measured. SAM 3's masks are cached without overlap at threshold 0.3, so step 1 includes what the overlap rule loses. Which of prompts, threshold, resolution or that rule is to blame is not separated here. Val is not blind. Test is not read.

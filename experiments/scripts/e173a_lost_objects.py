@@ -289,6 +289,25 @@ def grouped(rows: list[dict], key: Callable, order: list[str]) -> dict[str, list
     return {k: v for k, v in out.items() if v}
 
 
+def within_reach(scenes: list[str], arm: str) -> None:
+    """The losses per step that the same pipeline finds if it is given true masks."""
+    both = [read(scenes, arm, kind) for kind in KINDS]
+    ids = [[r["id"] for room in rooms for r in room] for rooms in both]
+    assert ids[0] == ids[1], "the two runs list other objects"
+    print(f"\nfound with true masks, of the lost | {' | '.join(STEPS)}")
+    pairs = [
+        (first_failure(a["iou"]), a["pixels"], first_failure(b["iou"]) is None)
+        for one, two in zip(*both, strict=True)
+        for a, b in zip(one, two, strict=True)
+    ]
+    for title, least in (("all", 0), (f"{SIZES[1]}+ pixels", SIZES[1])):
+        cells = []
+        for step in STEPS:
+            back = [b for s, n, b in pairs if s == step and n >= least]
+            cells.append(f"{sum(back)} of {len(back)}")
+        print(f"{title} | {' | '.join(cells)}")
+
+
 def report(split: str) -> None:
     """All tables of a split, pooled over its rooms."""
     for name, arm, kind in product(("scannetpp", "hypersim"), ARMS, KINDS):
@@ -326,6 +345,8 @@ def report(split: str) -> None:
                 if first_failure(r["iou"]) == step
             )
             print(f"{step} | {' | '.join(str(why[c]) for c in CAUSES)}")
+        if kind == "sam3":
+            within_reach(scenes, arm)
         sizes, views = [band(x, SIZES) for x in SIZES], [band(x, SEEN) for x in SEEN]
         split_table("pixels", grouped(rows, lambda r: band(r["pixels"], SIZES), sizes))
         split_table("views", grouped(rows, lambda r: band(r["views"], SEEN), views))
