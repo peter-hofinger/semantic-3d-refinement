@@ -7,6 +7,7 @@ from experiments.scripts.e59a_pq_loss import EVALUATED
 from experiments.scripts.e141a_probe_readouts import Table
 from experiments.scripts.e171a_hypersim_balance import (
     FOLDS,
+    by_volume,
     counted,
     grown,
     interval,
@@ -62,3 +63,11 @@ def test_grid_grows_only_at_a_chosen_end() -> None:
     assert grown((0.1, 1.0, 10.0), [1.0, 1.0]) == (0.1, 1.0, 10.0)
     assert np.allclose(grown((0.1, 1.0, 10.0), [0.1, 1.0]), (0.01, 0.1, 1.0, 10.0))
     assert np.allclose(grown((0.1, 1.0, 10.0), [10.0]), (0.1, 1.0, 10.0, 100.0))
+
+
+def test_folds_by_volume_split_no_volume_and_stay_even() -> None:
+    """Rooms of one volume share a fold; ten equal volumes fill the folds evenly."""
+    rooms = [f"ai_{v:03d}_{k:03d}_cam_00" for v in range(10) for k in range(3)]
+    folds = by_volume(rooms)
+    assert all(len(set(folds[i : i + 3])) == 1 for i in range(0, 30, 3))
+    assert [folds.count(k) for k in range(FOLDS)] == [6] * FOLDS

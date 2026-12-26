@@ -16,7 +16,9 @@ all arms. *In use* is the probe of `--names`: p = 0 with E136a's lambda.
 
 `uv run python -m experiments.scripts.e171a_hypersim_balance tables [--workers=<n>]`
 builds the train rooms' missing tables; `... check` runs the known answers; `... cv
-[--workers=<n>]` writes runs/e171a_cv/e171a.json.
+[--workers=<n>]` writes runs/e171a_cv/e171a.json. After the result: `... grouped
+[--workers=<n>]` repeats the comparison at fixed lambdas with rooms of one Hypersim
+volume (ai_VVV) in one fold, since they can look alike; `... figure` draws the result.
 """
 
 import json
@@ -28,11 +30,13 @@ from functools import lru_cache
 from itertools import product
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 import torch
 
 from experiments.scripts import e134a_naming, e136a_pooled
 from experiments.scripts.e59a_pq_loss import EVALUATED
+from experiments.scripts.e130a_label_errors import STEM
 from experiments.scripts.e136a_pooled import Probe
 from experiments.scripts.e136d_balanced_probe import weights
 from experiments.scripts.e139a_gated_absorb import ARM, LAMBDA
@@ -40,16 +44,20 @@ from experiments.scripts.e141a_probe_readouts import (
     REFIT,
     TABLES,
     Table,
+    coloured,
     indices,
     parts,
     tabulate,
 )
 from src.analysis.scene_eval import git_hash
+from src.loaders import Views
+from src.loaders.ground_truth import GroundTruth
 from src.loaders.hypersim.config import load_config
 from src.segmentation.sam3 import load_prompts
 
 DATA = Path("data/processed/hypersim")
 OUT = Path("runs/e171a_cv")
+FIGURE = Path("experiments/figures/e171a_hypersim_balance.jpg")
 POWERS = (0.0, 0.5, 1.0)
 LAMBDAS = (1e-4, 1e-3, 1e-2, 1e-1, 1.0)  # E136d's, fixed before the run
 FOLDS = 5
@@ -152,13 +160,16 @@ def named(probe: Probe, room: str) -> list[str]:
     return e136a_pooled.predict(probe, x)
 
 
-def held_out(job: tuple[float, float, int], train: list[str]) -> dict[str, list[str]]:
+def held_out(
+    job: tuple[float, float, int], train: list[str], folds: list[int]
+) -> dict[str, list[str]]:
     """The names of one fold's rooms by the probe fit on the other folds."""
     torch.set_num_threads(THREADS)
     power, lam, fold = job
     start = time.perf_counter()
-    probe = fitted([r for i, r in enumerate(train) if i % FOLDS != fold], power, lam)
-    out = {r: named(probe, r) for r in train[fold::FOLDS]}
+    of = list(zip(train, folds, strict=True))
+    probe = fitted([r for r, k in of if k != fold], power, lam)
+    out = {r: named(probe, r) for r, k in of if k == fold}
     print(job, f"{time.perf_counter() - start:.0f} s", flush=True)
     return out
 
@@ -227,12 +238,14 @@ def cross_validate(workers: int) -> None:
     of = [t for t, _ in known]
     names: dict[Cell, dict[str, list[str]]] = {}
     grids: dict[float, dict[float, np.ndarray]] = {p: {} for p in POWERS}
+    folds_of = [i % FOLDS for i in range(len(train))]
 
     def run(lambdas: tuple[float, ...]) -> None:
         jobs = list(product(POWERS, lambdas, range(FOLDS)))
         context = multiprocessing.get_context("spawn")
         with ProcessPoolExecutor(workers, context) as pool:
-            got = list(pool.map(held_out, jobs, [train] * len(jobs)))
+            same = ([a] * len(jobs) for a in (train, folds_of))
+            got = list(pool.map(held_out, jobs, *same))
         for (p, lam, _), part in zip(jobs, got, strict=True):
             names.setdefault((p, lam), {}).update(part)
         for p, lam in product(POWERS, lambdas):
@@ -293,14 +306,162 @@ def cross_validate(workers: int) -> None:
     (OUT / "e171a.json").write_text(json.dumps(log), encoding="utf-8")
 
 
+def by_volume(train: list[str]) -> list[int]:
+    """Folds that split no volume, filled from the largest volume, emptiest fold first."""
+    volumes = [r[: len("ai_001")] for r in train]
+    size, fold = [0] * FOLDS, {}
+    for v in sorted(set(volumes), key=lambda v: (-volumes.count(v), v)):
+        fold[v] = size.index(min(size))
+        size[fold[v]] += volumes.count(v)
+    return [fold[v] for v in volumes]
+
+
+def grouped(workers: int) -> None:
+    """In use against p = 1/2 and 1 at their final lambdas, folds by room or volume."""
+    log = json.loads((OUT / "e171a.json").read_text(encoding="utf-8"))
+    train = log["rooms"]
+    of = [tabled(r)[0] for r in train]
+    arms = {"in use": (0.0, LAMBDA)}
+    arms |= {f"p{p:g}": (p, log["lambda"][f"p{p:g}"]) for p in POWERS if p > 0}
+    ways = {"room": [i % FOLDS for i in range(len(train))], "volume": by_volume(train)}
+    jobs = [
+        (w, (*cell, k)) for w, cell, k in product(ways, arms.values(), range(FOLDS))
+    ]
+    context = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(workers, context) as pool:
+        got = list(
+            pool.map(
+                held_out,
+                [j for _, j in jobs],
+                [train] * len(jobs),
+                [ways[w] for w, _ in jobs],
+            )
+        )
+    names: dict[tuple[str, Cell], dict[str, list[str]]] = {}
+    for (w, (p, lam, _)), part in zip(jobs, got, strict=True):
+        names.setdefault((w, (p, lam)), {}).update(part)
+    for w in ways:
+        counts = {
+            k: counted(of, [names[w, cell][r] for r in train])
+            for k, cell in arms.items()
+        }
+        for k, c in counts.items():
+            low, high = interval(c, counts["in use"])
+            value = pooled(c.sum(0))
+            gain = value - pooled(counts["in use"].sum(0))
+            print(f"  folds by {w}, {k}: {value:.3f}, over in use {gain:+.3f} "
+                  f"[{low:+.3f}, {high:+.3f}]", flush=True)  # fmt: skip
+
+
+def per_class(counts: np.ndarray) -> np.ndarray:
+    """IoU of each class over all rooms, nan where it has no point."""
+    inter, union = counts.sum(0)
+    return np.where(union > 0, inter / np.maximum(union, 1), np.nan)
+
+
+def per_room(counts: np.ndarray) -> np.ndarray:
+    """Each room's own mIoU, nan where a room has no scored point."""
+    some = (counts[:, 1] > 0).any(-1)
+    out = np.full(len(counts), np.nan)
+    out[some] = pooled(counts[some])
+    return out
+
+
+def figure() -> None:
+    """The rooms that gain and lose most, the arms' gains and the change per class."""
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    log = json.loads((OUT / "e171a.json").read_text(encoding="utf-8"))
+    train, counts = log["rooms"], {k: np.array(v) for k, v in log["counts"].items()}
+    arm = max(("p0.5", "p1"), key=lambda k: log["report"][k]["pooled"])
+    change = per_room(counts[arm]) - per_room(counts["in use"])
+    shown = {"most gained": int(np.nanargmax(change)),
+             "most lost": int(np.nanargmin(change))}  # fmt: skip
+    drawn, area = [], np.zeros(len(EVALUATED))
+    for title, i in shown.items():
+        with np.load(TABLES / f"{train[i]}.npz") as f:
+            ids, objects = f["ids"], f["objects"].tolist()
+        gt = GroundTruth.load(DATA / train[i] / f"gt_{STEM}.npz")
+        given = {
+            k: dict(zip(objects, log["names"][k][i], strict=True))
+            for k in ("in use", arm)
+        }
+        moved = [o for o in objects if given["in use"][o] != given[arm][o]]
+        v = int(np.isin(ids, moved).sum((1, 2)).argmax())
+        maps = {k: (ids[v], n) for k, n in given.items()}
+        maps["true"] = (gt.instance_ids[v], dict(gt.classes))
+        for m, n in maps.values():
+            for o, size in zip(*np.unique(m, return_counts=True), strict=True):
+                if n.get(int(o)) in EVALUATED:
+                    area[EVALUATED.index(n[int(o)])] += size
+        image = Views.load(DATA / train[i] / f"{STEM}.npz").images[v]
+        drawn.append((f"{title}: {train[i]}, view {v}, {change[i]:+.2f}", image, maps))
+    palette = [*mpl.colormaps["tab20"].colors, *mpl.colormaps["tab20b"].colors]
+    seen = [i for i in np.argsort(-area).tolist() if area[i] > 0]
+    colours = {EVALUATED[i]: palette[k % len(palette)] for k, i in enumerate(seen)}
+
+    fig = plt.figure(figsize=(19, 15.5))
+    grid = fig.add_gridspec(4, 1, height_ratios=[4, 4, 0.9, 5], hspace=0.16)
+    for row, (title, image, maps) in enumerate(drawn):
+        axes = grid[row].subgridspec(1, 4, wspace=0.03).subplots()
+        axes[0].imshow(image)
+        axes[0].set_title(title, fontsize=10)
+        text = {"in use": "probe in use (area weights)", arm: f"{arm}, held out",
+                "true": "true names"}  # fmt: skip
+        for ax, (k, (m, n)) in zip(axes[1:], maps.items(), strict=True):
+            ax.imshow(coloured(m, n, colours))
+            ax.set_title(text[k], fontsize=10)
+        for ax in axes:
+            ax.axis("off")
+    key = fig.add_subplot(grid[2])
+    key.axis("off")
+    patches = [mpl.patches.Patch(color=c, label=k) for k, c in colours.items()]
+    key.legend(handles=patches, ncol=11, loc="center", frameon=False)
+    left, right = grid[3].subgridspec(1, 2, wspace=0.14, width_ratios=[1, 2]).subplots()
+    for x, k in enumerate(("current", "p0", "p0.5", "p1")):
+        gain, low, high = log["report"][k]["gains"]["in use"]
+        left.bar(x, gain, 0.6, color="C3" if k == arm else "C7")
+        left.plot([x, x], [low, high], color="k", lw=1.5)
+        left.text(x + 0.05, max(high, 0) + 0.003, f"{gain:+.3f}", ha="left")
+    left.axhline(0, color="k", lw=0.8)
+    left.set_xticks(range(4), ["SAM 3's names", "p0", "p0.5", "p1"])
+    left.set_ylabel("pooled mIoU, arm - probe in use")
+    left.set_title(f"{len(train)} train rooms, cross-validated, line: 95 % over rooms")
+    before, after = per_class(counts["in use"]), per_class(counts[arm])
+    total = counts["labelled"][:, 1].sum(0)
+    rooms_with = (np.array([tabled(r)[0].total for r in train]) > 0).sum(0)
+    some = np.isfinite(before) & np.isfinite(after)
+    share = 100 * total / total.sum()
+    right.scatter(share[some], (after - before)[some], s=8 + 2 * rooms_with[some],
+                  color="C3", alpha=0.6)  # fmt: skip
+    for i in np.flatnonzero(some & (np.abs(after - before) > 0.08)).tolist():
+        right.annotate(f"{EVALUATED[i]} ({rooms_with[i]} rooms)",
+                       (share[i], after[i] - before[i]), fontsize=8,
+                       xytext=(5, 4), textcoords="offset points")  # fmt: skip
+    right.axhline(0, color="k", lw=0.8)
+    right.set_xscale("log")
+    right.set_xlabel("share of the scored points, %")
+    right.set_ylabel(f"IoU of a class, {arm} - probe in use")
+    right.set_title("Each class; dot size: rooms that contain it")
+    fig.suptitle("E171a: same objects, only their names change. Colour: class; white: "
+                 "none", y=0.91)  # fmt: skip
+    fig.savefig(FIGURE, dpi=90, bbox_inches="tight", pil_kwargs={"quality": 88})
+    print(FIGURE)
+
+
 def main() -> None:
-    """Build the tables, run the checks or cross-validate."""
+    """Build the tables, run the checks, cross-validate, regroup the folds or draw."""
     command, rest = sys.argv[1], sys.argv[2:]
     flags = dict(a[2:].split("=", 1) for a in rest)
     if command == "tables":
         tables(int(flags.get("workers", 4)))
     elif command == "check":
         check()
+    elif command == "grouped":
+        grouped(int(flags.get("workers", 1)))
+    elif command == "figure":
+        figure()
     else:
         assert command == "cv", command
         cross_validate(int(flags.get("workers", 1)))
