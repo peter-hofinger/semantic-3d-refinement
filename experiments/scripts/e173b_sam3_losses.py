@@ -141,10 +141,14 @@ def tally(masks: Tensor, true: Tensor, things: Tensor) -> Counts:
 
 
 def tally_owned(owner: Tensor, true: Tensor, things: Tensor, num: int) -> Counts:
-    """`tally` of num masks that share no pixel, from each pixel's owner (H, W)."""
+    """`tally` of num masks that share no pixel, from each pixel's owner (H, W).
+
+    A pixel on none of the T things is counted under T, which also holds for T = 0.
+    """
     at = (true != NONE) & (owner >= 0)
     same = true[at][:, None] == things
-    thing = torch.where(same.any(1), same.long().argmax(1), len(things))
+    place = torch.arange(len(things), device=things.device) - len(things)
+    thing = (same * place).sum(1) + len(things)
     pairs = torch.bincount(
         owner[at] * (len(things) + 1) + thing, minlength=num * (len(things) + 1)
     ).reshape(num, -1)

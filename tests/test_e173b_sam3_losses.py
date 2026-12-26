@@ -74,6 +74,17 @@ def test_counts_equal_a_plain_count() -> None:
             assert own_inter[k, t] == ((owner == k) & (true[0] == i)).sum()
 
 
+def test_a_room_without_things_still_counts_its_masks() -> None:
+    true, masks, scores = drawn(0)
+    nothing = torch.tensor([], dtype=torch.long)
+    whole = tally(masks[0], true[0], nothing)
+    owned = tally_owned(resolve_overlaps(masks[0], scores[0]), true[0], nothing, 7)
+    for area, inter in (whole, owned):
+        assert area.sum() > 0
+        assert inter.shape == (7, 0)
+    assert ious(np.array([]), [whole, owned]).shape == (0,)
+
+
 def test_the_overlap_rule_gives_e173as_first_step() -> None:
     true, masks, scores = drawn(1)
     things = torch.tensor(THINGS)
