@@ -71,10 +71,11 @@ def best_choice(
 ) -> tuple[float, np.ndarray]:
     """The highest pooled IoU of at most one mask a view, and the chosen rows (K,).
 
-    size: the object's pixels; view, inter, area: (K,) of the masks that touch it.
+    size: the object's pixels; view, inter, area: (K,) of the masks that touch it,
+    which may overlap.
     """
     assert view.shape == inter.shape == area.shape, (view.shape, area.shape)
-    assert size > 0 and (inter <= area).all() and inter.sum() <= size, size
+    assert size > 0 and (inter <= np.minimum(area, size)).all(), size
     best, chosen = 0.0, np.zeros(len(view), bool)
     while len(view):
         gain = inter - best * (area - inter)
