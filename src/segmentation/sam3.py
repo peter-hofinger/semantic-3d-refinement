@@ -6,14 +6,16 @@ import argparse
 import logging
 import time
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import torch
 from torch import Tensor
+from torch.nn import functional
 from transformers import Sam3Model, Sam3Processor
-from transformers.modeling_outputs import BaseModelOutputWithPooling
+from transformers.masking_utils import create_bidirectional_mask
 
 from src.device import best_device
 from src.geometry import Geometry
@@ -46,6 +48,15 @@ def load_prompts(paths: list[Path]) -> dict[str, str]:
     return prompts
 
 
+@dataclass(frozen=True)
+class Found:
+    """The masks of one view over the threshold: prompt, score and pixels of each."""
+
+    owner: list[int]
+    score: Tensor  # (N,)
+    masks: Tensor  # (N, H, W) bool
+
+
 @dataclass
 class Sam3ImageSegmenter:
     """Segments every view on its own; ids are NOT shared across views.
@@ -59,9 +70,10 @@ class Sam3ImageSegmenter:
     fallback: frozenset[str] = frozenset()  # prompts that only take uncovered pixels
     checkpoint: str = CHECKPOINT
     threshold: float = 0.5
-    batch: int = 4  # prompts per forward pass: 2.9 GB peak, under the 3.5 GB cap
+    batch: int = 4  # prompts per forward pass; 8 saves a tenth, but rounds differently
     _model: Any = field(default=None, init=False, repr=False)
     _processor: Any = field(default=None, init=False, repr=False)
+    _text: tuple[Tensor, Tensor] | None = field(default=None, init=False, repr=False)
 
     def _load(self) -> tuple[Any, Any]:
         if self._model is None:
@@ -70,94 +82,183 @@ class Sam3ImageSegmenter:
             )
             self._model = self._model.to(best_device()).eval()
             self._processor = Sam3Processor.from_pretrained(self.checkpoint)
+            decoder = self._model.detr_decoder
+            decoder._get_rpb_matrix = partial(box_bias, decoder)  # noqa: SLF001 - the same sums, faster
         return self._model, self._processor
 
-    def segment(self, views: Views, geometry: Geometry | None = None) -> Segmentation:  # noqa: ARG002
-        """Every prompt on every view: text encoded once, prompts batched per view."""
-        model, processor = self._load()
-        device = model.device
+    def _vocabulary(self) -> tuple[Tensor, Tensor]:
+        """Each prompt's tokens (P, 32, C) and which are no padding, encoded once.
+
+        One prompt at a time: batched, the encoder rounds differently in bf16 (E39).
+        """
+        if self._text is None:
+            model, processor = self._load()
+            text = processor(text=list(self.prompts), return_tensors="pt")
+            text = text.to(model.device)
+            tokens = [
+                model.get_text_features(
+                    input_ids=text.input_ids[k : k + 1],
+                    attention_mask=text.attention_mask[k : k + 1],
+                ).pooler_output
+                for k in range(len(self.prompts))
+            ]
+            self._text = torch.cat(tokens), text.attention_mask.bool()
+        return self._text
+
+    def segment(
+        self,
+        views: Views,
+        geometry: Geometry | None = None,  # noqa: ARG002 - the protocol's
+        only: list[int] | None = None,
+    ) -> Segmentation:
+        """Every prompt on every view, or on the views `only`; the others stay empty."""
+        model, _ = self._load()
         num, height, width = views.images.shape[:3]
         ids = np.full((num, height, width), NO_INSTANCE, dtype=np.int32)
         classes: dict[int, str] = {}
         all_scores: dict[int, float] = {}
         prompt_classes = [self.synonyms.get(p, p) for p in self.prompts]
-        with torch.no_grad():
-            # the processor pads every prompt to the same 32 tokens; the encoder runs
-            # once per prompt and scene: batched, its bf16 output rounds differently,
-            # one at a time it is bit for bit the old per-view encoding (E39)
-            text = processor(text=list(self.prompts), return_tensors="pt").to(device)
-            embeds = torch.cat(
-                [
-                    model.get_text_features(
-                        input_ids=text.input_ids[k : k + 1],
-                        attention_mask=text.attention_mask[k : k + 1],
-                    ).pooler_output
-                    for k in range(len(self.prompts))
-                ]
+        for i in range(num) if only is None else only:
+            found = self.detect(views.images[i])
+            weak = torch.tensor(
+                [self.prompts[k] in self.fallback for k in found.owner],
+                dtype=torch.bool,
+                device=model.device,
             )
-            for i, image in enumerate(views.images):
-                inputs = processor(images=image, return_tensors="pt").to(device)
-                sizes = inputs["original_sizes"].tolist()
-                vision = model.get_vision_features(
-                    pixel_values=inputs.pixel_values.to(torch.bfloat16)
-                )
-                # raw detections in prompt order, then the detector's query order
-                masks, scores, owners = [], [], []
-                for start in range(0, len(self.prompts), self.batch):
-                    part = slice(start, start + self.batch)
-                    n = len(self.prompts[part])
-                    results = processor.post_process_instance_segmentation(
-                        model(
-                            vision_embeds=_repeat(vision, n),
-                            text_embeds=BaseModelOutputWithPooling(
-                                pooler_output=embeds[part]
-                            ),
-                            attention_mask=text.attention_mask[part],
-                        ),
-                        threshold=self.threshold,
-                        mask_threshold=0.5,
-                        target_sizes=sizes * n,
-                    )
-                    for k, res in enumerate(results, start):
-                        if not len(res["scores"]):  # left unresized when empty
-                            continue
-                        masks.append(res["masks"].bool())
-                        scores.append(res["scores"].float())
-                        owners += [k] * len(res["scores"])
-                empty = torch.zeros(0, height, width, dtype=torch.bool, device=device)
-                score = torch.cat([torch.zeros(0, device=device), *scores])
-                weak = torch.tensor(
-                    [self.prompts[k] in self.fallback for k in owners],
-                    dtype=torch.bool,
-                    device=device,
-                )
-                local = resolve_overlaps(torch.cat([empty, *masks]), score, weak)
-                present, view_ids = compact(local, i)
-                ids[i] = view_ids.cpu().numpy()
-                for raw, new_id in zip(
-                    present.tolist(), range(len(present)), strict=True
-                ):
-                    classes[i * ID_STRIDE + new_id] = prompt_classes[owners[raw]]
-                    all_scores[i * ID_STRIDE + new_id] = float(score[raw])
-                log.info(
-                    "  view %2d: %3d masks (%d detections)",
-                    i,
-                    len(present),
-                    len(owners),
-                )
+            local = resolve_overlaps(found.masks, found.score, weak)
+            present, view_ids = compact(local, i)
+            ids[i] = view_ids.cpu().numpy()
+            score = found.score.tolist()
+            for new_id, raw in enumerate(present.tolist()):
+                classes[i * ID_STRIDE + new_id] = prompt_classes[found.owner[raw]]
+                all_scores[i * ID_STRIDE + new_id] = score[raw]
+            log.info(
+                "  view %2d: %3d masks (%d detections)",
+                i,
+                len(present),
+                len(found.owner),
+            )
         return Segmentation(ids, classes, scores=all_scores)
 
+    @torch.no_grad()
+    def detect(self, image: np.ndarray) -> Found:
+        """All detections in one image (H, W, 3) uint8, in prompt, then query order.
 
-def _repeat(vision: Any, n: int) -> Any:  # noqa: ANN401
-    """One image's vision features as a batch of n (views, no copy)."""
-    return type(vision)(
-        **{
-            key: tuple(t.expand(n, *t.shape[1:]) for t in value)
-            if isinstance(value, tuple)
-            else value.expand(n, *value.shape[1:])
-            for key, value in vision.items()
-        }
+        The model's own forward pass, less what no detection needs. The fusion
+        encoder's first self-attention sees the image alone, so it runs once for all
+        prompts, and the mask decoder runs only on prompts with a score over the
+        threshold: most classes are not in most views.
+        """
+        model, processor = self._load()
+        tokens, real = self._vocabulary()
+        pixels = processor(images=image, return_tensors="pt").pixel_values
+        vision = model.get_vision_features(
+            pixel_values=pixels.to(model.device, model.dtype)
+        )
+        levels, places = vision.fpn_hidden_states[:-1], vision.fpn_position_encoding
+        grid = torch.tensor([levels[-1].shape[-2:]], device=model.device)
+        flat = levels[-1].flatten(2).mT
+        place = places[-2].flatten(2).mT
+        seen = first_attention(model.detr_encoder, flat, place)
+        owner: list[int] = []
+        scores, masks = [torch.zeros(0, device=model.device)], []
+        for part in torch.arange(len(tokens), device=model.device).split(self.batch):
+            words, mask = tokens[part], real[part]
+            fused = fuse(model.detr_encoder, seen, place, words, mask)
+            boxes = model.detr_decoder(
+                vision_features=fused,
+                text_features=words,
+                vision_pos_encoding=place.expand(len(part), -1, -1),
+                text_mask=mask,
+                spatial_shapes=grid,
+            )
+            queries = boxes.intermediate_hidden_states[-1]
+            logits = model.dot_product_scoring(
+                decoder_hidden_states=queries[None], text_features=words, text_mask=mask
+            )[0, :, :, 0]
+            score = logits.sigmoid() * boxes.presence_logits[-1].sigmoid()
+            over = score > self.threshold
+            hit = over.any(1).nonzero()[:, 0]
+            if not len(hit):
+                continue
+            drawn = model.mask_decoder(
+                decoder_queries=queries[hit],
+                backbone_features=[x.expand(len(hit), -1, -1, -1) for x in levels],
+                encoder_hidden_states=fused[hit],
+                prompt_features=words[hit],
+                prompt_mask=mask[hit],
+            ).pred_masks
+            for k, soft in zip(hit.tolist(), drawn, strict=True):
+                scores.append(score[k, over[k]].float())
+                owner += [int(part[k])] * len(scores[-1])
+                resized = functional.interpolate(
+                    soft[over[k]].sigmoid()[None], image.shape[:2], mode="bilinear"
+                )
+                masks.append(resized[0] > 0.5)  # noqa: PLR2004 - the more likely side
+        empty = torch.zeros(0, *image.shape[:2], dtype=torch.bool, device=model.device)
+        return Found(owner, torch.cat(scores), torch.cat([empty, *masks]))
+
+
+def box_bias(decoder: Any, boxes: Tensor, grid: tuple[Tensor, Tensor]) -> Tensor:  # noqa: ANN401 - SAM 3's module
+    """How boxes (P, Q, 4) as centre and size bias attention to a grid: (P, 8, Q, H W).
+
+    A column's term plus a row's, for each query and head, as in SAM 3's own
+    `_get_rpb_matrix`. That one adds with the heads last and then copies the result into
+    this order, which took three quarters of the box decoder's time.
+    """
+    half = boxes[..., 2:] / 2
+    sides = torch.cat((boxes[..., :2] - half, boxes[..., :2] + half), -1)
+    axes = decoder._get_coords(*grid, dtype=boxes.dtype, device=boxes.device)  # noqa: SLF001 - as upstream
+    terms = []
+    for at, axis, embed in zip(
+        axes, (1, 0), (decoder.box_rpb_embed_y, decoder.box_rpb_embed_x), strict=True
+    ):
+        away = (at[:, None] - sides[:, :, None, axis::2]) * 8
+        away = away.sign() * torch.log2(away.abs() + 1.0) / 3
+        terms.append(embed(away).permute(0, 3, 1, 2).contiguous())
+    return (terms[0][..., None] + terms[1][..., None, :]).flatten(3)
+
+
+def first_attention(encoder: Any, flat: Tensor, place: Tensor) -> Tensor:  # noqa: ANN401 - SAM 3's module
+    """Return the first layer's self-attention over image tokens (1, T, C): no text."""
+    layer = encoder.layers[0]
+    normed = layer.layer_norm1(flat)
+    where = normed + place
+    return layer.self_attn(query=where, key=where, value=normed)[0] + flat
+
+
+def fuse(
+    encoder: Any,  # noqa: ANN401 - SAM 3's module
+    seen: Tensor,
+    place: Tensor,
+    words: Tensor,
+    real: Tensor,
+) -> Tensor:
+    """SAM 3's fusion encoder from `first_attention`'s output on, for P prompts.
+
+    words: (P, 32, C) tokens, real: (P, 32) which are no padding. Returns (P, T, C).
+    """
+    first, *rest = encoder.layers
+    hidden = seen.expand(len(words), -1, -1)
+    padding = create_bidirectional_mask(
+        config=encoder.config,
+        inputs_embeds=hidden,
+        attention_mask=real,
+        encoder_hidden_states=words,
     )
+    heard = first.cross_attn(
+        query=first.layer_norm2(hidden), key=words, value=words, attention_mask=padding
+    )[0]
+    hidden = heard + hidden
+    hidden = first.mlp(first.layer_norm3(hidden)) + hidden
+    for layer in rest:
+        hidden = layer(
+            hidden,
+            prompt_feats=words,
+            vision_pos_encoding=place.expand(len(words), -1, -1),
+            prompt_cross_attn_mask=padding,
+        )
+    return hidden
 
 
 def resolve_overlaps(

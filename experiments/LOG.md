@@ -13924,6 +13924,741 @@ Roadmap: `docs/research/joint_3d_panoptic/09_FRONTIER_PORTFOLIO_AND_REVISED_ROAD
 - **Figure** `e152p_hypersim_ood.png` redrawn (looked at): the bedroom's LoopMap raw is 1.25 cm (was 1.26), the image does not change visibly.
 - **Verdict change:** on Hypersim val from the same views, Déjà View + ResDBA has the best mean Chamfer of every arm (3.94 cm; LoopMap + ResDBA 4.33 mean, but 3.43 vs 3.46 median, within the spread), and raw LoopMap's lead holds only on ScanNet++.
 
+## E158: label the visible surface instead of painting masks onto points (#158, 22.-23.12.)
+**About this entry.** A summary. The plans, gates, full tables and rejected code are on the local branch `peter/e158-variational-panoptic-surface`, where each plan was committed before its scores; commit ids below are that branch's. $0.00 API, one RTX 3080, nothing trained for the kept method.
+
+**Question.** E152n paints linked SAM 3 masks onto the points. That leaves 22 % of the true floor of ScanNet++ val without a label, and better geometry never gave better labels. Can one surface that all views vote on do better?
+
+**What was tried, on dev unless named (5 ScanNet++ and 3 Hypersim rooms):**
+
+| run | idea | outcome |
+|---|---|---|
+| E158a, d-1 | EB-ResDBA: a bundle adjustment whose camera anchors are set per view by empirical Bayes, so that good cameras stay | helps Déjà View (ScanNet++ 1.24 -> 0.95 cm); "do no harm" on LoopMap missed on dev, by one room, and on val (below). Kept as an option |
+| E158b, d-2 | a visible-only fused mesh (TSDF with free space) | more accurate, but 6-10 % of the surface has nothing within 5 cm; F@2cm 4-8 points under the plain cloud. Dropped |
+| E158c, d-3 | votes of all views and a convex Potts energy on that mesh | floor right .72 -> .97; loses mIoU on Hypersim to the mesh's holes. The energy stays, the mesh goes |
+| E158d-3c | names from SigLIP 2 or from SAM 3's soft scores | worse or mixed. Dropped |
+| E158e | merged oriented surfels instead of a mesh | F@2cm 1 to 7 points under the plain cloud; labels pass their gate on dev and fail it on unread rooms. Dropped |
+| E158f | points kept per pixel, judged by depth and by the images; flat Gaussians fitted to the photographs; hard cannot-links | the per-pixel points stay, now as `--filter-visible`. Gaussians lose F@2cm (bedroom only); cannot-links cost up to .09 PQ things or change nothing |
+| E158g | colour in the smoothing weights; a learned, calibrated multicut of the masks | colour under .01; the multicut loses to the greedy joins. Dropped |
+| E158h | the frozen candidate on eight rooms that no choice had seen | **fails its gate:** the gains over E152n shrink from +.044 mIoU, +.034 PQ things on dev to +.006, +.001 on ScanNet++ and hang on single rooms |
+| E158i | the same setting once on both val splits, asked for in spite of E158h | labels beat E152n on val, broadly; EB-ResDBA fails "do no harm" on LoopMap |
+| E158j, j-2 | leave one step out | next table |
+
+**E158j and j-2: which steps do the labels need?** Dev, two geometries (Déjà View + EB-ResDBA, raw LoopMap), change when a step is left out or replaced, mean over both; the bar for keeping a step was .005 in one of the scores.
+
+| left out | dataset | mIoU | PQ things | class-agnostic PQ | floor right | verdict |
+|---|---|---|---|---|---|---|
+| votes of the other views | ScanNet++ | -.017 | -.023 | -.009 | -.001 | stays |
+| | Hypersim | -.022 | -.015 | -.013 | -.000 | |
+| smoothing | ScanNet++ | -.006 | -.003 | -.005 | -.146 | stays, for floors and walls |
+| | Hypersim | +.001 | -.001 | -.007 | -.015 | |
+| the energy, for a nearest labelled neighbour | ScanNet++ | -.024 | -.025 | -.025 | -.085 | the energy stays |
+| | Hypersim | -.006 | -.001 | -.016 | -.004 | |
+| the point filter before labelling | ScanNet++ | +.004 | +.011 | +.011 | +.002 | goes: runs last, on request |
+| | Hypersim | +.012 | +.018 | +.022 | +.007 | |
+| crease weights and averaged normals | ScanNet++ | -.001 | -.001 | -.000 | -.000 | go |
+| | Hypersim | +.002 | -.003 | -.003 | +.000 | |
+
+The nearest neighbour is better in one score: it calls .012 and .024 fewer of the true things' pixels floor, wall or ceiling. The first two steps were measured with the point filter still on, the first four with creases and averaged normals still on. The 500 px floor on objects stays: without it mIoU falls by .006 to .035 on dev and by .012 to .025 on eight other rooms. *Not ablated:* the cosine and the depth-edge weight of a vote, and the joins on this last pipeline.
+
+**EB-ResDBA on val** (E158i; Chamfer saved per room over the raw backbone, mean +- standard error, rooms better / worse): Déjà View on ScanNet++ +.230 +- .121 cm (16 / 4), on Hypersim +1.179 +- .744 (10 / 1); LoopMap on ScanNet++ **-.122 +- .087** (9 / 11), on Hypersim +1.526 +- 1.064 (8 / 3). The gate asked that a good reconstruction is never harmed; LoopMap on ScanNet++ is, mostly in two rooms, so it stays an option and not a default. Against ResDBA v0.2 it harms LoopMap less there (15 of 20 rooms better) and rescues less on Hypersim (47 % of v0.2's gain).
+
+**Dev reproduction.** Moved into `src`, the pipeline repeats the experiment scripts' scores: over 16 runs no mean of mIoU, the PQs or the floors moves by more than .0001.
+
+## E158k: result on val, read once -> the surface labels beat lifted masks on all eight pairs; the filter's cleaner cloud costs more labels than it is worth for them (#158, 23.12.)
+Both val splits, 31 rooms x 4 geometries, from commit `91b6e50` with a clean tree, nothing changed after. $0.00 API, test not read. **Neither split is blind:** ScanNet++ val was read by E128v2, E130d-h, E131a-b, E134a-b, E136b, E136d, E144a-b, E152e-g, E152o and E158i, Hypersim val by most experiments since E34, among them this pipeline's parts in E59, E130, E136, E144, E152p and E158i. The filter left the labels and the last steps were cut on dev alone, but after E158i's val scores of the older pipeline were known. The project has read test twice, on other questions: E69e (a component with oracle inputs, 26 Hypersim rooms) and, on an unmerged branch on 15.12., LoopMap's geometry on all 50 prepared ScanNet++ rooms, 25 of them test. That branch also called its run E128k; this log's E128k is another one and read no test. PanSt3R v2 trained on ScanNet++ train; Déjà View's mix holds 3.96 % ScanNet++ and 0.69 % Hypersim, scenes not stated; LoopMap's data is not disclosed.
+
+Means over rooms, labels and geometry of a row on the same points; in a *filtered* row a dropped pixel counts as unlabelled; s: median seconds a room for all stages, scoring not counted.
+
+**Table 1, ScanNet++ val, 20 rooms**
+
+| | Chamfer median (cm) | mean | F@2cm (%) | AUC@3 | AUC@30 | normals (°) | flying (%) | kept (%) | mIoU | PQ | PQ things | PQ stuff | CA-PQ | CA-AP | floor right | floor empty | s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| PanSt3R v2 | 2.57 | 9.58 | 53.3 | 0.490 | 0.893 | 15.7 | 21.7 | 100.0 | 0.383 | 0.374 | 0.307 | 0.833 | 0.413 | 0.171 | 0.947 | 0.015 | 13 |
+| PanSt3R v2, far points cut | 2.43 | 5.40 | 56.3 | 0.490 | 0.893 | 15.7 | 20.4 | 100.0 | 0.383 | 0.374 | 0.307 | 0.833 | 0.413 | 0.171 | 0.947 | 0.015 | 13 |
+| E152n, Déjà View | 1.69 | 1.94 | 69.7 | 0.825 | 0.979 | 9.4 | 13.9 | 100.0 | 0.283 | 0.286 | 0.232 | 0.738 | 0.360 | 0.177 | 0.740 | 0.222 | 63 |
+| ours, Déjà View | 1.69 | 1.94 | 69.7 | 0.825 | 0.979 | 9.4 | 13.9 | 100.0 | 0.307 | 0.336 | 0.272 | 0.815 | 0.459 | 0.201 | 0.916 | 0.013 | 52 |
+| ours, filtered, Déjà View | 1.70 | 1.92 | 69.8 | 0.825 | 0.979 | 4.2 | 9.9 | 83.6 | 0.255 | 0.257 | 0.191 | 0.755 | 0.303 | 0.080 | 0.868 | 0.079 | 59 |
+| E152n, Déjà View + EB | 1.48 | 1.71 | 76.6 | 0.950 | 0.994 | 10.0 | 11.6 | 100.0 | 0.282 | 0.285 | 0.232 | 0.737 | 0.366 | 0.180 | 0.740 | 0.222 | 70 |
+| ours, Déjà View + EB | 1.48 | 1.71 | 76.6 | 0.950 | 0.994 | 10.0 | 11.6 | 100.0 | 0.311 | 0.348 | 0.287 | 0.811 | 0.484 | 0.230 | 0.910 | 0.018 | 61 |
+| ours, filtered, Déjà View + EB | 1.46 | 1.70 | 76.4 | 0.950 | 0.994 | 4.1 | 8.6 | 86.2 | 0.265 | 0.268 | 0.199 | 0.780 | 0.325 | 0.100 | 0.876 | 0.074 | 66 |
+| E152n, LoopMap | 1.17 | 1.23 | 85.8 | 0.963 | 0.995 | 3.5 | 6.0 | 100.0 | 0.282 | 0.291 | 0.240 | 0.725 | 0.381 | 0.191 | 0.740 | 0.222 | 83 |
+| ours, LoopMap | 1.17 | 1.23 | 85.8 | 0.963 | 0.995 | 3.5 | 6.0 | 100.0 | 0.311 | 0.346 | 0.286 | 0.797 | 0.491 | 0.237 | 0.912 | 0.017 | 74 |
+| ours, filtered, LoopMap | 1.20 | 1.23 | 85.6 | 0.963 | 0.995 | 2.2 | 4.5 | 91.3 | 0.282 | 0.289 | 0.223 | 0.780 | 0.382 | 0.141 | 0.887 | 0.057 | 79 |
+| E152n, LoopMap + EB | 1.12 | 1.35 | 83.3 | 0.958 | 0.994 | 4.3 | 8.2 | 100.0 | 0.283 | 0.288 | 0.237 | 0.726 | 0.372 | 0.182 | 0.740 | 0.221 | 92 |
+| ours, LoopMap + EB | 1.12 | 1.35 | 83.3 | 0.958 | 0.994 | 4.3 | 8.2 | 100.0 | 0.314 | 0.350 | 0.291 | 0.797 | 0.496 | 0.239 | 0.912 | 0.017 | 82 |
+| ours, filtered, LoopMap + EB | 1.14 | 1.35 | 82.9 | 0.958 | 0.994 | 2.5 | 6.5 | 89.5 | 0.278 | 0.285 | 0.219 | 0.776 | 0.372 | 0.130 | 0.883 | 0.064 | 87 |
+
+**Table 2, Hypersim val, 11 rooms**
+
+| | Chamfer median (cm) | mean | F@2cm (%) | AUC@3 | AUC@30 | normals (°) | flying (%) | kept (%) | mIoU | PQ | PQ things | PQ stuff | CA-PQ | CA-AP | floor right | floor empty | s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| PanSt3R v2 | 56.99 | 71.57 | 2.4 | 0.615 | 0.937 | 23.6 | 93.9 | 100.0 | 0.363 | 0.320 | 0.230 | 0.633 | 0.307 | 0.134 | 0.952 | 0.028 | 14 |
+| PanSt3R v2, far points cut | 10.96 | 16.34 | 18.4 | 0.615 | 0.937 | 23.6 | 51.6 | 100.0 | 0.363 | 0.320 | 0.230 | 0.633 | 0.307 | 0.134 | 0.952 | 0.028 | 14 |
+| E152n, Déjà View | 3.97 | 5.10 | 49.2 | 0.963 | 0.996 | 11.5 | 24.1 | 100.0 | 0.386 | 0.339 | 0.256 | 0.684 | 0.329 | 0.187 | 0.899 | 0.091 | 40 |
+| ours, Déjà View | 3.97 | 5.10 | 49.2 | 0.963 | 0.996 | 11.5 | 24.1 | 100.0 | 0.420 | 0.397 | 0.319 | 0.688 | 0.410 | 0.234 | 0.972 | 0.007 | 38 |
+| ours, filtered, Déjà View | 3.86 | 5.32 | 48.6 | 0.963 | 0.996 | 6.6 | 19.0 | 80.0 | 0.339 | 0.285 | 0.185 | 0.645 | 0.253 | 0.086 | 0.903 | 0.085 | 45 |
+| E152n, Déjà View + EB | 3.30 | 3.92 | 57.0 | 0.986 | 0.999 | 11.8 | 18.8 | 100.0 | 0.386 | 0.338 | 0.254 | 0.684 | 0.332 | 0.190 | 0.900 | 0.091 | 51 |
+| ours, Déjà View + EB | 3.30 | 3.92 | 57.0 | 0.986 | 0.999 | 11.8 | 18.8 | 100.0 | 0.419 | 0.400 | 0.321 | 0.693 | 0.415 | 0.235 | 0.974 | 0.007 | 45 |
+| ours, filtered, Déjà View + EB | 3.08 | 3.86 | 56.8 | 0.986 | 0.999 | 6.4 | 14.0 | 82.7 | 0.350 | 0.303 | 0.207 | 0.662 | 0.264 | 0.103 | 0.906 | 0.083 | 52 |
+| E152n, LoopMap | 4.17 | 7.59 | 45.5 | 0.987 | 0.999 | 5.7 | 34.0 | 100.0 | 0.386 | 0.341 | 0.256 | 0.684 | 0.336 | 0.195 | 0.899 | 0.091 | 65 |
+| ours, LoopMap | 4.17 | 7.59 | 45.5 | 0.987 | 0.999 | 5.7 | 34.0 | 100.0 | 0.424 | 0.397 | 0.319 | 0.685 | 0.426 | 0.252 | 0.981 | 0.004 | 65 |
+| ours, filtered, LoopMap | 4.35 | 8.00 | 44.8 | 0.987 | 0.999 | 4.5 | 32.4 | 87.0 | 0.385 | 0.347 | 0.258 | 0.668 | 0.328 | 0.156 | 0.930 | 0.061 | 71 |
+| E152n, LoopMap + EB | 3.49 | 6.06 | 49.3 | 0.997 | 1.000 | 6.5 | 29.7 | 100.0 | 0.388 | 0.341 | 0.256 | 0.684 | 0.339 | 0.198 | 0.899 | 0.091 | 76 |
+| ours, LoopMap + EB | 3.49 | 6.06 | 49.3 | 0.997 | 1.000 | 6.5 | 29.7 | 100.0 | 0.425 | 0.400 | 0.322 | 0.687 | 0.438 | 0.269 | 0.976 | 0.005 | 73 |
+| ours, filtered, LoopMap + EB | 3.50 | 6.23 | 49.2 | 0.997 | 1.000 | 4.8 | 27.3 | 85.6 | 0.377 | 0.340 | 0.252 | 0.664 | 0.323 | 0.144 | 0.906 | 0.084 | 80 |
+
+**Gain over E152n's lifted masks on the same geometry,** mean +- standard error (without the best room; rooms up / down):
+
+| | mIoU | PQ things | CA-PQ |
+|---|---|---|---|
+| ScanNet++, Déjà View | +.024 +- .008 (+.020; 16 / 4) | +.039 +- .009 (+.035; 16 / 4) | +.099 +- .013 (+.090; 20 / 0) |
+| ScanNet++, Déjà View + EB | +.029 +- .006 (+.026; 17 / 3) | +.055 +- .008 (+.051; 19 / 1) | +.117 +- .014 (+.111; 20 / 0) |
+| ScanNet++, LoopMap | +.029 +- .006 (+.026; 18 / 2) | +.046 +- .007 (+.043; 20 / 0) | +.110 +- .016 (+.102; 18 / 2) |
+| ScanNet++, LoopMap + EB | +.031 +- .005 (+.029; 19 / 1) | +.054 +- .008 (+.051; 20 / 0) | +.125 +- .015 (+.118; 20 / 0) |
+| Hypersim, Déjà View | +.034 +- .026 (+.012; 8 / 3) | +.063 +- .017 (+.048; 10 / 1) | +.081 +- .025 (+.062; 10 / 1) |
+| Hypersim, Déjà View + EB | +.034 +- .017 (+.021; 7 / 4) | +.067 +- .015 (+.056; 11 / 0) | +.083 +- .026 (+.064; 10 / 1) |
+| Hypersim, LoopMap | +.039 +- .025 (+.019; 7 / 4) | +.062 +- .017 (+.049; 10 / 1) | +.090 +- .021 (+.073; 11 / 0) |
+| Hypersim, LoopMap + EB | +.037 +- .026 (+.014; 7 / 4) | +.066 +- .020 (+.052; 10 / 1) | +.099 +- .023 (+.081; 10 / 1) |
+
+- **The labels hold.** All 24 means are above E152n's and stay so without their best room. The objects gain most and most evenly. Hypersim's mIoU gain is two standard errors at most, so there it is a tendency.
+- **PanSt3R v2 keeps mIoU on ScanNet++,** its training domain: .383 against .307 to .314, ahead in 17 of 20 rooms. In PQ things its lead is .016 to .035, under two standard errors, in class-agnostic PQ ours leads by .046 to .084. On Hypersim ours leads in all three: mIoU by .056 to .062 (two standard errors, 6 or 7 of 11 rooms), PQ things by .089 to .092 (10 or 11 of 11).
+- **The filter is for looking, not for labels.** It keeps 84 to 91 % of the pixels on ScanNet++ and 80 to 87 % on Hypersim. Flying points fall by 5 to 29 %, normal errors by 21 to 59 %, F@2cm moves by under .8 points, mean Chamfer by -.06 to +.42 cm. Counted as unlabelled, the dropped pixels cost .029 to .081 mIoU and .061 to .134 PQ things. That puts the filtered cloud under plain lifted masks in PQ things on seven of eight pairs. **It is not free of flying points:** 4.5 to 9.9 % remain on ScanNet++, 14 to 32 % on Hypersim.
+- **Better geometry gives better objects on ScanNet++ only, by a little.** Over Déjà View, EB-ResDBA adds .015 +- .003 PQ things and LoopMap .015 +- .005; on Hypersim .001 and .000. EB-ResDBA adds .005 or less to LoopMap's PQ things and mIoU and harms its geometry on ScanNet++ (1.23 -> 1.35 cm, below).
+- **Checks.** PanSt3R's and E152n's label rows and all unfiltered clouds repeat E158i's in all 31 rooms: labels exactly, Chamfer within 1e-5 cm. Against E158i's older pipeline, which filtered first, PQ things rises by .012 to .024 on ScanNet++ and by .005 to .035 on Hypersim.
+- **Time.** Points, votes, energy and joins take 7 s (median, ScanNet++) and 14 to 16 s (Hypersim), up to 64 s where most points stay undecided; the filter 5 to 7 s.
+
+**Expectations checked.** Right: *full* above E152n on all pairs and scores, at or above E158i's labels, PanSt3R's lead on ScanNet++ and its loss on Hypersim, F@2cm within 1 point under the filter. Wrong: the filter's price in mIoU, planned as .01 to .03, is up to .081, and it drops up to 20 % of the pixels, not 15.
+
+**Figures** (looked at; `e158_surface_figures.py`): `e158i_val_rgb_teaser.webp`, `e158i_val_panoptic_teaser.webp`, `e158i_val_summary_plots.webp`, drawn from this run. The names keep E158i's room choice. The filter clears the bed post but also deletes the bed's curved headboard, and leaves some points in the air. In room 7831862f02 SAM 3 finds the floor almost nowhere (1 % right in E152n); ours gets 36 % right and calls most of the rest *wall*.
+
+## E158l: what the filter costs the labels under four rules of scoring -> most of its price is the pixel rule, but most dropped points were good ones (#158, 23.12.)
+**Why.** The filtered cloud looks cleaner and scores worse. The scorer compares label i with the truth at pixel i and never asks where point i lies (`labeled.py` says so), so a dropped pixel is a miss even if its point hung in the air. E152m met the same effect: pruning rim pixels cost .027 PQ things. And E158i's filtered scores were higher than E158k's (room ai_031_004: mIoU .433, PQ things .285 against .367, .168; 7831862f02: .172, .130 against .152, .075). The reason is the rule: E158i gave every dropped pixel the label of the surviving point drawn there, so it scored a completed label image, not the filtered cloud.
+
+**Setting.** `e158l_protocols.py`, dev only (5 ScanNet++ and 3 Hypersim rooms, 4 geometries), frozen config, nothing chosen, $0.00 API, 17 min. One Sim(3) from all pixels. The rules, each for the full and the filtered cloud:
+- *pixel*: the tables' rule, a dropped pixel is unlabelled.
+- *lookup*: a dropped pixel takes the label of the nearest kept point (E158i's idea).
+- *surface*: every true point takes the label of the nearest predicted point within 5 cm, else none.
+- *strict*: a pixel is right only if its point also lies within 5 cm of the true surface, else a miss and a false positive.
+
+**Predictions, written before the run.** Under half of the dropped pixels are more than 5 cm off; *surface* closes at least half of the filter's PQ-things gap; *strict* leaves the filtered cloud below the full one; ours stays above lifted masks under both. Refuted if ours is at or below lifted masks on a dataset mean of *surface* or *strict*. **All hold.**
+
+mIoU / PQ things / class-agnostic PQ things, means over rooms and geometries:
+
+| | pixel | lookup | surface | strict |
+|---|---|---|---|---|
+| **ScanNet++ dev:** lifted, full | .408 / .405 / .493 | = | .415 / .393 / .482 | .388 / .379 / .459 |
+| lifted, filtered | .374 / .334 / .405 | .401 / .400 / .486 | .427 / .388 / .483 | .361 / .315 / .383 |
+| ours, full | .461 / .454 / .587 | = | .475 / .469 / .617 | .445 / .423 / .546 |
+| ours, filtered | .415 / .376 / .487 | .459 / .450 / .582 | .476 / .455 / .604 | .406 / .355 / .460 |
+| PanSt3R v2, far points cut | .499 / .447 / .488 | = | .460 / .401 / .446 | .404 / .322 / .323 |
+| **Hypersim dev:** lifted, full | .431 / .252 / .376 | = | .395 / .215 / .326 | .337 / .151 / .238 |
+| lifted, filtered | .379 / .185 / .281 | .410 / .244 / .368 | .393 / .208 / .318 | .308 / .111 / .186 |
+| ours, full | .443 / .282 / .437 | = | .426 / .260 / .412 | .342 / .172 / .290 |
+| ours, filtered | .392 / .213 / .336 | .440 / .279 / .433 | .415 / .245 / .393 | .314 / .132 / .227 |
+
+- **The gain over lifted masks does not hang on the rule.** PQ things, ours minus lifted, full clouds, mean +- standard error over rooms: ScanNet++ +.048 +- .023 *pixel*, +.076 +- .026 *surface*, +.044 +- .022 *strict*; Hypersim +.030 +- .012, +.045 +- .012, +.021 +- .006. mIoU agrees except on Hypersim under *strict*, a tie (+.005 +- .017).
+- **Four fifths of the filter's price is the rule.** Under *surface* it costs .014 and .015 PQ things instead of .078 and .069, and the filtered cloud beats the *full* lifted masks (+.063 +- .023 and +.030 +- .007), which it does not under *pixel*. With the same filter on both, ours leads under every rule.
+- **But the filter does not mostly remove points in the air.** It drops 9 % of the pixels. Of those, 9 % (ScanNet++) and 30 % (Hypersim) lie more than 5 cm from the true surface, and 34 % and 56 % more than 2 cm, against 11 % and 37 % of the kept ones. So it is selective, catches 58 % and 37 % of all points beyond 5 cm, and pays with good points at rims and thin things. That is why *strict*, which rewards removing a bad point, still puts the filtered cloud .068 and .041 PQ things below the full one.
+- **The pixel rule favours PanSt3R v2,** whose labels are better than its points. On ScanNet++ dev its PQ things falls from .447 to .322 under *strict*, ours from .454 to .423, and its mIoU lead of .038 turns into a deficit of .041. Five rooms, standard error .07, so this is a hint and not a result.
+- **Rules that ask for the point see geometry.** Ours on ScanNet++ dev under *strict*: PQ things .389 on Déjà View, .422 with EB-ResDBA, .440 on LoopMap.
+- **Pooled mIoU,** as E134a and E144a report it (dev, *pixel*): ScanNet++ lifted .388 to .396, ours .410 to .419, PanSt3R .508 (E144a's number exactly), the naming probe .402 (E136d); Hypersim lifted .372 to .374, ours .375 to .386, the probe .465 (E136a).
+- **Checks.** Under *pixel* the lifted rows repeat E158k's stored dev scores exactly and ours within .0003, except in 2 of 32 pairs (.006 and .016 in one score). That is the GPU solve, which is not bitwise reproducible: three runs of the worse pair, the bedroom on Déjà View + EB-ResDBA, give 41, 40 and 40 objects and class-agnostic PQ .403, .387 and .387, with at most .3 % of the pixels changed. "Beyond 5 cm" is measured after one Sim(3), so it also counts surfaces that drifted, not only flying points.
+- **Decision.** The tables keep the pixel rule, which is the team's, and say what it does to the filtered rows. A 3D-aware column on val would change the evaluation and read val again, so it is left to the team.
+
+**Figure** (looked at): `e158l_protocols.webp`, PQ of things under three rules.
+
+## E159: surface labels v0.2, linear in the views (pre-registration, 23.12.)
+**About this entry.** Commit ids below, `39e66ff` aside, are those of the local branch `peter/e159-linear-panoptic-v02`, where everything up to the predictions was committed before the first v0.2 score (`a916a9f`) and the method before val was read (`02a921b`).
+
+**Question.** E158's surface labels (v0.1, `39e66ff`) are the best training-free labels here, but slow: SAM 3 takes most of the time, the energy up to a minute in some rooms, neither scales past 20 to 40 views, and the GPU solve is not repeatable. #128 cut ResDBA from 58 to 8.5 s by leaving out what the result did not need. Does the same hold for the labels?
+
+**Splits.** Profiling, design, ablation and every constant on dev: 5 ScanNet++ and 3 Hypersim rooms. The scaling room `ai_010_007` is one of the three. Val (20 + 11 rooms) is read once, by the frozen version, and only if every dev yardstick below holds. `test` is not read. Neither val split is blind (E158k lists who read them), and E158's constants stay as they are.
+
+### E159a: where v0.1 spends its time (RTX 3080, weights loaded, no scores involved)
+`e159_bench.py` at `src` of 39e66ff. Stages in one room per dataset, warm; label parts in all 8 dev rooms on Déjà View; label times are medians of 3.
+
+| stage, one room, 20 views (s) | ScanNet++ cold | warm | Hypersim cold | warm | peak GB |
+|---|---|---|---|---|---|
+| Déjà View | 1.00 | 1.01 | 1.58 | 1.20 | 5.3 |
+| SAM 3 | 38.54 | 38.55 | 16.48 | 16.54 | 3.4 |
+| linking | 0.52 | 0.53 | 0.59 | 0.55 | 2.8 |
+| labels, points and normals included | 3.75 | 3.76 | 7.92 | 7.88 | 4.9 |
+| **total** | **43.8** | **43.8** | **26.6** | **26.2** | |
+
+| part of SAM 3 (s) | ScanNet++, 100 prompts | Hypersim, 37 |
+|---|---|---|
+| image encoder | 3.18 | 3.17 |
+| text encoder | 0.71 | 0.26 |
+| fusion encoder | 12.38 | 4.59 |
+| box decoder | 9.23 | 3.55 |
+| mask decoder | 12.33 | 4.60 |
+| resize | 0.08 | 0.09 |
+
+| part of the labels, 8 dev rooms on Déjà View (s) | median | largest |
+|---|---|---|
+| observe | 0.49 | 0.53 |
+| votes | 0.12 | 0.14 |
+| unmasked | 0.02 | 0.02 |
+| graph_of | 1.01 | 1.16 |
+| settled | 0.62 | 1.22 |
+| groups | 0.03 | 0.04 |
+| potts | 3.91 | 13.73 |
+| objects_at | 0.05 | 0.16 |
+
+| dev room | Déjà View: link | label | LoopMap: link | label | peak GB |
+|---|---|---|---|---|---|
+| 5942004064 | 0.51 | 6.39 | 0.51 | 6.07 | 2.7 |
+| 5ee7c22ba0 | 0.51 | 3.50 | 0.51 | 3.53 | 2.5 |
+| 7b6477cb95 | 0.51 | 17.35 | 0.52 | 16.60 | 2.6 |
+| 825d228aec | 0.51 | 3.00 | 0.52 | 3.12 | 2.4 |
+| a24f64f7fb | 0.51 | 14.95 | 0.50 | 17.49 | 2.5 |
+| ai_006_007_cam_00 | 0.55 | 8.05 | 0.55 | 11.64 | 2.7 |
+| ai_010_007_cam_00 | 0.64 | 4.15 | 0.62 | 5.27 | 2.7 |
+| ai_044_001_cam_00 | 0.63 | 11.12 | 0.62 | 14.36 | 2.7 |
+
+| views of `ai_010_007`, one run (s) | Déjà View | SAM 3 | linking | labels | total | peak GB of a finished stage |
+|---|---|---|---|---|---|---|
+| 10 | 0.5 | 8.4 | 0.24 | 2.2 | 11.3 | 3.7 |
+| 20 | 1.1 | 16.6 | 0.63 | 4.0 | 22.3 | 4.9 |
+| 40 | 2.9 | 32.9 | 1.92 | **out of memory** | 37.7 before labels | 4.2 |
+| 60 | 5.3 | 49.2 | 3.81 | **out of memory** | 58.4 before labels | 4.6 |
+| 80 | 8.4 | 65.6 | 6.41 | **out of memory** | 80.4 before labels | 5.3 |
+| 100 | 12.1 | 82.0 | 9.74 | **out of memory** | 103.9 before labels | 6.0 |
+
+**What the profile says.**
+- **SAM 3 is 88 % of a ScanNet++ room and 63 % of a Hypersim one.** It runs its detector once per class name and view, 2000 and 740 times a room; the image encoder, once per view, is a twelfth of it. The mask decoder is a third, for prompts of which most have no detection.
+- **The labels' tail is the solver.** Chambolle-Pock on every pixel takes .2 to 13.7 s with the room, everything else 2.1 to 3.4 s. The pixel graph (a k-d tree over all points on the CPU) is the next largest part, 1.0 s.
+- **v0.1 stops between 20 and 40 views.** At 40 views the label stage runs out of memory. Its unknowns, neighbours and dual are per pixel of every view, though 40 views of a room show the same surface as 20.
+- **Linking compares every pair of views:** .24, .63, 1.9 s at 10, 20, 40 views, exponent 1.4 to 1.6.
+- **The clock.** The README's v0.1 totals (52 and 38 s on Déjà View) are medians over val rooms, SAM 3's time read from E152n's logs. Here, in one warm process, the dev room of each dataset takes 43.8 and 26.2 s. v0.2 is compared with these, not with the larger numbers.
+
+### Designs to be tried, in this order
+1. **SAM 3 without the work that no detection needs** (*S1*). The mask decoder runs for every prompt, but only prompts with a detection over the threshold use its output; the first self-attention of the fusion encoder sees only the image, so one copy serves all prompts. Both are exact up to bf16 rounding. The text embeddings of a vocabulary are kept between scenes.
+2. **A cheap look before the full one** (*S2*), if S1 is not enough. The same detector on 2 x 2 pooled tokens says which prompts can be absent from a view; only the others run at full size. Lossy, so it needs the label gate.
+3. **Knots** (*K*). The pixels of all views that share a voxel of side s and face the same way become one unknown. The energy is v0.1's, restricted to labels that are constant on a knot: data terms are summed over a knot's pixels, and an edge between two knots weighs what the pixel graph's edges between them weigh in sum. The number of knots is bounded by the surface, not by the views, as ResDBA v0.2's 16 px knots were. Votes: each knot is projected into each view, V x M instead of V x V x HW. Side s in {1.5, 2, 3} h.
+   What an edge between two knots weighs was measured before this entry, on random points of a plane without any label: the pixel graph's edges across a straight line cost b sqrt(density) with b = 2.96, 2.83 and 2.48 for s = 1.5, 2 and 3 h, at 1 to 20 points per h^2, with noise of 0 and 1 h.
+4. **Fewer labels per piece.** In a connected piece of undecided knots only labels that some vote or some settled neighbour favours can win: moving another label's mass to *nothing* never costs anything. This leaves the minimizer as it is.
+5. **Pixels at the border** (*F*), if knots blur masks: a pixel next to a knot with another label takes the label of least energy given its own votes and the knots around it.
+6. **Keyframes** (*C*). SAM 3 sees only the views that greedily cover the most knots; a view that was not asked says nothing, neither for nor against. A curve over 6, 8, 10, 14 and 20 views. The default only if it passes the quality gate on both datasets; otherwise an option.
+7. **Linking over the covisibility graph** (*G*): each view is linked to its k most covisible views and along a maximum spanning tree. With k >= 19 nothing changes at 20 views.
+8. **Order-free sums.** v0.1's jitter comes from floating-point `index_add_` on the GPU, whose order changes from run to run. Sums are taken in fixed point or over a fixed neighbour list.
+
+### Yardsticks
+Reference: the mean of three v0.1 runs a room (its own jitter is part of the comparison).
+
+| v0.1 on dev, mean of 3 runs | mIoU | PQ | PQ things | CA-PQ | floor right | largest difference between two runs of a room |
+|---|---|---|---|---|---|---|
+| ScanNet++ (5), Déjà View | .4552 | .5033 | .4465 | .5740 | .9673 | .0064 |
+| ScanNet++ (5), LoopMap | .4624 | .5094 | .4533 | .5882 | .9755 | .0002 |
+| Hypersim (3), Déjà View | .4412 | .4020 | .2759 | .4186 | .9812 | .0001 |
+| Hypersim (3), LoopMap | .4433 | .4067 | .2834 | .4555 | .9862 | .0005 |
+
+| | yardstick | refuted if |
+|---|---|---|
+| Q | mIoU, PQ things, CA-PQ and floor right within -.003 of v0.1, on both datasets, on Déjà View and on LoopMap: 16 means | one of the 16 falls by more than .003 |
+| L | linking and labels at least 4 x faster than v0.1 in the median room, at most 3 s in every dev room | either fails |
+| E | Déjà View to labels at 20 views in at most 30 s on ScanNet++ (100 prompts) and on Hypersim (37), wanted: 20 | over 30 s |
+| S | 10 to 100 views of `ai_010_007` below 8.5 GB, exponent of time over views at most 1.25 | either fails |
+| D | three runs of the label stage give the same labels, bit for bit; at most .0001 in any score | any difference over .0001 |
+
+A setting that passes Q and is faster wins over one that scores higher: v0.2 is about time, and dev has 8 rooms. Gains over v0.1 on dev are not evidence. If none passes Q, val is not read and the best trade-off is reported as such.
+
+**Predictions.** S1 brings SAM 3 to 20 to 25 s on ScanNet++ and 10 to 12 on Hypersim. Knots of 2 h bring the label stage under 1 s at 20 views and grow by less than half in number from 20 to 100 views. They cost under .003 without the border step in floor right and mIoU, but may cost more in PQ things, where borders of small objects count. Keyframes pass Q at 14 of 20 views on Hypersim at best and fail it at 10. The scaling exponent from 20 to 100 views is 1.0 to 1.1 without the backbone (Déjà View's own is 1.47).
+
+### E159b: SAM 3 without idle work, and knots with a band (result, 23.12., dev only)
+**SAM 3** (S1). Ids and scores of the room compared (bedroom, 20 views) equal v0.1's code to the last bit; 24.3 and 23.7 s cold and warm on ScanNet++ instead of 38.5, 12.0 and 11.8 on Hypersim instead of 16.5. Only 9 to 36 % of ScanNet++'s prompts have a mask in a view (median 20) and 16 to 51 % of Hypersim's (median 32). A third step was not foreseen: the box decoder spent 43 % of its time on a position bias that it adds in one memory order and copies into another; `box_bias` halves that, .15 s a view. Batches of 8 prompts save a tenth more but change .3 % of the pixels by rounding, so they stay at 4. S2 (a look at pooled tokens first) was the fallback if S1 missed yardstick E; it did not.
+
+**Labels.** Knots alone fail. Mean over rooms minus v0.1, mIoU / PQ things / CA-PQ (yardstick: none under -.003):
+
+| | ScanNet++, Déjà View | ScanNet++, LoopMap | Hypersim, Déjà View | Hypersim, LoopMap |
+|---|---|---|---|---|
+| v0.1's labels rounded to 2 h knots | -.002 / -.002 / -.003 | -.002 / -.003 / -.003 | -.001 / -.001 / -.002 | -.002 / -.002 / -.005 |
+| 2 h knots alone | **-.003** / **-.020** / -.003 | **-.005** / **-.014** / .000 | **-.004** / +.006 / +.025 | -.002 / +.004 / +.005 |
+| + band, 3 h | -.001 / +.001 / +.014 | .000 / +.002 / +.013 | -.002 / +.008 / +.031 | **-.006** / .000 / +.010 |
+| + band, 2 h | -.001 / +.001 / +.014 | +.002 / +.004 / +.015 | .000 / +.007 / +.023 | **-.006** / +.001 / +.009 |
+| **+ band, 1.5 h (v0.2)** | .000 / +.001 / +.015 | +.002 / +.005 / +.017 | +.001 / +.007 / +.025 | -.003 / +.001 / +.008 |
+
+- **Why knots alone fail.** Not for their votes or edges: with v0.1's own ones summed over the knots, a cup, a power strip and a stapler vanish all the same. Both versions agree on the classes. But a small object's border on blocky knots is 1.5 to 2 times as long, so the join rule gives it to the table it stands on.
+- **The band** (F, now as in Lombaert et al. 2005) solves the pixels of knots that touch another label again, on v0.1's pixel graph, all others fixed: 8 % of the pixels.
+- **Side.** 1.5 h passes all 16 means of yardstick Q, 2 and 3 h miss Hypersim's mIoU on LoopMap. The three differ by .003 and less, on 3 rooms, so this is the rule written down before and not evidence that 1.5 h is better. The closest call is that mean, at -.0028.
+- **A defect in v0.1.** It picks each point's best candidate by writing sorted votes to repeated indices, `z[at[order]] = label[order]`. On a GPU the last write is not the last vote: of the points with several candidates, 18 to 46 % got one that was not their best (3 rooms looked at), and a different one in the next run. This is one source of its jitter. The wrong picks also lengthened borders between two masks of the same object and so helped to join them, which is where v0.2 now loses on `ai_044_001` (sofa and its pillows, CA-PQ -.024 and -.036) and gains elsewhere (`ai_010_007` +.092 and +.045, `5ee7c22ba0` +.065). v0.2 takes the best one.
+- **Tried because of it, and dropped.** Masks that share voters count as touching: -.031 mIoU on ScanNet++, Déjà View. The join weight a_d at .25, .2 and .15 instead of .3: Hypersim passes, ScanNet++ on Déjà View falls by .010, .005 and .005. E158's constants stay.
+- **Solver.** `possible` proves per knot which labels cannot win and leaves about 2 of 40 to 60; the energy then takes at most .75 s instead of 13.7. A gap of 1e-4 instead of 1e-3 changes no mean by more than .001 and doubles the longest time.
+- **Rows without any vote** (below 2 % of the undecided knots at 20 views, two rooms) are left out of the energy and take their neighbours' label. With 6 of 20 views asked they are up to 361,000 knots, and solving for them took 12 and 16 s in two rooms.
+
+**Yardsticks on dev.** Q passes (16 of 16, by .0002 at the closest). L passes: linking and labels take 1.76 s in the median room instead of 7.75 (4.4 x; per room 2.6 to 10 x), 2.1 s at most instead of 18.0; the labels alone are 7 x faster. E passes: from images to labels 26.1 s warm and 26.7 cold on ScanNet++ (43.8), 14.9 and 15.6 on Hypersim (26.2); the wanted 20 s are not reached on ScanNet++. D passes: three runs of 16 room-geometry pairs agree in every stored array.
+
+### E159c: SAM 3 on keyframes only (result, 23.12., dev only)
+`best_views` picks the views that add most surface, seen head-on, weighted by pixels (greedy, submodular). The rest keep their points and have no vote. Against v0.1 with all 20 views, mIoU / PQ things / CA-PQ, means over rooms; *even* takes views at equal steps along the path; s: images to labels for one ScanNet++ room, warm, choosing the views included:
+
+| views SAM 3 sees | s | ScanNet++, Déjà View | *even* | ScanNet++, LoopMap | *even* | Hypersim, Déjà View | *even* | Hypersim, LoopMap | *even* |
+|---|---|---|---|---|---|---|---|---|---|
+| 6 | 9.6 | -.044 / -.063 / -.072 | -.092 / -.159 / -.131 | -.030 / -.033 / -.039 | -.071 / -.116 / -.083 | -.013 / +.010 / +.005 | -.065 / -.031 / -.029 | +.002 / +.017 / -.025 | -.052 / -.024 / -.061 |
+| 8 | 12.1 | -.030 / -.067 / -.075 | -.040 / -.078 / -.068 | -.030 / -.036 / -.022 | -.039 / -.065 / -.038 | +.011 / +.039 / +.011 | -.043 / -.019 / +.009 | -.016 / -.001 / -.010 | -.045 / -.008 / -.011 |
+| 10 | 14.5 | -.009 / -.050 / -.056 | -.021 / -.049 / -.036 | -.025 / -.020 / -.006 | -.012 / -.019 / -.002 | +.028 / +.049 / +.023 | -.022 / -.010 / +.025 | +.026 / +.041 / -.007 | -.010 / +.001 / -.010 |
+| 14 | 19.2 | -.015 / -.021 / -.019 | -.027 / -.035 / -.008 | -.023 / -.030 / -.001 | -.012 / -.017 / +.009 | -.009 / +.001 / +.023 | +.017 / +.038 / +.021 | -.003 / -.002 / +.003 | +.018 / +.030 / -.007 |
+| 20 (v0.2) | 26.1 | .000 / +.001 / +.015 | | +.002 / +.005 / +.017 | | +.001 / +.007 / +.025 | | -.003 / +.001 / +.008 | |
+
+- **No budget keeps v0.1's scores on both datasets,** so all views stay the default and `--keyframes` and `--coverage` are options. Every view that SAM 3 skips costs on ScanNet++: with 100 names and small objects, a second look finds what the first missed.
+- **Coverage beats even steps at 6 and 8 views,** in 23 of 24 means. From 10 on it does not (10 of 24): the surface is covered by then, and what counts is another look at it, which `best_views` does not value.
+- **Hypersim's gains with 10 views are not real evidence.** Three rooms, standard error .03 to .05, and one room carries them.
+
+### E159d: 10 to 100 views, and the freeze (result, 23.12., dev only)
+`e159_bench.py scale v02 3` at `596c728`, living room `ai_010_007`, 37 prompts, Déjà View; median of 3 runs in one process, nothing kept between runs but the weights, which stay on the card and count in the peak. The three runs of a count differ by .1 s at most and in no label.
+
+| views | Déjà View | SAM 3 | linking | labels | **total s** | **peak GB** | v0.1 total s (one run) | v0.1 peak GB |
+|---|---|---|---|---|---|---|---|---|
+| 10 | 0.5 | 5.8 | 0.23 | 0.43 | **7.0** | 3.7 | 11.4 | 3.7 |
+| 20 | 1.1 | 11.7 | 0.63 | 0.77 | **14.2** | 3.9 | 22.3 | 4.9 |
+| 40 | 2.9 | 23.2 | 1.48 | 1.49 | **29.1** | 4.9 | out of memory after 37.7 | > 10 |
+| 60 | 5.3 | 35.0 | 2.21 | 2.36 | **44.8** | 5.8 | out of memory after 58.4 | > 10 |
+| 80 | 8.4 | 46.6 | 3.07 | 3.43 | **61.5** | 6.8 | out of memory after 80.4 | > 10 |
+| 100 | 12.1 | 58.3 | 3.85 | 4.64 | **78.9** | 7.7 | out of memory after 103.9 | > 10 |
+| exponent, all counts | 1.39 | 1.00 | 1.22 | 1.02 | **1.05** | | | |
+| from 20 views on | 1.48 | 1.00 | 1.12 | 1.11 | 1.06 | | | |
+
+- **S passes:** exponent 1.05, 7.7 GB. The largest superlinear part is Déjà View itself.
+- **The first attempt would not have:** at 100 views the labels held 6.4 GB on top of 2.3 GB of weights. Two copies of whole tables were the reason; read in parts they hold 5.4 GB, with the same labels in all dev rooms.
+- **A prediction was wrong: the knots are not constant.** 1.91 M pixels give .74 M knots at 10 views, 19.05 M give 2.07 M at 100. From 20 to 100 views they double (1.07 to 2.07 M), where "less than half" was expected: the path sees new parts of the room, and probably the surfaces that Déjà View gives one wall in different views do not coincide within 1.5 footprints (not measured apart). Votes grow faster than the views, 10 to 77 M pairs of a knot and a view that sees it. So the label stage is *nearly* linear up to 100 views (4.6 s of 79) and not constant.
+- **v0.1's exponent was no worse where it ran** (.98 from 10 to 20 views). What v0.2 changes is that 40 and more views fit, and the linking (1.42).
+
+**Figure** `experiments/figures/e159_v02_scaling_pareto.webp` (looked at; `e159_figure.py`). Left: v0.1 stops at 40 views, v0.2 stays under 8 GB up to 100. Right: fewer views for SAM 3 buy seconds at a steep price; PanSt3R v2 needs half of v0.2's time for the same PQ of things on its training domain, and is .10 behind when class names do not count. The vertical axes on the right do not start at zero.
+
+**Frozen.** Q, L, E, S and D hold on dev. v0.2 is `02a921b`: all views, knots of 1.5 h, E158's constants. Val is read next, once, on Déjà View, Déjà View + EB, LoopMap and LoopMap + EB, with E152's masks and E158's geometry as v0.1 was. The yardstick is Q's: mIoU, PQ things, CA-PQ and floor right within -.003 of v0.1's E158k values. Whatever comes out is reported, and nothing is changed after.
+
+### E159e: val, read once -> 15 of the 16 means hold, floor right on Déjà View does not; the slow rooms got 4 to 9 x faster, not fast (result, 23.12.)
+Run at `02a921b` with a clean tree, three repeats a room and geometry, scored by E158's scorer; nothing changed after. E152's masks and E158's cached geometry, as for v0.1. $0.00 API, test not read. Before it, both versions' SAM 3 code was run on all 8 dev rooms: 7858 masks, every pixel, class and score equal, so the cached masks stand for either.
+
+Means over rooms. v0.1 is E158k's one run. s: median seconds a room, with the backbone's (and EB-ResDBA's) time from E158's logs, SAM 3's as timed in one dev room (23.8 and 11.9 s, v0.1: its logs), linking and labels from this run.
+
+| | geometry | version | mIoU | PQ | PQ things | CA-PQ | floor right | floor empty | s | linking + labels, median / largest (s) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **ScanNet++ val (20)** | | PanSt3R v2 | .3829 | .3744 | .3066 | .4125 | .9467 | .0153 | 13 | |
+| | Déjà View | E152n | .2830 | .2858 | .2323 | .3597 | .7400 | .2219 | 63 | |
+| | | v0.1 | .3066 | .3358 | .2716 | .4586 | .9165 | .0132 | 52 | 10.8 / 66.7 |
+| | | **v0.2** | .3074 | .3371 | .2730 | .4561 | **.9119** | .0154 | 27 | 1.9 / 9.9 |
+| | Déjà View + EB | v0.1 | .3108 | .3482 | .2866 | .4836 | .9097 | .0176 | 61 | 12.3 / 64.8 |
+| | | v0.2 | .3104 | .3501 | .2888 | .4849 | .9093 | .0144 | 35 | 1.9 / 7.2 |
+| | LoopMap | E152n | .2824 | .2910 | .2401 | .3811 | .7401 | .2215 | 83 | |
+| | | v0.1 | .3111 | .3456 | .2862 | .4913 | .9121 | .0166 | 74 | 11.7 / 59.9 |
+| | | v0.2 | .3121 | .3510 | .2899 | .4960 | .9192 | .0117 | 48 | 1.7 / 6.5 |
+| | LoopMap + EB | v0.1 | .3142 | .3502 | .2911 | .4963 | .9125 | .0165 | 82 | 11.7 / 58.6 |
+| | | v0.2 | .3139 | .3533 | .2925 | .4973 | .9185 | .0115 | 56 | 1.8 / 6.6 |
+| **Hypersim val (11)** | | PanSt3R v2 | .3630 | .3200 | .2297 | .3067 | .9522 | .0276 | 14 | |
+| | Déjà View | E152n | .3856 | .3388 | .2563 | .3291 | .8993 | .0907 | 40 | |
+| | | v0.1 | .4198 | .3974 | .3192 | .4104 | .9715 | .0070 | 38 | 20.1 / 67.1 |
+| | | v0.2 | .4226 | .3972 | .3191 | .4181 | .9690 | .0098 | 16 | 2.8 / 18.0 |
+| | Déjà View + EB | v0.1 | .4192 | .3996 | .3206 | .4148 | .9738 | .0065 | 45 | 19.1 / 65.2 |
+| | | v0.2 | .4195 | .4062 | .3261 | .4320 | .9712 | .0097 | 25 | 3.1 / 16.4 |
+| | LoopMap | E152n | .3856 | .3407 | .2563 | .3362 | .8987 | .0913 | 65 | |
+| | | v0.1 | .4244 | .3975 | .3187 | .4264 | .9808 | .0045 | 65 | 21.2 / 66.3 |
+| | | v0.2 | .4264 | .3976 | .3179 | .4361 | .9790 | .0065 | 42 | 3.0 / 15.1 |
+| | LoopMap + EB | v0.1 | .4246 | .3996 | .3218 | .4381 | .9759 | .0053 | 73 | 20.5 / 64.4 |
+| | | v0.2 | .4255 | .4006 | .3232 | .4469 | .9737 | .0079 | 50 | 3.2 / 14.2 |
+
+- **Yardstick Q fails on val by one mean of 16:** floor right on ScanNet++, Déjà View, -.0046 (standard error .0049). One room carries it, `f3d64c30f8`, .762 to .675; without it the mean is -.0003. The 16 means on the refined geometries, no part of the yardstick, are all within -.003.
+- **The floor loses a little everywhere.** It is lower in 17 to 19 of 20 rooms on ScanNet++ and in all 10 of Hypersim's that have one, by .001 to .003 in the median, and more of it stays blank. Where the mean rises (LoopMap), one room with a badly covered floor does it. Dev showed the same sign (-.0007 to -.0017).
+- **mIoU, PQ things and CA-PQ are v0.1's:** 24 means between -.0025 and +.0172, none further than two standard errors from zero. This is parity and not a gain.
+- **Repeatable:** 124 rooms and geometries, three runs each, equal in every stored array.
+- **The slow rooms are still slow.** Dev's slowest room took 2.1 s for linking and labels, val's takes 18.0. On ScanNet++ 17 of 80 pairs of a room and a geometry take over 3 s, on Hypersim 23 of 44. So "at most 3 s", which yardstick L asked for on dev, does not hold on val; the median room is 5 to 7 x faster than v0.1 and the slowest 4 to 9 x. Dev holds no room of the kind: it was too easy to find this. Where the time goes in these rooms was not looked into, since val is not for that.
+
+### E159f: how many pixels of things become floor or wall -> 4 % of the scored ones on ScanNet++, not 22 % (correction, 25.12.)
+The README said that on ScanNet++ dev 22 % of the true things' pixels end as floor, wall or ceiling. That counts every annotated object, also those outside the benchmark's classes, which all our scores treat as void. Recounted on v0.2's stored dev labels (`runs/e159/v02/labels`, first of three equal runs), on pixels with true depth; a thing is any true instance not named wall, floor or ceiling, and *scored* if its class is evaluated. Shares per room, then the mean over rooms, Déjà View / LoopMap; in brackets the range over rooms and both geometries:
+
+| | all true things | scored things | unscored things | unscored among true things |
+|---|---|---|---|---|
+| ScanNet++ dev (5) | 22.6 / 22.7 % (4 to 47) | **3.9 / 3.5 %** (2.1 to 6.7) | 41.9 / 41.7 % | 42 % (8 to 66) |
+| Hypersim dev (3) | 8.1 / 8.5 % (5 to 11) | **8.1 / 8.5 %** (5.0 to 10.9) | too few pixels | < .1 % |
+
+So the 22 % was counted right but reads as a loss in our scores, which it is not. The README now gives both. No label and no score changes.
+
+## E161: does a mixture-density depth head make the point filter unnecessary? MDA in place of the backbone, plan (issue #162, 25.12.)
+**Question.** `--filter-visible` drops 6 to 13 % of the pixels on ScanNet++ dev, thin things first, and costs .06 to .10 PQ things. MDA (Bian, Xu, Gao, ICLR 2027, arXiv 2606.02552, Apache-2.0) predicts K = 4 depths per pixel and returns the mixture's mode, so an edge pixel should take one of the two surfaces instead of a depth between them. If that holds, all pixels can stay. Nothing is trained; dev only, val and test are not read; $0.00 API, one RTX 3080.
+
+**Setting.** `experiments/scripts/e161_mda.py`: `DA3_MOG_Sky_normalL.ckpt` (sha256 25e66ca5...) with the code at 69334f6, on the 20 views at 504 px every arm gets (a grid of its 14 px patches, no resampling), every pixel kept, sky not cut. Masks, linking, labels v0.2 and scorers are the baselines' own, and all baselines are scored again by the same code; LoopMap's v0.2 scores come out as E159b's.
+
+**This is not a zero-shot test.** Issue #162 calls ScanNet++ zero-shot for MDA. MDA's own nine training sets are synthetic (Hypersim among them), but its backbone DA3 trained on 230 ScanNet++ scenes (DA3, Table 1). DA3 keeps training and test scenes apart and our dev rooms are of the official validation split, so the rooms are probably unseen, but the dataset is not. The baselines are in the same position.
+
+**Seen before this plan: the bedroom `ai_006_007` (Hypersim, in MDA's training mix).** 20 views take 2.2 s and 6.7 GB on MDA's fast path. On the released path the network fits, its LBFGS mode search does not at 16 views a chunk; with 4 it takes 4.7 s and 8.1 GB, and no pixel's depth differs by 1 % from the fast path's.
+
+| bedroom, all pixels | Chamfer (cm) | F@2cm | AUC@3 | normals | flying | in the air at edges | mIoU | PQ things | CA-PQ |
+|---|---|---|---|---|---|---|---|---|---|
+| LoopMap + EB | 1.27 | 82.8 | .996 | 5.2 | 6.5 % | 12.6 % | .405 | .287 | .418 |
+| the same, filtered (91.7 % kept) | 1.29 | 82.3 | .996 | 4.3 | 3.8 % | | .361 | .232 | .286 |
+| MDA | 1.44 | 78.2 | .763 | 5.2 | 15.5 % | 11.4 % | .386 | .262 | .352 |
+| MDA + EB | 1.10 | 89.2 | .998 | 6.0 | 8.7 % | 16.3 % | .412 | .274 | .392 |
+
+Looked at: MDA keeps the headboard that the filter erases, but its views disagree (two lamps, a split door handle, doubled scrollwork). `flying` counts a surface that drifted 5 cm forward as flying, so a second number is needed that no camera enters. *In the air at edges*: at pixels whose 5 x 5 window of true depth steps by over 10 % and 20 cm, the share whose depth, after one median scale per view, lies between the nearest and the farthest true surface and over 5 cm from every one. EB-ResDBA repairs the cameras and makes the edges worse.
+
+**The issue's gate is too weak alone.** "Down to 2-4 %" is met by LoopMap with every pixel kept: 2.1 %. A switch to MDA has to beat LoopMap, not the band.
+
+Gates, means over the 5 ScanNet++ dev rooms, best of MDA's arms, every pixel kept:
+- **G1 (issue #162):** flying at most 4 %, and 20 views fit in 10 GB.
+- **G2 (labels, issue #162):** mIoU, PQ things and CA-PQ each within .01 of LoopMap's .465 / .458 / .605.
+- **G3 (worth switching):** flying below LoopMap's 2.09 % and edge pixels in the air below its 6.33 %, with Chamfer distance at most its .74 cm.
+
+**Refuted** if MDA misses G1 or G2. If it passes both and misses G3, it works and is no reason to switch. Go to val only if all three hold.
+
+**Arms, in this order.** MDA; MDA + EB; MDA's depth, one scale per view, in EB's cameras (repairs drift without touching an edge). Then, only if edges are still in the air, a mode selector without training, at first against its ceiling: the hypothesis of the four that is nearest to the truth. A selector stays only if it lowers `in the air` and `flying` in at least 4 of 5 rooms and costs no label score over .003.
+
+**Predictions.** MDA alone misses G1 by drift (AUC@3 under .95). In EB's cameras it passes G1 and G2. In the air at edges it lands between 4 and 6 %, so G3 hangs on LoopMap's Chamfer distance, which I expect it to miss.
+
+## E161: result -> refuted: MDA's cameras fail on ScanNet++'s wide lens, and in good cameras it still has 4 x LoopMap's flying points, 7 of 8 of them away from any edge (issue #162, 25.12.)
+Nothing trained, $0.00 API, val and test not read. Means over the 5 ScanNet++ dev rooms, 20 views, labels v0.2 on every row; s and GB are the backbone's alone (median, largest), + EB-ResDBA's 7.8 s where it runs, + 1.5 s for the selector. *Surface*: PQ things by E158l's rule, the nearest point within 5 cm of each true one.
+
+| | kept | Chamfer (cm) | F@2cm | AUC@3 | AUC@30 | normals | flying | in the air at edges | mIoU | PQ things | CA-PQ | floor right | PQ things, surface | s | GB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Déjà View | 100 % | 1.24 | 82.6 | .818 | .981 | 7.6 | 5.5 % | 14.4 % | .455 | .448 | .589 | .966 | .451 | 0.9 | 3.3 |
+| **LoopMap** | 100 % | .74 | 94.6 | .984 | .998 | 2.9 | **2.1 %** | **6.3 %** | .465 | .458 | .605 | .975 | .475 | 22.6 | 7.8 |
+| LoopMap, filtered | 94.1 % | .74 | 94.5 | .984 | .998 | 1.7 | 1.3 % | | .432 | .397 | .525 | .956 | .468 | | |
+| PanSt3R v2 | 100 % | 1.80 | 70.0 | .529 | .931 | 11.1 | 9.2 % | | .499 | .447 | .488 | .879 | .401 | 12.2 | |
+| **MDA** | 100 % | 4.51 | 32.9 | .150 | .764 | 6.4 | 30.9 % | 7.6 % | .360 | .118 | .184 | .952 | .078 | 1.9 | 6.2 |
+| MDA + EB | 100 % | 2.24 | 60.9 | .621 | .954 | 6.3 | 15.0 % | 8.3 % | .460 | .446 | .570 | .970 | .372 | | |
+| MDA's depth in EB's cameras | 100 % | 2.22 | 59.7 | .621 | .954 | 4.8 | 16.7 % | 7.6 % | .446 | .418 | .560 | .971 | .353 | | |
+| MDA's depth in LoopMap's cameras | 100 % | 1.50 | 76.4 | .984 | .998 | 4.8 | 8.5 % | 7.6 % | .449 | .442 | .577 | .972 | .422 | | |
+| the same, modes selected (both) | 100 % | 1.50 | 76.6 | .984 | .998 | 6.3 | 8.3 % | 7.4 % | .456 | .445 | .574 | .973 | .438 | | |
+
+**Gates.** G1 fails: it fits in 10 GB, but the best arm flies 8.3 % (bar 4). G2 fails: that arm is .009 / .013 / .031 under LoopMap in mIoU / PQ things / CA-PQ (bar .01 each; standard errors .009 / .010 / .025, so the label loss is within the rooms' spread and the geometry's is not). G3 fails on all three numbers; flying is higher than LoopMap's in 5 of 5 rooms (+6.2 points, standard error 2.0). **No val.**
+
+- **MDA's cameras break on these rooms.** Its focal length is 2 to 15 % short and rotations are off by up to 27 degrees; on the bedroom both are right (focal ratio 1.004). ScanNet++'s images span 109 to 124 degrees, Hypersim's 60, and the 109 degree office is the best of the five (AUC@3 .60, the others .01 to .05). The lens is the likely reason but was not isolated. It is not our adapter: the released path without its fast mode gives the same cameras, a middle view put first does not help.
+- **EB-ResDBA repairs drift, not this.** On the bedroom AUC@3 goes .763 -> .998 and F@2cm to 89.2, the best there; on ScanNet++ it stops at .621.
+- **An arm added after seeing this:** MDA's depth, one scale per view, in LoopMap's cameras. It was not in the plan. It is the kindest test of MDA's edges, and needs LoopMap to run anyway.
+- **Most of what flies is no edge.** There 7.5 of the 8.5 points of flying share lie away from any true depth step, 1.0 at one (LoopMap: 1.5 and 0.6). These are surfaces set some centimetres too near, which no choice between modes moves. By eye the spray around monitors and plants is thinner than LoopMap's, so the picture flatters MDA and the number does not.
+- **At edges MDA beats Déjà View by half and not LoopMap:** 7.6 % of edge pixels in the air against 14.4 and 6.3. My prediction of 4 to 6 % was wrong, as was the one that EB's cameras suffice.
+- **The mode is not the best of the four.** An oracle that takes the hypothesis nearest to any surface of the window leaves 4.1 %. The selector (`e161_mda_select.py`: density, agreement of the other views, like-coloured neighbours; w = 3 swept on the bedroom, where it took 11.4 to 10.1 %) gets a tenth of that way: 7.4 % (views alone 7.5, colour alone 7.7). It lowers both edge measures in 4 and 5 of 5 rooms and no label by over .003, so it passes its written rule, but by .2 points of flying, at +1.5 degrees of normals and, on the bedroom, flying 8.6 -> 12.1 %. That is no clear gain: dropped.
+- **The bed.** MDA keeps the curved end that the filter erases, and sprays points around it: flying 15.5 %, in LoopMap's cameras 8.6, against 6.5 for LoopMap + EB and 3.8 filtered.
+
+**Verdict.** Refuted as a drop-in at this setting (one checkpoint, 20 wide-angle views, 504 px); this says nothing about MDA on ordinary lenses. Stay on LoopMap. Its full cloud already meets the issue's 2-4 % on ScanNet++, and dropping `--filter-visible` there costs .8 points of flying and gains .06 PQ things. Phase 2 (a K = 2 head on LoopMap) was conditional on this step, so it does not follow. What remains for it is narrow: .6 points of flying at edges on ScanNet++, more on thin bars like the bed's (13 % of LoopMap's edge pixels in the air there). A cheap test before any training would be how much of the bed an oracle for LoopMap's edge pixels gives back.
+
+**Figure** (looked at, not in git): `runs/e161_mda/e161_mda_bedframe_and_scannet_dev.png` by `e161_mda_figures.py`.
+
+## E161b: LoopMap's interiors and cameras with MDA's edges, no training, plan (issue #162, 25.12.)
+**Question.** E161 refuted MDA as a backbone, yet in its picture the spray around monitors and plants is thinner than LoopMap's and the bed's scrollwork survives. LoopMap has the cameras and the surfaces, MDA perhaps the edges. Does a fusion have both, with every pixel kept? Same rooms, masks, labels v0.2 and scorers as E161; dev only, val and test not read; nothing trained or downloaded.
+
+**Arms** (`experiments/scripts/e161b_fusion.py`), all in LoopMap's cameras:
+- *Control, snapped by DAV2:* EB-ResDBA's edge snap without its bundle adjustment, prior Depth Anything V2 Large as shipped. A prior with one depth per pixel; if it does as well, the mixture is not the reason.
+- *A, snapped by MDA:* the same snap, MDA's mode as prior. Its donors are LoopMap's own pixels, so it cannot bring back a bar that LoopMap lost.
+- *B, spliced with MDA:* 1 px around the edges of either depth (3 x 3 log-depth range over .05, the snap's threshold), MDA's mode times exp(b), b the smooth log gap between both fitted on the pixels outside that band. LoopMap is untouched elsewhere.
+- *Oracle:* B with the true depth in MDA's place. Not a method: it says what perfect edges are worth in LoopMap's cameras.
+
+**New numbers.** *Edge flying*: the flying share among the points within 3 px of a jump of the true depth (3 x 3 window over 10 % and 20 cm, holes ignored). *Edge found*: true points of that band with a point within 2 cm; without it, a method that loses the bars looks clean.
+
+**Seen before this plan: the bedroom**, on which B's settings were swept (sigma 2, 4, 8; 1 or 2 px; mode, or the component nearest to LoopMap). The sweep moves edge flying by 2 points in all. On ScanNet++ no fusion was scored.
+
+| bedroom, all pixels | Chamfer (cm) | F@2cm | normals | flying | edge flying | edge found | in the air at edges |
+|---|---|---|---|---|---|---|---|
+| LoopMap | 1.25 | 77.4 | 4.8 | 4.95 % | 25.0 % | 90.7 % | 13.4 % |
+| snapped by DAV2 | 1.18 | 79.9 | 4.7 | 4.69 % | 23.5 % | 91.2 % | 7.9 % |
+| snapped by MDA (A) | 1.39 | 70.5 | 4.7 | 5.58 % | 23.8 % | 87.8 % | 6.7 % |
+| spliced with MDA (B) | 1.25 | 77.0 | 4.8 | 4.99 % | 23.6 % | 90.1 % | 9.5 % |
+| oracle edges | .67 | 96.6 | 4.2 | 2.21 % | 9.3 % | 98.0 % | 1.0 % |
+
+So perfect edges would help a lot, and on the bedroom neither A nor B gets a tenth of the way in edge flying.
+
+**Gates,** means over the 5 ScanNet++ dev rooms, best of A and B:
+- **G1 geometry:** Chamfer distance at most .75 cm and F@2cm at least 94 %.
+- **G2 edges:** edge flying at most half of LoopMap's, and lower than the control's.
+- **G3 labels:** mIoU, PQ things, CA-PQ and PQ things on the surface at least LoopMap's.
+- **G4 eyes:** on four blinded close-ups (five methods in one shuffled order, truth beside them, scored 1 to 5 before the key is read) a mean of 4 or more for spray and for thin structures, and above LoopMap in both.
+
+**Refuted** if G2 or G4 fails; val only if all four hold. After the blind audit at most one change, chosen from a close look at the worst artifact.
+
+**Prediction.** G1 holds, since little is touched. G2 fails: a fused edge pixel lands on a side, but MDA's outlines are not LoopMap's, and one pixel of foreground too many still flies in the next view. A does no better than the control.
+
+## E161b: result -> refuted: half the spray to the eye, a quarter less flying at edges, and that from a vote of the other views, not from MDA (issue #162, 25.12.)
+Nothing trained or downloaded, $0.00 API, val and test not read. Means over the 5 ScanNet++ dev rooms, labels v0.2. *s*: the fusion itself, on top of LoopMap's 22.6 s and MDA's 1.9 s (DAV2: .95 s) per room.
+
+| ScanNet++ dev | kept | Chamfer (cm) | F@2cm | normals | flying | edge flying | edge found | in the air at edges | mIoU | PQ | PQ things | CA-PQ | floor right | PQ things, surface | s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LoopMap** | 100 % | .74 | 94.6 | 2.9 | 2.09 % | 14.2 % | **91.2 %** | 6.3 % | .465 | .513 | .458 | .605 | .975 | .475 | |
+| LoopMap, filtered | 94.1 % | .74 | 94.5 | **1.7** | **1.27 %** | **8.7 %** | 82.4 % | | .432 | .459 | .397 | .525 | .956 | .468 | |
+| snapped by DAV2 (control) | 100 % | .74 | 94.3 | 2.9 | 2.11 % | 13.4 % | 90.7 % | 2.7 % | .464 | .512 | .456 | .606 | .975 | .472 | .03 |
+| snapped by MDA (A) | 100 % | .74 | 94.5 | 2.9 | 2.06 % | 13.6 % | 90.5 % | **2.4 %** | .466 | .510 | .455 | .604 | .976 | .472 | .02 |
+| spliced with MDA (B) | 100 % | .74 | 94.4 | 2.9 | 2.13 % | 14.5 % | 90.5 % | 5.0 % | **.470** | **.516** | **.462** | **.609** | .975 | **.487** | .05 |
+| B where views agree (refined) | 100 % | **.73** | 94.6 | 2.9 | 1.85 % | 10.7 % | 90.6 % | 3.6 % | .463 | .511 | .455 | .598 | .976 | .476 | .88 |
+| control where views agree | 100 % | .74 | 94.5 | 2.9 | 1.87 % | 10.6 % | 90.5 % | 2.8 % | | | | | | | |
+| A where views agree | 100 % | .73 | 94.6 | 2.9 | 1.87 % | 10.8 % | 90.4 % | 2.7 % | | | | | | | |
+
+| bedroom `ai_006_007` | kept | Chamfer (cm) | F@2cm | normals | flying | edge flying | edge found | in the air at edges | mIoU | PQ | PQ things | CA-PQ | floor right | PQ things, surface |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | 100 % | 1.25 | 77.4 | 4.8 | 4.95 % | 25.0 % | 90.7 % | 13.4 % | .403 | .374 | .286 | .416 | .983 | .295 |
+| LoopMap, filtered | 92.3 % | 1.28 | 76.5 | 4.1 | 2.52 % | 10.4 % | 75.1 % | | .361 | .328 | .234 | .297 | .945 | .288 |
+| snapped by DAV2 (control) | 100 % | 1.18 | 79.9 | 4.7 | 4.69 % | 23.5 % | 91.2 % | 7.9 % | .423 | .393 | .302 | .407 | .989 | .308 |
+| snapped by MDA (A) | 100 % | 1.39 | 70.5 | 4.7 | 5.58 % | 23.8 % | 87.8 % | 6.7 % | .395 | .375 | .286 | .420 | .988 | .293 |
+| spliced with MDA (B) | 100 % | 1.25 | 77.0 | 4.7 | 4.99 % | 23.6 % | 90.1 % | 9.5 % | .409 | .379 | .291 | .411 | .988 | .301 |
+| B where views agree (refined) | 100 % | 1.44 | 69.3 | 4.8 | 5.39 % | 20.8 % | 87.4 % | 7.1 % | .419 | .389 | .298 | .400 | .989 | .306 |
+
+The bedroom's F@2cm moves with the alignment, not the surfaces: the refined cloud's own Sim(3) shifts it .4 cm; under LoopMap's Sim(3) 70.2 % of its points lie within 2 cm of the truth, LoopMap's 69.7 %. It says little for or against any arm.
+
+**Blind audit** (scores and notes in `runs/e161_mda/e161b/blind_audit.json`, written before the key was read; one judge, Claude; one order for all four close-ups; the filter gives itself away by its holes). Means of the four close-ups, 5 is the truth:
+
+| column | method | spray | thin structures | surface and outline | instances | mean |
+|---|---|---|---|---|---|---|
+| A | snapped by MDA (A) | 2.5 | 3.0 | 3.25 | 2.5 | 2.8 |
+| B | snapped by DAV2 (control) | 2.75 | 3.0 | 3.25 | 2.75 | 2.9 |
+| C | LoopMap, filtered | 4.75 | 1.75 | 3.75 | 4.25 | 3.6 |
+| D | spliced with MDA (B) | 2.5 | 3.25 | 2.25 | 2.5 | 2.6 |
+| E | LoopMap | 1.0 | 2.5 | 3.0 | 1.0 | 1.9 |
+
+Every fusion looks much cleaner than LoopMap, which overall flying (2.06 to 2.13 % against 2.09) does not show; *in the air at edges* does for the snaps (6.3 -> 2.4 to 2.7 %). Flying counts every point before a true surface alike, a scattered single one and one pixel too much of an outline. The first is what the eye sees.
+
+**The one refinement.** Worst artifact of B: whole strips in the wrong place (a ghost on the left monitor, a chain across the wall by the plant, a doubled stem). Traced to its pixels (`patch.png`): the chain is partly a notch above the plant that is in MDA's own mode, a depth between the door frame and the plant. My first guess, a bias averaged over the edge, was wrong; a bias per surface left the notch and was dropped before any scoring. Instead a spliced pixel now stays only where the other views' LoopMap depth speaks for it at least as much as for LoopMap's own. Seen again (key hidden, columns recognisable): the strips are gone (spray 2.5, thin structures 2.5, surface 3.5, instances 2.5), and so are the lamp's stem and part of the plant's.
+
+**Gates.** G1 holds (.73 cm, 94.6 %). **G2 fails:** edge flying falls 14.2 -> 10.7 %, in 5 of 5 rooms (-2.6 to -4.4), half would be 7.1, and the control with the same vote gets 10.6. **G3:** B passes on the means, by one room (825d228aec: +.033 PQ things, +.058 CA-PQ; the other four -.012 to +.003 PQ things), within the standard error (.008); the refined B misses by .002 mIoU, .003 PQ things, .007 CA-PQ. **G4 fails:** no fusion reaches 4 for spray or thin structures. No arm passes all; **no val.**
+
+- **MDA is not what helps.** Snap for snap and vote for vote, Depth Anything V2 with one depth per pixel does as well (13.4 / 13.6 %, 10.6 / 10.8 %).
+- **MDA does not bring the bed back.** In view 18 LoopMap has every bar, each with a fringe one pixel wide; MDA has no fringe, but it drops curls and breaks the arch. The scrollwork that E161's picture showed was LoopMap's to begin with; the filter took it. On the flat's plant neither network resolves the stems from the hall.
+- **What is left is the outline.** Of the spliced pixels that still fly in three rooms, 24 to 38 % sit on a neighbour's true surface (an outline one pixel off), 35 to 45 % on none, 20 to 41 % have their own right depth and fly by a camera or a hole in the truth. True edges in LoopMap's cameras take the bedroom from 25.0 to 9.3 %, so the headroom is real.
+
+**Verdict.** Refuted: no fusion without training makes the filter unnecessary, and none goes to val. This is no evidence for a mixture head either: the premise that MDA's K depths hold the right answer at edges is not supported, since a prior without them does the same. The lead is the vote, which needs no second network in principle: LoopMap's own neighbouring depths as candidates, judged by the other views. That is the cheap test before any Phase 2.
+
+**Figures** (looked at, not in git): `runs/e161_mda/e161b/`, by `e161b_figures.py`.
+
+## E161c: LoopMap's edge pixels back on LoopMap's own surfaces, by colour, no second network, plan (issue #162, 25.12.)
+**Question.** E161b's close-up showed that LoopMap has the bars of the bed, wrapped in a ramp of one to three pixels, and that no second network was the reason for the gain. Can the ramp be resolved from LoopMap's depth and the photographs alone, all pixels kept, without losing thin things? Same rooms, masks, labels v0.2 and scorers as E161b; dev only; nothing trained or downloaded.
+
+**Method** (`experiments/scripts/e161c_self_snap.py`, whose docstring has the rule). A pixel that is on a ramp (steep in log depth, bent in inverse depth) and on no surface goes to the near or to the far surface of its 9 x 9 window, whichever looks more like it on average (colour .1, distance 3 px), and takes one pixel's depth, never a mean. Two passes. Everything else stays bit for bit.
+
+**Known answers.** Ramps beside a bar 2 px wide are resolved and the bar stays, also when the other views lost it; so does a white bar before an off-white wall; a steep striped plane stays bit for bit.
+
+**Seen before this plan: the bedroom**, on which the rule was chosen and its settings swept. Not one ScanNet++ room was run.
+
+| bedroom, all pixels | Chamfer (cm) | F@2cm | normals | flying | edge flying | in the air at edges | thin right | thin kept |
+|---|---|---|---|---|---|---|---|---|
+| LoopMap | 1.25 | 77.4 | 4.75 | 4.95 % | 25.0 % | 13.4 % | 36.1 % | 100 % |
+| other views have a say, w = 2 | 1.42 | 69.9 | 4.73 | 5.52 % | 23.0 % | 5.6 % | 38.7 % | 96.7 % |
+| solid pixels move too, sides summed | 1.28 | 75.0 | 4.70 | 4.80 % | 22.3 % | 5.7 % | 43.0 % | 89.5 % |
+| **as set** | 1.27 | 75.2 | 4.72 | 4.82 % | 22.1 % | 5.8 % | 43.3 % | 99.1 % |
+| the right side every time (oracle) | 1.19 | 79.2 | 4.70 | 4.44 % | 21.3 % | 6.0 % | 45.5 % | 98.8 % |
+
+*Thin right*: pixels of things under 7 px wide whose depth is within 3 % of the true one, one scale per view. *Thin kept*: LoopMap's own such pixels, ramps aside, that did not move.
+- The brief asked for the other views and colour together. The views were built and swept: every weight, .25 to 2, made thin things and Chamfer worse, so w = 0. They stay as an ablation on dev.
+- Summed over a side, a wall of nearly the bar's colour outvoted the bars by its number of pixels, and the arch broke in the picture while *thin right* rose. Hence the mean, the rule that solid pixels stay, and *thin kept*.
+- F@2cm falls by the alignment: for the first version, 70.2 % of the true points had a point within 2 cm under LoopMap's Sim(3), 69.8 % for LoopMap; under its own, 67.7 %.
+- **The oracle is the news: 21.3 %.** Whoever picks among LoopMap's own surfaces cannot go below that. The rest is LoopMap's outlines being a few pixels off, which one view cannot see.
+
+**Gates** (means over the 5 ScanNet++ dev rooms unless said):
+- **G1 edges:** edge flying below E161b's best, 10.6 %, and at most 9.7 %, half way to the filter's 8.7 %; bedroom below 20.8 %. *The bedroom half fails already, 22.1 %, and its oracle fails too.*
+- **G2 geometry:** Chamfer at most .74 cm, F@2cm at least 94.6 %, normals below 2.9 degrees, compared unrounded with LoopMap's.
+- **G3 labels:** mIoU, PQ things, CA-PQ and PQ things on the surface at most .003 below LoopMap's.
+- **G4 eyes:** four blinded close-ups, scored before the key or any dev score is read: bed arch, lamp stem, monitor stands and plant stems at least as good as LoopMap's, spray clearly better, mean 4 or more for both.
+
+Val only if all four hold. At most one change after the audit.
+
+**Prediction.** G2 and G3 hold, for 1 to 2 % of the pixels move. G1 fails on ScanNet++ too: near 13 %, since a pixel on the right surface of a wrong outline still flies. By eye the scattered points go and slightly fat outlines stay, so spray scores 3 to 4.
+
+## E161c: result -> the gates fail; Self-Snap clears the loose spray in .01 s, but no choice among LoopMap's own depths gets below 11.5 % edge flying (issue #162, 25.12.)
+**ScanNet++ dev, means over 5 rooms.** Every row but the filter keeps all points.
+
+| | Chamfer (cm) | F@2cm | normals | flying | edge flying | edge found | in the air at edges | mIoU | PQ things | CA-PQ | PQ things, surface | extra s per room |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | .738 | 94.63 | 2.91 | 2.09 % | 14.2 % | 91.2 % | 6.3 % | .465 | .458 | .605 | .475 | - |
+| LoopMap, filtered (94.1 % kept) | .744 | 94.52 | 1.66 | 1.27 % | 8.7 % | 82.4 % | - | .432 | .397 | .525 | .468 | - |
+| E161b's best: snapped by DAV2, where views agree | .737 | 94.50 | 2.93 | 1.87 % | 10.6 % | 90.5 % | 2.8 % | .464 | .456 | .603 | .475 | about 1.9, DAV2 .95 of it |
+| **Self-Snap** | .736 | 94.57 | 2.91 | 1.96 % | 11.7 % | 90.1 % | 2.2 % | .465 | .455 | .599 | .472 | .01 |
+
+**Bedroom.**
+
+| | Chamfer (cm) | F@2cm | normals | flying | edge flying | edge found | in the air at edges | mIoU | PQ things | CA-PQ | PQ things, surface |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | 1.25 | 77.4 | 4.75 | 4.95 % | 25.0 % | 90.7 % | 13.4 % | .403 | .286 | .416 | .295 |
+| LoopMap, filtered (92.3 % kept) | 1.28 | 76.5 | 4.11 | 2.52 % | 10.4 % | 75.1 % | - | .361 | .234 | .297 | .288 |
+| E161b's best | 1.39 | 70.8 | 4.73 | 5.23 % | 21.5 % | 88.4 % | 6.6 % | .419 | .299 | .402 | .305 |
+| **Self-Snap** | 1.27 | 75.2 | 4.72 | 4.82 % | 22.1 % | 89.6 % | 5.8 % | .395 | .286 | .420 | .294 |
+
+**Blind audit,** means over four close-ups, written before the key and the dev scores. The filter is given away by its holes and LoopMap by its spray, so only E161b's best against Self-Snap was blind.
+
+| | spray | thin | surfaces | instances | mean |
+|---|---|---|---|---|---|
+| LoopMap | 1.25 | 2.75 | 2.9 | 1.75 | 2.2 |
+| LoopMap, filtered | 4.75 | 2.0 | 4.1 | 3.75 | 3.7 |
+| E161b's best | 2.6 | 3.25 | 3.4 | 3.1 | 3.1 |
+| **Self-Snap** | 3.25 | 3.4 | 3.6 | 3.6 | 3.5 |
+
+**Gates.** G1 fails: 11.7 %, not 9.7 % (bedroom 22.1 %, not 20.8 %). G2 fails by .06 points of F@2cm; Chamfer holds and the normals do not change. G3 fails on CA-PQ, -.006, all of it from one room, 825d228aec (-.030); PQ things (-.0034) and PQ things on the surface (-.0035) miss by less than .001, mIoU holds. G4 fails: above LoopMap in both, below 4 in both. No val.
+
+**What was learned.**
+- **The ceiling is the finding.** With the truth choosing the side each time, edge flying is still 11.5 % (bedroom 21.3 %). Self-Snap is within .2 points of it on dev, so no better cue for the choice, colour, views or a network, can help this design.
+- **Why.** Over half of the flying edge points left were never on a ramp (54 %, bedroom 50 %). On the bedroom 62 % of them have the right depth in their own view, within 3 %: they fly because views do not meet to the pixel. On dev it is 18 %, and 57 % are off by more than 10 %: there LoopMap's outline itself is off.
+- E161b's best is below that ceiling, probably (not ablated) because its donors lie up to 7 px away and it may move solid pixels; it pays with the slab over the picture and, on the bedroom, with 6.6 points of F@2cm, partly by alignment.
+- **Parts, dev:** without colour 12.0 %, with the views' vote (w = .5) 11.5 %, one pass 11.7 %. Colour matters on the bedroom (F@2cm 72.1 without) and little on dev, where thin things are even .6 points better without.
+- **The one change after the audit is rejected.** Small clumps still hang in the air; pixels between a nearer and a farther surface were denied the status of a surface (`strict`). Worse on both: 12.0 % and 22.4 %, thin things kept 96.2 % for 99.2 %. Not labelled, not drawn.
+
+**Prediction.** Right on G1 failing (11.7 %, better than the 13 % foreseen) and on the eye; wrong on G2 and G3, which miss narrowly.
+
+**Next.** What is left is between views, not within one: the outlines and cameras of LoopMap. The filter stays the shipped answer for clean pictures. MDA's clone and weights are deleted; E161's and E161b's MDA rows now need a download to repeat.
+
+## E161d: is a two-label Potts snap of the whole edge band worth building? Its ceiling first, plan (issue #162, 25.12.)
+**Question.** E161c moved ramp pixels only and came within .2 points of its oracle on dev, 11.5 % edge flying. LoopMap's outlines are also a pixel or two too fat, and those pixels look solid. If all pixels within 3 or 4 of a ramp may go to the near or the far surface, how low can edge flying get? Same rooms and scorers; dev only.
+
+**Before any solver** (`experiments/scripts/e161d_oracle.py`): the truth chooses, in LoopMap's scale, for every band pixel between the closest solid pixel's depth on either side of the widest depth gap (*two*), those and its own (*three*), any solid depth of the window (*any*, no local snap can do better by depth), or it is the true depth itself (*true*). A pixel without two sides stays.
+
+**Gate, set by the brief:** go on to a Potts solver only if *two* or *three* falls below 9.5 % edge flying on ScanNet++ dev, or clearly below 18 % on the bedroom. The better of r = 3 and 4 counts. Otherwise stop and log the ceiling.
+
+**Prediction.** Bedroom fails: 62 % of what E161c left there had the right depth in its own view. Dev is near the line, 9 to 10 %.
+
+## E161d: result -> stopped at the ceiling: near or far for the whole edge band gives 10.4 % edge flying at best, no Potts solver built (issue #162, 25.12.)
+Edge flying, the truth choosing, all points kept but for the filter:
+
+| | dev, 5 rooms | bedroom |
+|---|---|---|
+| LoopMap | 14.2 % | 25.0 % |
+| E161c's oracle, ramps only | 11.5 % | 21.3 % |
+| *two*: near or far, r = 3 / 4 | 11.4 / 11.4 % | 20.5 / 20.4 % |
+| *three*: or its own depth, r = 3 / 4 | **10.4** / 10.5 % | 19.7 / **19.6** % |
+| *any* solid depth of the window, r = 3 / 4 | 7.8 / 7.5 % | 16.9 / 16.3 % |
+| *true* depth in the band, r = 3 / 4 | 3.6 / 3.2 % | 9.2 / 8.5 % |
+| LoopMap, filtered (94.1 / 92.3 % kept) | 8.7 % | 10.4 % |
+
+With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; bedroom .95 cm, 92.1 %, 4.57. The band holds 11.2 / 13.6 % of dev's pixels and 13.2 / 15.9 % of the bedroom's, more than the 5 to 10 % expected.
+
+**Gate.** Fails on both: 10.4 % against 9.5 %, 19.6 % against 18 %. Stopped as planned: no solver, no labels, no blind audit, no val.
+
+**What was learned.**
+- Unlocking solid outlines is worth .1 points on dev with two labels and 1.0 with the pixel's own depth as a third. A solver without the truth would get less.
+- The place is right, the candidates are not: the true depth in the same band gives 3.2 %. Two copied depths are too coarse a choice, and most of what is missing is a depth that neither side offers.
+- *Any* passes 9.5 %, but it is no two-label problem and flatters itself: the truth picks the closest of up to 121 or 169 depths, and with so many one fits by chance. It was in the plan as a bound, not as a way through the gate.
+- **Limits of these ceilings.** The truth picks by depth error, not by flying points, so they are not strict bounds: E161b's best reached 10.6 % on dev, below *two*. They also hold for one definition of the sides, the closest solid pixel across the widest gap; others were not tried after the gate had failed.
+
+**Prediction.** Right on the bedroom; on dev 9 to 10 % was foreseen, 10.4 % came.
+
+**So** E161 to E161d agree: at 100 % of the points, moving LoopMap's edge pixels onto its own nearby surfaces ends near 10 to 11 % edge flying on dev, the filter gives 8.7 %. Going lower needs new depth at edges, which is another project.
+
+## E145a: the naming probe on the surface labels, plan (issue #145, 26.12.)
+
+- **Why:** the README's label table has two winners. The surface labels (E158, v0.2) form better regions but keep SAM 3's names; the probe on DINOv3 features (E136a, E136d) names better but was only tried on E59d's objects. "Together they are untested." The rest of #145 as written (ResDBA in `run-pipeline`) is overtaken by `src.panoptic_surface --refine`.
+- **Change:** only names, by the probes as chosen on train: Hypersim *dino+sam*, ScanNet++ *dino+sam p1*, both lambda 1e-2. A segment's vector is the mean DINOv3 token of its pixels in all views next to SAM 3's class. The probes stay fit on E59d's objects of the train scenes, a shift in kind of object that is not corrected here. One difference from E136d: E158 maps ScanNet++'s names to benchmark classes before the vote, so the probe is fit on SAM 3's classes mapped alike.
+- **Arms:** *SAM 3* (v0.2's stored labels, `runs/e159`); *things* (the probe renames finished objects only); *all* (also floor, wall and ceiling); *before* (the probe renames the linked masks, so the votes are cast for its classes; segments are solved again); *oracle* (true names on v0.2's segments, the ceiling); *E59d* and *E59d + probe*, rescored by the same scorer. Segments renamed to floor, wall or ceiling join that class's one segment.
+- **Splits:** dev (5 ScanNet++, 3 Hypersim) on Déjà View and LoopMap chooses among *things*, *all* and *before*; val (20 + 11) on all four geometries is read once with the chosen arm, *SAM 3*, *oracle* and the two E59d arms. Val is not blind: E136a, E136d and E158k read it. Test is not read.
+- **Known answers first:** on dev, solving v0.2 again must give the stored labels in every pixel, and the scorer v0.2's published means.
+- **Rule on dev:** the arm with the highest mean of mIoU and PQ over the four means (dataset x geometry); within .005 the simpler one, in the order *things*, *all*, *before*. It goes to val only if none of its four mIoU means is below *SAM 3* by more than .003.
+- **Predictions, val, Déjà View, means over rooms:** (1) the chosen arm raises mIoU over *SAM 3* by at least .02 on both datasets; refuted if a gain is under .01 or not more than half of the rooms rise. (2) It beats *E59d + probe* in mIoU and in PQ on both; refuted if it is behind in any of the four. (3) On dev *before* is not better than *things*: a linked mask shows less of an object than the finished one, so its name is noisier.
+
+**Dev, read before val.** Known answers hold: v0.2 solved again gives the stored labels in every pixel of the 8 rooms and both geometries, and *E59d + probe* repeats E136d's ScanNet++ dev scores (.449 mIoU, .448 PQ). mIoU / PQ, means over rooms:
+
+| | ScanNet++ (5), Déjà View | LoopMap | Hypersim (3), Déjà View | LoopMap | mean of all |
+|---|---|---|---|---|---|
+| SAM 3 (v0.2) | .455 / .504 | .465 / .513 | .442 / .407 | .441 / .407 | .4543 |
+| *things* | .481 / .540 | .490 / .547 | .472 / .426 | .476 / .440 | .4840 |
+| *all* | .481 / .540 | .490 / .547 | .455 / .409 | .459 / .423 | .4755 |
+| *before* | .473 / .531 | .487 / .549 | .474 / .444 | .472 / .447 | .4845 |
+| *oracle* | .626 / .588 | .653 / .612 | .663 / .604 | .672 / .632 | .6312 |
+| E59d / + probe | .378 / .403 / .449 / .448 | | .418 / .373 / .463 / .410 | | |
+
+*Before* leads *things* by .0005, inside the .005 that go to the simpler arm, so ***things* is chosen**; none of its mIoU means is below *SAM 3*. Prediction 3 holds only as a tie. No gain is certain on dev: 2 or 3 of 5 and 2 of 3 rooms rise.
+
+## E145a: result -> the probe's names on the surface labels are the best labels so far on both datasets; predictions 1 and 2 hold (issue #145, 26.12.)
+
+- Run on the 3080 server at 2b4914d plus this branch's script (dirty tree), val read once with *things*. Naming takes 1.1 s a room (DINOv3 on 20 views and pooling), about 3 s with loading, peak 1.3 GB. Scores `runs/e145a/labels/*.json`, figure `experiments/figures/e145a_surface_names.jpg`.
+- **Val, means over rooms.** Differences: mean (standard error), rooms up / down, two-sided sign test.
+
+  | ScanNet++ val (20) | mIoU | PQ | PQ things | CA-PQ | mIoU against SAM 3 |
+  |---|---|---|---|---|---|
+  | PanSt3R v2 (E158k) | **.383** | .374 | .307 | .413 | |
+  | E59d / + probe | .276 / .336 | .281 / .311 | .225 / .259 | .363 / .354 | +.060 (.013), 18 / 2 |
+  | Déjà View, SAM 3 / *things* | .307 / .357 | .337 / .378 | .273 / .319 | .456 / .453 | +.049 (.012), 15 / 5, p .041 |
+  | Déjà View + EB | .310 / .364 | .350 / .393 | .289 / .337 | .485 / .481 | +.053 (.014), 16 / 4, p .012 |
+  | LoopMap | .312 / .371 | .351 / .400 | .290 / .344 | .496 / .494 | +.059 (.013), 16 / 4, p .012 |
+  | LoopMap + EB | .314 / .370 | .353 / **.401** | .293 / **.346** | .497 / .495 | +.056 (.013), 16 / 4, p .012 |
+  | *oracle*, Déjà View | .573 | .496 | .457 | .472 | |
+
+  | Hypersim val (11) | mIoU | PQ | PQ things | CA-PQ | mIoU against SAM 3 |
+  |---|---|---|---|---|---|
+  | PanSt3R v2 (E158k) | .363 | .320 | .230 | .307 | |
+  | E59d / + probe | .381 / .481 | .336 / .399 | .252 / .337 | .337 / .343 | +.101 (.032), 8 / 3 |
+  | Déjà View, SAM 3 / *things* | .423 / .506 | .397 / .463 | .319 / .396 | .418 / .414 | +.083 (.034), 8 / 3, p .23 |
+  | Déjà View + EB | .420 / **.516** | .406 / **.485** | .326 / **.420** | .432 / .431 | +.097 (.034), 9 / 2, p .065 |
+  | LoopMap | .426 / .509 | .398 / .464 | .318 / .394 | .436 / .433 | +.082 (.035), 8 / 3, p .23 |
+  | LoopMap + EB | .426 / .506 | .401 / .469 | .323 / .402 | .447 / .443 | +.080 (.035), 8 / 3, p .23 |
+  | *oracle*, Déjà View | .631 | .592 | .539 | .428 | |
+
+- **Prediction 1 holds:** +.049 and +.083 mIoU on Déjà View, 15 of 20 and 8 of 11 rooms up. On Hypersim 11 rooms are too few for the sign test (p .23); the mean gain is 2.4 standard errors.
+- **Prediction 2 holds:** ahead of *E59d + probe* in all four means. PQ is clear on ScanNet++ (+.067 (.014), 18 / 2) and likely on Hypersim (+.064 (.026), 9 / 2); mIoU is not certain (+.020 (.012), 13 / 7 and +.025 (.020), 7 / 4). So the regions add PQ, the names add both.
+- **Against PanSt3R v2:** on ScanNet++, its training domain, its mIoU lead shrinks from .07-.08 to .012-.026 and no longer exceeds two standard errors (rooms ahead for ours: 6 to 9 of 20). PQ things is now ahead by .012 to .039, also within the noise. On Hypersim ours leads by .14 to .15 mIoU, 10 of 11 rooms; there the probe was trained on Hypersim's train split and PanSt3R was not, so that is no fair gain over E158k's lead.
+- **Losses:** the worst rooms are ai_031_004 (-.129, the courtyard, also E136a's worst) and three ScanNet++ rooms at -.013 to -.017. CA-PQ falls by .001 to .004; points only change segment where the probe turns a thing into floor, wall or ceiling, so that must be the cause. *Oracle* names would add another .22 (ScanNet++) and .13 (Hypersim) mIoU; the rest up to 1 is regions and objects that were missed, a larger gap.
+- **Cost of the claim:** with `--names` something is trained (a linear layer on 150 or 152 labelled train rooms of the dataset), so "nothing is trained" holds only without it. It stays an option.
+- **In the pipeline:** `src/segmentation/naming.py`, `src.panoptic_surface --names <probe.npz>`; the probes are written by `e145a_surface_names fit`. The moved code gives the same labels in all 48 dev files. From photos to labels, SAM 3 included: 23 s (bedroom) and 34 s (7b6477cb95) while val was being scored on the CPU; classes equal the experiment's on 99.98 % of the bedroom's pixels, and in 7b6477cb95 on 99.7 %, where the command renames after the vote but E158 also maps names before it.
+- **Not tested:** a probe fit on surface segments instead of E59d's objects, p = 1/2, names behind the filter. Test unread.
+
+
+## E146a: what refined geometry adds to our own labels, plan (issue #146, 26.12.)
+
+- **Why:** the project wants geometry and labels together, but mIoU and PQ compare labels pixel by pixel and cannot see where a point lies. E158k and E145a answered half of #146: voting on refined geometry changes PQ things by +.015 on ScanNet++ and by about nothing on Hypersim. Open is the other half, whether better points make the labelled cloud better at what it is for. E102ai found +7 points in the reader with true labels and +1.4 with SAM 3's of that time.
+- **Change:** none in the pipeline. A room's labels stay fixed (voted on Déjà View: *SAM 3*'s names, the *probe*'s, the *true* labels as control) and only the points under them change: Déjà View, + ResDBA v0.2, + EB-ResDBA, LoopMap, LoopMap + EB, the true points. *own*: the probe's labels voted on the same geometry, the pipeline as it is used.
+- **Scores:** the exact reader (count, size, distance; count cannot change with fixed labels) and E158l's *strict* rule, label scores where a pixel is right only if its point lies within 5 cm of the true surface. mIoU and PQ things of that rule.
+- **Splits:** dev only checks the code, nothing is tuned; val (20 + 11) is read once. Not blind. Test is not read. ResDBA v0.2 is cached for val, on Hypersim dev for one room only.
+- **Known answer:** true labels on true points score 100 in the reader and 1 in every label score.
+- **Predictions, val, fixed probe labels, EB-ResDBA against Déjà View:** (1) the reader's overall mean rises by at least 2 points on Hypersim, where Chamfer falls from 5.1 to 3.9 cm, and by less than 2 on ScanNet++ (1.9 to 1.7). (2) PQ things within 5 cm rises by at least .02 on both. (3) True labels gain more in the reader than the probe's on both datasets, so label errors hide part of the geometry's worth. Each is refuted if its number is missed, (1) and (2) also if not more than half of the rooms rise.
+
+## E146a: result -> better points put our labels closer to the surface but do not improve the object reader; predictions 1 and 2 are refuted on Hypersim, 3 holds (issue #146, 26.12.)
+
+- Run on the 3080 server at 12d9592 plus this branch's script (dirty tree), val read once. Scores `runs/e146a/<room>.json`, figure `experiments/figures/e146a_labels_on_geometry.jpg`. The known answer holds in every room: true labels on true points score 100 and 1.
+- **Val, means over rooms.** The labels are fixed per row group, voted on Déjà View, except *own*. Reader in percent; PQ things counts a pixel only within 5 cm of the true surface. Differences to the same labels on Déjà View (*own*: to the probe's): mean (standard error), rooms up / down.
+
+  | ScanNet++ val (20) | reader | PQ things, 5 cm | reader, difference | PQ things, difference |
+  |---|---|---|---|---|
+  | probe on Déjà View | 41.3 | .216 | | |
+  | + ResDBA v0.2 | 40.7 | .242 | -0.7 (0.8), 7 / 12 | +.026 (.006), 19 / 0 |
+  | + EB | 40.7 | .244 | -0.6 (0.9), 8 / 12 | +.028 (.007), 18 / 1 |
+  | LoopMap | 39.6 | .289 | -1.7 (0.7), 5 / 14 | +.073 (.010), 20 / 0 |
+  | LoopMap + EB | 40.3 | .281 | -1.1 (0.9), 8 / 12 | +.065 (.011), 20 / 0 |
+  | true points | 37.7 | .319 | -3.6 (0.9), 2 / 18 | +.102 (.015), 20 / 0 |
+  | *own* on DV + EB / LoopMap / LoopMap + EB | 43.9 / 43.7 / 45.0 | .260 / .312 / .305 | +2.6 (1.0) / +2.4 (1.0) / +3.6 (1.1) | +.044 / +.096 / +.089 |
+  | true labels on Déjà View / + EB / LoopMap | 78.2 / 79.5 / 80.0 | .687 / .757 / .879 | +1.3 (0.8) / +1.8 (0.9) | +.070 / +.191 |
+
+  | Hypersim val (11) | reader | PQ things, 5 cm | reader, difference | PQ things, difference |
+  |---|---|---|---|---|
+  | probe on Déjà View | 54.0 | .208 | | |
+  | + ResDBA v0.2 | 50.9 | .232 | -3.1 (1.4), 0 / 5 | +.024 (.013), 8 / 2 |
+  | + EB | 51.0 | .226 | -2.9 (1.4), 0 / 5 | +.019 (.011), 8 / 2 |
+  | LoopMap | 47.8 | .194 | -6.2 (2.2), 0 / 6 | -.014 (.046), 4 / 6 |
+  | LoopMap + EB | 48.5 | .206 | -5.4 (2.0), 0 / 6 | -.002 (.049), 6 / 5 |
+  | true points | 51.0 | .396 | -2.9 (1.6), 0 / 5 | +.189 (.037), 11 / 0 |
+  | *own* on DV + EB / LoopMap / LoopMap + EB | 53.9 / 49.8 / 51.5 | .237 / .203 / .217 | -0.1 (1.1) / -4.2 (2.4) / -2.4 (1.8) | +.029 / -.005 / +.009 |
+  | true labels on Déjà View / + EB / LoopMap | 76.8 / 80.1 / 76.4 | .465 / .532 / .420 | +3.3 (1.1) / -0.4 (2.7) | +.067 / -.045 |
+
+- **Prediction 1 is refuted:** on Hypersim the reader falls by 2.9 points instead of rising by 2. On ScanNet++ it changes by less than 2, as predicted.
+- **Prediction 2 holds on ScanNet++ only:** +.028, 18 of 20 rooms. On Hypersim +.019 misses the .02 it needed, although 8 of 10 rooms rise.
+- **Prediction 3 holds:** EB gives the reader +1.3 and +3.3 with true labels, -0.6 and -2.9 with the probe's.
+- **Why the reader falls:** with predicted labels it falls even on the true points, on both datasets, so it is not the refinement that is at fault. On Hypersim the loss is in the distance questions, which only 8 of 11 rooms have. It comes mostly from ai_007_001 (72 to 30) and ai_009_007 (43 to 15); on the true points they score 22 and 25, and with true labels on Déjà View 36 and 17. Déjà View's lead there is errors of labels and points that cancel. The reader with predicted labels is therefore not a fair judge of geometry.
+- **Labels voted on the geometry they are read on** recover the loss on ScanNet++: +2.4 to +3.6 points, clear for LoopMap + EB only (16 / 4, p .012; the others p .26 and .12). On Hypersim no *own* arm gains.
+- **What limits us is the labels:** true labels on Déjà View reach 78.2 and 76.8 in the reader, the probe's labels on true points 37.7 and 51.0.
+- **To report:** PQ things within 5 cm next to PQ, as it sees points and labels together. No claim that refinement helps a reader of our labels on Hypersim.
+- **Not tested:** why size and distance get worse on true points; labels that bleed over object edges, where accurate points jump to the background, are the likely cause. Test unread.
+
+## E147a: drop ResDBA's matches on mirrors and windows by their labels, plan (issue #147, 26.12.)
+
+- **Why:** a match on a reflection or on what is behind glass triangulates to a point off the labelled surface, and our labels say where mirrors and windows are. It is the most direct way for semantics to help geometry, the question the project started from. Known so far and not in its favour: on the glossy wall of ai_005_005 only 5 % of the matches point at the mirrored room (E128m), and T9's repair of optical regions failed (E152c).
+- **Change:** ResDBA v0.2 (774fa91) on Déjà View with matches computed once per room; a match goes if either end lies on a mirror or window pixel. Arms: *all* (v0.2), *true* labels, *SAM 3* labels, *random* (as many as *true*), *flipped* (the true mask mirrored left to right: as large and compact, on other things).
+- **Rooms:** Hypersim train and train_extra, nothing is tuned on them: every room where a true mirror covers at least 2 % of a view, and as many with only a window, seed 147. Not ScanNet++, as the issue asks: its laser records the room behind glass and in mirrors (E152a), so it cannot judge this. Not val or test. Déjà View may have trained on some of these rooms; all arms share that.
+- **Limit known now:** Hypersim's truth is the pane for mirrors, but not for all glass (E152a), so windows are read apart from mirrors.
+- **Known answer:** *all* must repeat the cached v0.2 score. Done on the bedroom (dev): 1.206 cm, as E152p. There *true* moved the mirror's median error from 2.1 to 4.4 cm and left Chamfer at 1.21; seen before this plan was written.
+- **Scores:** Chamfer, F@5cm, AUC@3, and the median error on mirror and window pixels and within 16 px around them. Paired per room.
+- **Prediction: refuted.** (1) *true* does not beat *random* in Chamfer by more than two standard errors, nor in most rooms (over 60 %). (2) On mirror rooms the error on the mirror itself is not lower with *true* than with *all*, because most matches there lie on the frame or the pane and the anchor alone keeps Déjà View's error. If (1) fails, *SAM 3* labels are worth a second look; if it holds, better labels cannot rescue the idea, since *true* is its ceiling.
+
+## E147a: result -> dropping matches on mirrors and windows does not help, not even with true labels, and makes the mirrors worse; both predictions hold (issue #147, 26.12.)
+
+- Run on the 3080 server at 12d9592 plus this branch's script (dirty tree): 40 Hypersim train rooms, all 20 with a mirror and 20 of 63 with only a window. 7 s a room for matches and prior, 26 s for the five solves and their scores. Scores `runs/e147a/<room>.json`, figure `experiments/figures/e147a_optical_matches.jpg`.
+- **Medians over rooms**, as one failed room (Chamfer 122 cm in *all*) dominates the means:
+
+  | 40 rooms | dropped | Chamfer (cm) | F@5cm | error on the panes (cm), mirror / window-only rooms | error within 16 px around (cm) |
+  |---|---|---|---|---|---|
+  | Déjà View | | 2.93 | 85.2 | 5.59 / 5.25 | 5.57 |
+  | *all* (v0.2) | 0 % | 2.39 | 91.5 | **3.94 / 4.35** | 3.83 |
+  | *true* | 8.1 % | 2.42 | 90.5 | 5.30 / 4.72 | 3.68 |
+  | *SAM 3* | 8.2 % | 2.45 | 90.5 | 4.94 / 4.64 | 3.87 |
+  | *random* | 8.1 % | 2.39 | 91.6 | 3.90 / 4.39 | 3.83 |
+  | *flipped* | 14.1 % | 2.40 | 90.9 | 3.96 / 4.57 | 3.85 |
+
+- **Prediction 1 holds, the idea is refuted:** *true* against *random* in Chamfer: -0.055 cm (0.088), better in 15 of 40 rooms, worse in 25; without the failed room +0.030 cm. AUC@3 is the same (+0.000).
+- **Prediction 2 holds:** on mirror rooms the error on the panes rises with *true* by 2.3 cm (0.6) against *all*, in 18 of 20 rooms (p < .001). Window-only rooms: +1.8 cm (0.9), 13 of 20, not certain, and there the truth is not always the pane (E152a).
+- **What this says:** the matches on mirrors do more good than harm. With all of them ResDBA brings the panes from 5.6 to 3.9 cm; without them they stay near Déjà View's error. That most of these matches lie on the frame or the pane, not on the reflection, is the likely reason, but was not measured here.
+- **The one gain is tiny:** within 16 px around the panes *true* beats *random* in 29 of 40 rooms (p .006), by 0.06 cm in the median, and is no better than *all* beyond noise (26 / 14, p .08).
+- **SAM 3's labels** find these regions with a median IoU of .51. Better ones cannot rescue the idea, since *true* is its ceiling.
+- **Decision:** ResDBA keeps all matches; nothing changes in the pipeline.
+- **Not tested:** lowering the weight of such matches instead of dropping them, dropping only those that disagree with the pane's plane, real photos with a truth for glass.
+
 ## E140a: do VLM prompt lists for SAM 3 generalize better than a fixed list? plan (issue #140, 19.12.)
 
 - **Why:** SAM 3 is prompted with a fixed list, ScanNet++'s top100 indoors. E28 / E30 found a VLM's list per scene no better, but only on ScanNet++ and Hypersim; top100 is built from ScanNet++'s annotations, and both are indoor scenes it fits. Whether a VLM's list helps where the fixed list does not fit is untested. Suggested by Robin.

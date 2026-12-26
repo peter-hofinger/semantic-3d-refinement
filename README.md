@@ -1,23 +1,269 @@
 # semantic-3d-refinement
 
-Can multi-view panoptic segments (SAM 3 masks linked across views) refine a frozen
-feed-forward 3D reconstruction (Déjà View) into surfaces more accurate than its raw
-output? **Not in our experiments, and our controls say the semantics are not what helps.** This
-repository holds the pipeline, an evaluation protocol on Hypersim, and the experiments
-behind that answer, negative results included.
+From about 20 photos of a room, without known camera poses: a 3D reconstruction in which
+every point knows its class ("floor") and its object ("chair 3"). Networks such as
+PanSt3R v2 predict points and labels together. We decouple them. **Any** model that gives
+depth and poses reconstructs the room, SAM 3 segments the photos, and one convex energy
+over the visible surface lets all photos vote on every point. We train nothing. How this
+answers the question the project started from: [below](#the-projects-hypothesis).
 
-![Déjà View and the refined output on the shared bedroom, views 18, 0, 12, 6: image, ground-truth objects, linked SAM 3 objects, each output's distance to the nearest ground-truth point (cm), and refined minus Déjà View. Blue is closer, red further. Refinement helps in patches (bed frame, far wall in view 6) and hurts in others (walls in views 18 and 12).](figures/eval_hypersim-20261110-093416/presentation/ai_006_007_cam_00_views.png)
+- **More complete labels than painting the masks onto the points,** on both datasets and
+  on all four geometries we tried: PQ of objects rises
+  by 0.039 to 0.067 and the share of the floor left blank falls from 22 to under 2 % on
+  ScanNet++ and from 9 to under 1 % on Hypersim.
+- **Every point is an observed pixel.** No surface is completed and no point is moved. A
+  filter can drop the points that hang in the air, at a price the tables show.
+- **100 photos on a 10 GB card.** Version 0.2 takes 42 to 69 % of the time for the same scores,
+  one floor score excepted, gives the same labels in every run, and slows down in step with the
+  number of photos
+  ([below](#v02-the-same-labels-in-less-time-and-for-100-photos)).
+- **PanSt3R v2 keeps two leads:** it names objects better in its training domain, and it is
+  1.1 to 4.3 times faster than v0.2, depending on the backbone and the dataset.
+
+![Points of three rooms in the photographs' colours, from above and from between the cameras. Look at the bed post, the orange bench and the doorway: the smear in front of them is gone in the filtered cloud, and so is the bed's curved headboard, which is a loss. A few flying points remain by the wardrobe](experiments/figures/e158i_val_rgb_teaser.webp)
+
+## Method
+
+![Architecture of surface panoptics v0.2: photos, frozen backbone and SAM 3, linking and voting, the two-stage energy, object joins, labelled 3D cloud](experiments/figures/surface_panoptics_v02_arch.webp)
+
+*All pictures come from one run on 40 photos of a Hypersim dev room. Gray has no label, dashed boxes
+are optional, and only the last cloud is filtered ([PDF](experiments/figures/surface_panoptics_v02_arch.pdf)).*
+
+```
+20 photos -> any backbone: depth + poses -> (--refine) -> SAM 3 masks, linked
+          -> votes of all photos per point -> one energy -> objects -> (--filter-visible)
+```
+
+1. **Points.** Every pixel of every photo is one 3D point with a normal.
+2. **Votes.** Each photo that sees a point votes for the class of the linked mask it shows
+   there, weighted by the detection score and the viewing angle, and less at depth edges. A
+   photo that sees the point but has no mask there votes against objects, not against
+   floor, wall or ceiling.
+3. **Energy.** Each point takes the class that best fits its votes ψ and its 8 nearest
+   neighbours, a multilabel Potts model relaxed to the simplex Δ and solved by
+   Chambolle-Pock, with g falling with distance:
+
+   $$\min_{u_p \in \Delta}\ \sum_p \langle \psi_p, u_p\rangle + \lambda \sum_{pq} g_{pq}\,\lVert u_p-u_q\rVert_1$$
+
+   Photos overlap, so most pixels repeat a spot. Pixels within 1.5 pixel footprints that face
+   the same way first share one label; then only those next to another label are solved one by
+   one (v0.2, [below](#v02-the-same-labels-in-less-time-and-for-100-photos)).
+
+4. **Objects.** Linked masks are the candidates. Two that touch are joined where the votes
+   given up cost less than their shared border and one more object.
+
+Two steps are optional. `--refine` corrects depth and poses first (EB-ResDBA: a bundle
+adjustment that estimates per view how far the backbone's camera can be trusted).
+`--filter-visible` drops, last, points at depth jumps, points that two other photos see
+through, and specks. It never changes a label, so its cloud is a subset of the full one.
+
+**What the labels need, tested by leaving steps out** (E158j, dev: 5 ScanNet++ and 3
+Hypersim rooms, two geometries). With only a pixel's own photo voting, mIoU falls by 0.015
+to 0.027. Without smoothing, 15 % of ScanNet++'s true floor stays blank. Copying the nearest
+label instead of solving the energy costs 0.024 mIoU there and 8.5 points of the right
+floor. Filtering before labelling, weights that fall at creases and averaged normals did not
+help and are gone. Not tested: a vote's weights for viewing angle and depth edges.
 
 ## Results
 
-Chamfer distance in cm, lower is better, after one Sim(3) alignment per scene (protocol:
-[Evaluation](#evaluation-hypersim)). Hypersim: 20 views at 504 px; **dev** is 3 scenes
-where choices were made, **val** 11 scenes that checked them; `test` has not been run.
-Noise floor 0.036 cm (E40).
+Both val splits, 20 photos a room at 504 px (upsampled to 768 for LoopMap), scored once
+after the pipeline was frozen (E158k). Every cloud is aligned to the true one by one Sim(3)
+over its pixels and scored by the same code. Means over rooms. **Geometry and labels in a
+row belong to the same points.** In a *filtered* row, a dropped pixel counts as unlabelled.
+
+**Table 1, ScanNet++ val, 20 rooms: PanSt3R v2's training domain**†‡
+
+| | Chamfer | F@2cm | normals (°) | flying | mIoU | PQ things | CA-PQ | floor right / empty | s |
+|---|---|---|---|---|---|---|---|---|---|
+| PanSt3R v2, far points cut\* | 5.40 | 56.3 | 15.7 | 20.4 | **0.383** | **0.307** | 0.413 | **0.947** / 0.015 | **13** |
+| Lifted masks, Déjà View | 1.94 | 69.7 | 9.4 | 13.9 | 0.283 | 0.232 | 0.360 | 0.740 / 0.222 | 63 |
+| **Ours, Déjà View** | 1.94 | 69.7 | 9.4 | 13.9 | 0.307 | 0.272 | 0.459 | 0.916 / **0.013** | 52 |
+| **Ours, Déjà View, filtered** | 1.92 | 69.8 | 4.2 | 9.9 | 0.255 | 0.191 | 0.303 | 0.868 / 0.079 | 59 |
+| Lifted masks, Déjà View + EB | 1.71 | 76.6 | 10.0 | 11.6 | 0.282 | 0.232 | 0.366 | 0.740 / 0.222 | 70 |
+| **Ours, Déjà View + EB** | 1.71 | 76.6 | 10.0 | 11.6 | 0.311 | 0.287 | 0.484 | 0.910 / 0.018 | 61 |
+| **Ours, Déjà View + EB, filtered** | 1.70 | 76.4 | 4.1 | 8.6 | 0.265 | 0.199 | 0.325 | 0.876 / 0.074 | 66 |
+| Lifted masks, LoopMap | **1.23** | **85.8** | 3.5 | 6.0 | 0.282 | 0.240 | 0.381 | 0.740 / 0.222 | 83 |
+| **Ours, LoopMap** | **1.23** | **85.8** | 3.5 | 6.0 | 0.311 | 0.286 | 0.491 | 0.912 / 0.017 | 74 |
+| **Ours, LoopMap, filtered** | **1.23** | 85.6 | **2.2** | **4.5** | 0.282 | 0.223 | 0.382 | 0.887 / 0.057 | 79 |
+| Lifted masks, LoopMap + EB | 1.35 | 83.3 | 4.3 | 8.2 | 0.283 | 0.237 | 0.372 | 0.740 / 0.221 | 92 |
+| **Ours, LoopMap + EB** | 1.35 | 83.3 | 4.3 | 8.2 | 0.314 | 0.291 | **0.496** | 0.912 / 0.017 | 82 |
+| **Ours, LoopMap + EB, filtered** | 1.35 | 82.9 | 2.5 | 6.5 | 0.278 | 0.219 | 0.372 | 0.883 / 0.064 | 87 |
+
+**Table 2, Hypersim val, 11 rooms: outside PanSt3R v2's training data**‡
+
+| | Chamfer | F@2cm | normals (°) | flying | mIoU | PQ things | CA-PQ | floor right / empty | s |
+|---|---|---|---|---|---|---|---|---|---|
+| PanSt3R v2, far points cut\* | 16.34 | 18.4 | 23.6 | 51.6 | 0.363 | 0.230 | 0.307 | 0.952 / 0.028 | **14** |
+| Lifted masks, Déjà View | 5.10 | 49.2 | 11.5 | 24.1 | 0.386 | 0.256 | 0.329 | 0.899 / 0.091 | 40 |
+| **Ours, Déjà View** | 5.10 | 49.2 | 11.5 | 24.1 | 0.420 | 0.319 | 0.410 | 0.972 / 0.007 | 38 |
+| **Ours, Déjà View, filtered** | 5.32 | 48.6 | 6.6 | 19.0 | 0.339 | 0.185 | 0.253 | 0.903 / 0.085 | 45 |
+| Lifted masks, Déjà View + EB | 3.92 | **57.0** | 11.8 | 18.8 | 0.386 | 0.254 | 0.332 | 0.900 / 0.091 | 51 |
+| **Ours, Déjà View + EB** | 3.92 | **57.0** | 11.8 | 18.8 | 0.419 | 0.321 | 0.415 | 0.974 / 0.007 | 45 |
+| **Ours, Déjà View + EB, filtered** | **3.86** | 56.8 | 6.4 | **14.0** | 0.350 | 0.207 | 0.264 | 0.906 / 0.083 | 52 |
+| Lifted masks, LoopMap | 7.59 | 45.5 | 5.7 | 34.0 | 0.386 | 0.256 | 0.336 | 0.899 / 0.091 | 65 |
+| **Ours, LoopMap** | 7.59 | 45.5 | 5.7 | 34.0 | 0.424 | 0.319 | 0.426 | **0.981** / **0.004** | 65 |
+| **Ours, LoopMap, filtered** | 8.00 | 44.8 | **4.5** | 32.4 | 0.385 | 0.258 | 0.328 | 0.930 / 0.061 | 71 |
+| Lifted masks, LoopMap + EB | 6.06 | 49.3 | 6.5 | 29.7 | 0.388 | 0.256 | 0.339 | 0.899 / 0.091 | 76 |
+| **Ours, LoopMap + EB** | 6.06 | 49.3 | 6.5 | 29.7 | **0.425** | **0.322** | **0.438** | 0.976 / 0.005 | 73 |
+| **Ours, LoopMap + EB, filtered** | 6.23 | 49.2 | 4.8 | 27.3 | 0.377 | 0.252 | 0.323 | 0.906 / 0.084 | 80 |
+
+Chamfer in cm, F@2cm in %. Flying: points over 5 cm in front of the true surface that some
+photo sees there, in %. CA-PQ: PQ of objects whatever their class name. Floor: share of the
+true floor labelled *floor* / left without a label. s: median seconds a room for all stages
+on an RTX 3080. "Lifted masks" is our earlier pipeline, the same linked masks painted onto
+the same points (E152n), with small parts absorbed as in E59d. More columns, among them pose
+AUC and PQ of stuff: `experiments/LOG.md`, E158k.
+
+- **Labels: ahead of painted masks everywhere.** On the same points, PQ of objects rises by
+  0.039 to 0.055 on ScanNet++ (standard error at most 0.009, better in 16 to 20 of 20 rooms)
+  and by 0.062 to 0.067 on Hypersim (at most 0.020, 10 or 11 of 11). mIoU rises by 0.024 to
+  0.031 and by 0.034 to 0.039; on Hypersim that is two standard errors at most.
+- **Against PanSt3R v2: it depends on the domain.** On ScanNet++, where it was trained, it
+  leads mIoU by 0.07 (17 of 20 rooms) and PQ things by 0.016 to 0.035, under two standard
+  errors; ours leads when class names do not count (CA-PQ). On Hypersim ours leads all three.
+- **The filter is for a clean cloud, not for labels.** Normal errors fall by 21 to 59 %,
+  flying points by 5 to 29 %, and F@2cm stays within 0.8 points. It drops 9 to 20 % of the
+  pixels, thin things among them. With those counted as errors, its cloud scores below the
+  *unfiltered* lifted masks in PQ things on seven of eight pairs.
+- **The tables judge a label by its pixel, not by where its point lies.** This is the team's
+  rule, and it is hard on the filter and kind to clouds with misplaced points. On dev (E158l)
+  we also asked what the nearest point says at each true surface point. The filter then costs
+  0.015 PQ things instead of 0.07 to 0.08, and its cloud beats the unfiltered lifted masks. If a
+  pixel is right only when its point lies within 5 cm of the truth, the filter still costs 0.04
+  to 0.07, because 70 to 91 % of what it drops was that close. Ours keeps its lead in PQ
+  things over lifted masks under every rule; PanSt3R v2's mIoU lead on ScanNet++ vanishes
+  under the last two, on only five rooms.
+- **Better geometry helps objects a little, on ScanNet++ only:** 0.015 PQ things from Déjà
+  View to LoopMap or to EB-ResDBA. On Hypersim it is nothing.
+
+![Classes, instances and a cutout of two val rooms on Déjà View + EB-ResDBA. Left out by SAM 3, the ScanNet++ floor is gray in the lifted masks; ours recovers 36 % of it and calls 45 % wall. In the Hypersim room ours closes floor and walls, and most of the small hanging lamps are lost in every prediction. The numbers judge pixels: the filtered cloud, which looks cleanest, pays for every point it drops](experiments/figures/e158i_val_panoptic_teaser.webp)
+
+![Left: Chamfer distance per room, raw (ring) and refined by EB-ResDBA (dot); left of the ring is better. It helps Déjà View in 26 of 31 rooms and LoopMap in 17. Right: mean label scores on the full clouds](experiments/figures/e158i_val_summary_plots.webp)
+
+\* Not pre-registered: without PanSt3R's points beyond 10 times the 90th-percentile radius
+(at most 0.0045 % of them), which lead the least-squares alignment astray. The protocol's
+own numbers are Chamfer 9.58 and 71.6 cm. The same rule drops no point of ours.
+† PanSt3R v2 is trained on ScanNet++ train, val rooms held out. Déjà View's training mix is
+3.96 % ScanNet++ and 0.69 % Hypersim, rooms not stated; LoopMap's data is not disclosed.
+‡ Neither val split is blind. ScanNet++ val was read by E128, E130, E131, E134, E136, E144,
+E152e-g, E152o and E158i; Hypersim val by most experiments since E34, among them this
+pipeline's parts in E59, E130, E136, E144, E152p and E158i. The last steps were removed on
+dev, but after E158i had scored the older pipeline on val. No E158 run read `test`. Two
+earlier experiments did, on other questions: E69e (one component with oracle inputs, 26
+Hypersim rooms) and an unmerged E128 study of 15.12. (LoopMap's geometry on all 50 prepared
+ScanNet++ rooms, 25 of them `test`; not in `LOG.md`).
+
+### v0.2: the same labels in less time, and for 100 photos
+
+Tables 1 and 2 were scored with v0.1 (E158). The code now is v0.2 (E159): SAM 3 without the work
+that none of its detections uses, linking between the 20 photos that share most, and the energy on
+shared spots first (Method, step 3). Both versions on the two val splits, v0.1 → v0.2, same
+geometry and masks, scored once after v0.2 was frozen on dev:
+
+| | mIoU | PQ things | CA-PQ | floor right | s | linking + labels, slowest room (s) |
+|---|---|---|---|---|---|---|
+| ScanNet++, Déjà View | 0.307 → 0.307 | 0.272 → 0.273 | 0.459 → 0.456 | 0.916 → **0.912** | 52 → 27 | 67 → 10 |
+| ScanNet++, Déjà View + EB | 0.311 → 0.310 | 0.287 → 0.289 | 0.484 → 0.485 | 0.910 → 0.909 | 61 → 35 | 65 → 7 |
+| ScanNet++, LoopMap | 0.311 → 0.312 | 0.286 → 0.290 | 0.491 → 0.496 | 0.912 → 0.919 | 74 → 48 | 60 → 7 |
+| ScanNet++, LoopMap + EB | 0.314 → 0.314 | 0.291 → 0.293 | 0.496 → 0.497 | 0.912 → 0.919 | 82 → 56 | 59 → 7 |
+| Hypersim, Déjà View | 0.420 → 0.423 | 0.319 → 0.319 | 0.410 → 0.418 | 0.972 → 0.969 | 38 → 16 | 67 → 18 |
+| Hypersim, Déjà View + EB | 0.419 → 0.420 | 0.321 → 0.326 | 0.415 → 0.432 | 0.974 → 0.971 | 45 → 25 | 65 → 16 |
+| Hypersim, LoopMap | 0.424 → 0.426 | 0.319 → 0.318 | 0.426 → 0.436 | 0.981 → 0.979 | 65 → 42 | 66 → 15 |
+| Hypersim, LoopMap + EB | 0.425 → 0.426 | 0.322 → 0.323 | 0.438 → 0.447 | 0.976 → 0.974 | 73 → 50 | 64 → 14 |
+
+![Left: seconds and peak memory from 10 to 100 photos of one living room. v0.1 runs out of memory at 40 photos; v0.2 takes 79 s and 7.7 GB for 100. Right: ScanNet++ dev, score against seconds. v0.2 scores as v0.1 in 26 instead of 44 s. Showing SAM 3 only 6 to 14 of the 20 photos is faster and costs up to 0.07 PQ of things. PanSt3R v2 matches v0.2 in PQ of things in half the time and is 0.10 behind in class-agnostic PQ](experiments/figures/e159_v02_scaling_pareto.webp)
+
+- **The scores are the same, with one exception.** We allowed 0.003 below v0.1, written down before.
+  Floor right on ScanNet++ with Déjà View falls by 0.0046, because of one room (0.76 → 0.68). The floor
+  also loses 0.001 to 0.003 in most other rooms. No gain in the table is over two standard errors.
+- **Time grows with the photos to the power 1.05,** from 7.0 s for 10 to 78.9 s for 100 (one Hypersim room,
+  median of 3 runs). SAM 3 is three quarters of it. The labels alone take 0.4 to 4.6 s.
+- **Three runs agree in every bit,** in all 31 val rooms. None of v0.1's 32 repeats on dev did, and it gave
+  18 to 46 % of the points with several candidate objects one that was not their best, because it
+  wrote votes to the GPU in an undefined order. v0.2 corrects that.
+- **Slow rooms remain.** Dev suggested at most 2.1 s for linking and labels; on val 40 of 124 cases
+  take over 3 s, and the slowest 18 s.
+
+s: median seconds a room for all stages. In v0.2's, SAM 3 counts as timed in one dev room per dataset
+(23.8 and 11.9 s), since it takes the same in every room.
+
+### Limitations
+
+- What SAM 3 misses in every photo stays missing, or becomes floor or wall. On dev, 4 % of the
+  pixels of ScanNet++'s scored things end as floor, wall or ceiling (2 to 7 % a room), and 8 %
+  on Hypersim (5 to 11 %). With objects outside the benchmark's classes it is 23 % on ScanNet++.
+- Names are SAM 3's. The trained naming probe [below](#next-to-the-teams-other-label-steps) does
+  better, `--names` switches it on.
+- Better geometry gives better labels only in part, see above. EB-ResDBA helps Déjà View and
+  hurts LoopMap on ScanNet++, where LoopMap's cameras are already good. On Hypersim plain
+  [ResDBA v0.2](docs/refinement.md#one-frozen-pipeline-against-panst3r-v2-e152o-p) rescues
+  LoopMap further: 4.33 cm against EB-ResDBA's 6.06.
+- The filter removes thin objects and, where a backbone's depth is biased, right points. It
+  leaves flying points that fewer than two photos contradict.
+- The time is mostly SAM 3's: one pass per class name and photo. Showing it fewer photos
+  (`--keyframes`, `--coverage`) saves seconds but loses objects, see v0.2 below.
+- Tables 1 and 2 are v0.1's, whose GPU solve is not repeatable: in 2 of 32 dev runs one small
+  object came or went, which moved that room's scores by up to 0.016. v0.2 is repeatable. Its
+  labels were not scored behind the filter.
+
+## The project's hypothesis
+
+At the midterm we asked "Can multi-view instance masks improve a feed-forward 3D
+reconstruction after the fact?" and expected masks to make the *geometry* more accurate
+([#102](https://github.com/peter-hofinger/semantic-3d-refinement/issues/102)). They do not,
+see the next section. The plan drawn from that was to score "what masks might improve
+besides Chamfer: PQ and mIoU of the labeled cloud". E158 is that test, with the roles
+swapped: geometry improves the *masks*. On val:
+
+| Claim | Holds? |
+|---|---|
+| A step after the networks improves the 3D panoptic labels | Yes, over our own lifted masks: every mean on both datasets and all four geometries, also without each one's best room. Hypersim's mIoU gain is two standard errors at most |
+| No point is dropped, moved or invented | Yes. Every pixel stays a point; the filter is an option and lowers the label scores, less so if labels are judged on the surface |
+| Nothing is trained | We fit no weights. SAM 3 and the backbones are pretrained, each dataset brings its own list of class names, and the constants in `configs/panoptic_surface.yaml` were chosen by hand on dev |
+| It works on any backbone | On the two we tried, each raw and refined |
+| It beats a trained panoptic network | Outside PanSt3R v2's training domain. Inside it, PanSt3R names better |
+
+### Next to the team's other label steps
+
+Same photos, Déjà View's pixels, same scorer, means over rooms; mIoU / PQ / PQ things. The
+runs come from different days, but PanSt3R v2's PQ, scored in both E144a and E152o, moves by 0.003 at
+most. 0.482 is E59d's mean plus the mean gain E136a reports.
+
+| Labels | by | ScanNet++ val | Hypersim val | trained by us |
+|---|---|---|---|---|
+| SAM 3 masks, linked, touching ones merged (E9-E17, E59c) | Mircea, Pouya, Peter | 0.234 / 0.204 / 0.158 | 0.349 / 0.286 / 0.198 | no |
+| + parts absorbed into their object (E59d, scored in E130h) | Pouya, Mircea | 0.276 / 0.281 / 0.225 | 0.381 / 0.336 / 0.252 | no |
+| + only parts under 500 px: the *lifted masks* above (E152n) | Peter | 0.283 / 0.286 / 0.232 | 0.386 / 0.339 / 0.256 | no |
+| votes and one energy on the surface (E158) | Peter | 0.307 / 0.336 / 0.272 | 0.420 / 0.397 / 0.319 | no |
+| E59d's objects, renamed by a probe on DINOv3 features (E136a, E136d) | Mircea | 0.334 / 0.310 / 0.258 | 0.482 / 0.398 / - | on each dataset's train split |
+| **the surface labels (v0.2), things renamed by that probe (E145a)** | Pouya, on Peter's and Mircea's parts | **0.357** / **0.378** / **0.319** | **0.506** / **0.463** / **0.396** | on each dataset's train split |
+
+**Regions from the surface, names from the probe: together they beat either alone** (E145a).
+The probe learns how a dataset uses its names from 150 labelled rooms, so this row is trained and
+stays an option (`--names`). Against SAM 3's names on the same regions, mIoU rises by 0.049 on
+ScanNet++ (standard error 0.012, 15 of 20 rooms) and by 0.083 on Hypersim (0.034, 8 of 11), and by
+0.05 to 0.10 on the other three geometries. PanSt3R v2's lead in mIoU on ScanNet++ shrinks to
+0.012 to 0.026, under two standard errors. Over the probe on E59d's objects the gain is clear in PQ
+on ScanNet++ (18 of 20 rooms); in mIoU, 0.02 on both datasets, it is under two standard errors.
+Perfect names on the same regions would reach 0.573 and 0.631 mIoU.
+
+![Top: the bedroom with SAM 3's names, the probe's and the true ones; the sideboard becomes a cabinet, the wardrobe is wrong both times. Bottom: mIoU of every val room before and after; five ScanNet++ and three Hypersim rooms lose](experiments/figures/e145a_surface_names.jpg)
+
+Votes of other views had failed here twice: at mask borders (E109a) and as a majority over
+finished objects (E152m, +0.003 PQ things). In E158 they vote on classes *before* objects
+are formed, and a view without a mask votes too. Which of the two differences matters was
+not tested. Filling blank pixels from matched pixels of other views (E102am) gained 0.014 PQ on
+Hypersim val.
+
+## Does refinement guided by segments help? No
+
+The question this repository started with. Chamfer distance in cm, lower is better, 20 views
+at 504 px on Hypersim: **dev** is 3 rooms where choices were made, **val** 11 rooms that
+checked them. Noise floor 0.036 cm (E40).
 
 | Question | Baseline | Result | Where |
 |---|---|---|---|
-| Does joint refinement (Gauss-Newton on inverse depth) beat the raw prediction? | Déjà View: dev 3.50, val 5.10 | No: dev 3.93, val 5.64. Accuracy improves (4.68 → 4.20 on dev), completeness loses more (2.32 → 3.66). On ETH3D it is worse on 13 of 13 scenes | [Evaluation](#evaluation-hypersim), E26a |
+| Does joint refinement (Gauss-Newton on inverse depth) beat the raw prediction? | Déjà View: dev 3.50, val 5.10 | No: dev 3.93, val 5.64. Accuracy improves (4.68 → 4.20 on dev), completeness loses more (2.32 → 3.66). On ETH3D it is worse on 13 of 13 scenes | [docs/refinement.md](docs/refinement.md#evaluation-hypersim), E26a |
 | Does it beat simply dropping Déjà View's least dense points, at equal completeness? | Voxel-density filter | No: dev accuracy 3.09 cm for the filter, 4.20 for the refiner. Val was not run | E45 |
 | Do the segments explain what small gain there is? | The same refiner with no segments | No: ids permuted at random beat SAM 3 beyond noise, and ground-truth ids gain less than SAM 3's. Chamfer against no segments, dev: SAM 3 -0.069, ground truth -0.021, permuted -0.249 (val: -0.119, -0.043, -0.346) | E8a, E26a |
 | Does the best filter's semantic part help? | The same cut, every pixel one instance (plain voxel density): val 3.76 | No: SAM 3's instances 3.82 (better on 3 of 11 scenes), ground truth 3.70 (6 of 11, median within noise), ids permuted per view 4.31 | E86a |
@@ -25,108 +271,51 @@ Noise floor 0.036 cm (E40).
 | Does fine-tuning Déjà View (LoRA) help? | Déjà View: val 5.10 | Barely: val 4.74, lower on 7 of 11 scenes, but one scene (Déjà View 16.4 cm) carries the mean; without it 4.01 against 3.98, and two scenes get 12-35% worse. Kept states were picked on val, so this is an upper estimate | E52b, E94a |
 | Do segments help inside Déjà View, as token pooling learned next to LoRA? | LoRA without segments: val 4.743, seed range 0.096 | No: pooling over ground-truth instances 4.727, over 3×3 grid tiles 4.699; with a per-token gate 4.704 and 4.731, all within the seed range of LoRA alone and of each other (dev, where they trailed by 0.07-0.10, the same). Three seeds per arm | E52b, E87a, E94a |
 
-In the current energy the segments only switch off part of the cross-view term (E8a-E8c);
-`experiments/LOG.md` holds every setting we kept and why.
-
-### One frozen pipeline against PanSt3R v2 (E152o-p)
-
-Our decoupled pipeline: a frozen backbone (Déjà View or LoopMap), optionally refined by
-[ResDBA v2](https://github.com/peter-hofinger/resdba) (774fa91), then SAM 3 masks
-linked across views. We compare it with PanSt3R v2, one network that predicts both
-points and panoptic labels. All arms get the same 20 views, the same alignment (one
-Sim(3) per scene) and the same scorer. Means over scenes. Chamfer in cm, lower is
-better; AUC@3 is pose accuracy. Spatial QA is Gemini Helium (MRA, 0-100) answering
-count, size and distance questions from each arm's object list. The true list scores
-99.8; 120 calls cost $1.05. `experiments/scripts/e152n_table1.py`, LOG E152o and E152p.
-
-**Table 1, ScanNet++ val, 20 scenes, PanSt3R's training domain†‡**
-
-| | Chamfer | AUC@3 | mIoU | PQ things | spatial QA | s / scene |
-|---|---|---|---|---|---|---|
-| Déjà View | 1.94 | 0.825 | 0.283 | 0.232 | 34.4 | 62 |
-| Déjà View + ResDBA | 1.73 | 0.950 | 0.281 | 0.232 | 36.0 | 67 |
-| LoopMap | **1.23** | **0.963** | 0.282 | 0.240 | 35.3 | 81 |
-| LoopMap + ResDBA | 1.39 | 0.954 | 0.283 | 0.232 | 35.3 | 88 |
-| PanSt3R v2 | 9.58 (5.40\*) | 0.490 | **0.383** | **0.307** | **36.2** | **13** |
-
-**Table 2, Hypersim val, 11 scenes, outside PanSt3R's training data‡**
-
-| | Chamfer | AUC@3 | mIoU | PQ things | class-agnostic PQ things | s / scene |
-|---|---|---|---|---|---|---|
-| Déjà View | 5.10 | 0.963 | 0.386 | 0.256 | 0.329 | 33 |
-| Déjà View + ResDBA | **3.94** | 0.988 | 0.386 | 0.253 | 0.334 | 42 |
-| LoopMap | 7.59 | 0.987 | 0.386 | 0.256 | 0.336 | 58 |
-| LoopMap + ResDBA | 4.33 | **0.989** | **0.387** | **0.258** | **0.345** | 67 |
-| PanSt3R v2 | 71.6 (16.3\*) | 0.615 | 0.363 | 0.230 | 0.307 | **14** |
-
-- **Geometry:** every arm of ours beats PanSt3R on Chamfer and AUC@3 on at least 19 of
-  20 and on 11 of 11 scenes.
-- **Labels:** PanSt3R names better in its training domain (mIoU +0.10, ahead on 19 of 20
-  scenes). Outside it, ours is ahead, though within the scene spread (+0.023, 8 of 11).
-- **ResDBA:** it helps Déjà View on both datasets. It hurts LoopMap on ScanNet++, where
-  LoopMap's poses are already good (+0.16 cm, worse on 16 of 20 scenes). On Hypersim it
-  rescues two scenes where raw LoopMap fails.
-- **Spatial QA:** better geometry barely changes Gemini's answers. Against PanSt3R
-  (median Chamfer 1.51 vs 2.57 cm), Déjà View + ResDBA scores +3.6 on size and distance
-  (sd 18, 11 scenes up, 9 down) and ties overall (−0.2). A misnamed object costs the
-  whole answer.
-
-\* Diagnostic, not pre-registered: drop every point farther from the cloud's median
-than 10× its 90th-percentile radius, then score again with the same protocol. At most
-0.0045 % of PanSt3R's points are dropped, and the least-squares Sim(3) had followed them.
-Our arms lose no point under the same rule. Medians: PanSt3R 2.43 cm on ScanNet++ and
-11.0 on Hypersim. The protocol number is the one outside the parentheses.
-† PanSt3R v2 is trained on ScanNet++ train (val scenes held out). Déjà View's training mix
-is 3.96 % ScanNet++ and 0.69 % Hypersim; LoopMap's training data is not disclosed.
-‡ Neither val split is blind: E128 (ResDBA's geometry) and E144a (PanSt3R's labels) read
-them before. The plan and predictions were committed before scoring, and nothing was
-tuned after; `test` is unread. All arms run from the same 504 px views; for LoopMap
-these are upsampled to 768 px.
+The energy, its constants, the full protocol and the ETH3D comparison are in
+[docs/refinement.md](docs/refinement.md). `experiments/LOG.md` holds every setting we kept,
+what we rejected, and the plan written before each run.
 
 ## Reproduce
 
-Needs an RTX 3080-class GPU and access to the gated `facebook/sam3` weights
-(`uv run hf auth login`). Not re-run from a clean clone since the last change; the
-numbers above come from the runs named in `experiments/LOG.md`.
+An RTX 3080-class GPU (10 GB) and access to the gated `facebook/sam3` weights
+(`uv run hf auth login`). From download to one labelled room; the last command takes under
+half a minute:
 
 ```bash
-uv sync --all-groups
-uv run hypersim-download --splits dev && uv run hypersim-prepare --splits dev
-uv run python -m src.analysis.scene_eval --cfg configs/eval_hypersim.yaml --splits dev
+uv sync --all-groups && uv run hypersim-download --splits dev && uv run hypersim-prepare --splits dev
+uv run dejaview-predict data/processed/hypersim/ai_006_007_cam_00/views_n20_uniform_504.npz
+uv run python -m src.panoptic_surface data/processed/hypersim/ai_006_007_cam_00/{,dejaview_k16_}views_n20_uniform_504.npz --prompts configs/prompts/nyu40.txt --out outputs/bedroom.ply
 ```
 
-`scene_eval` reads cached Déjà View, SAM 3 and DSINE outputs; the commands that write them
-are listed under [Evaluation](#evaluation-hypersim).
-
-## Team and credits
-
-Pouya Shekarchizadeh Esfahani, Peter Hofinger, Mircea-Alexandru Răuțoiu. Project at TUM,
-Niessner Lab, supervised by Umut Kocasarı and Robin Borth. Everyone worked on every part.
-
-Built on, none of it copied in (third-party code lives in `data/third_party/`, git-ignored,
-at a pinned commit):
-
-- [Déjà View](https://github.com/nv-tlabs/dvlt) (NVIDIA, `dvlt` at f59bb18), the frozen
-  backbone; SAM 3 (Meta, gated weights) for masks.
-- BiNI's normal term (Cao et al., ECCV 2022), re-implemented from the paper in
-  `src/refinement/normals.py`; no BiNI code (GPL-3) is used. Normals from DSINE (Bae and
-  Davison, CVPR 2024; non-commercial licence), run outside git.
-- Hypersim (Roberts et al., ICCV 2021) and ETH3D for evaluation; the protocol follows
-  PanSt3R and Pano3D. PanSt3R, EPS3D and IGGT are run from their released code as
-  competitors in E26a. Alignment is Umeyama's (1991) similarity transform.
-
-## Setup
+Add `--names <probe.npz>` for the trained names (`experiments/scripts/e145a_surface_names.py fit`
+writes the probes from features of the train rooms), `--filter-visible` for the clean cloud and
+`--refine` for EB-ResDBA. The last needs two clones and both on the path; without the first, its
+tests skip:
 
 ```bash
-uv sync --all-groups
-cp .env.example .env   # only for ScanNet++: add your ScanNet++ token
+T=data/third_party; git clone https://github.com/peter-hofinger/resdba $T/resdba_release && git -C $T/resdba_release checkout 774fa91
+git clone https://github.com/Parskatt/RoMaV2 $T/romav2 && git -C $T/romav2 checkout 95c9968
+export PYTHONPATH=$T/resdba_release:$T/romav2/src
 ```
 
-## Data (ScanNet++)
+`--keyframes 10` or `--coverage 0.9` shows SAM 3 fewer photos. The command takes 26 s, with
+refining and filtering 45 s. v0.1 was also run from a clean clone (23.12.2026), with labels
+equal to the evaluated ones on 99.97 % of the points; v0.2 was run in our checkout only. The
+download of SAM 3's weights was not tested, they were cached. The default class names are
+ScanNet++'s and need its metadata, hence `--prompts` here.
+
+The tables come from `experiments/scripts/e158_surface.py`, on the backbones' and SAM 3's
+outputs cached by `e152n_table1.py`; the figures from `e158_surface_figures.py`. v0.2's numbers
+come from `e159_bench.py` and `e159_scores.py`, its figure from `e159_figure.py`.
+
+## Data
+
+### ScanNet++
 
 Scenes, assets and preprocessing settings live in `configs/scannetpp.yaml`.
 
 ```bash
+cp .env.example .env        # add your ScanNet++ token
 uv run scannetpp-download   # fetch scenes into data/scannetpp (official layout)
 uv run scannetpp-prepare    # subsample + resize -> data/processed/scannetpp/<scene>/views_*.npz
 ```
@@ -145,7 +334,7 @@ our `nvs_sem_val` scenes were among its training scenes is therefore unknown: tr
 ScanNet++ and Hypersim number here as possibly in-distribution for Déjà View, which favours
 it and, through it, every refiner built on it.
 
-## Data (Hypersim)
+### Hypersim
 
 Scenes and settings live in `configs/hypersim.yaml`, split into four sets of one camera
 trajectory per scene, none filtered by hand: **dev** (3 val scenes; choices are made
@@ -179,258 +368,84 @@ Hypersim's per-pixel maps, so `eval-instances` works unchanged. Notes:
   reflected room there.
 - 0.69 % of Déjà View's training data is Hypersim and its scene split is not published,
   so results on Hypersim may be slightly optimistic (full mix under
-  [Data (ScanNet++)](#data-scannet)).
+  [ScanNet++](#scannet)).
 
-## Pipeline
-
-```
-Views --backbone--> Geometry --segmenter--> Segmentation --refiner--> Geometry --> PointCloud
-```
+## Parts
 
 | Type | Contents |
 |---|---|
 | `Views` | images, intrinsics, cam_to_world |
-| `Geometry` | depth (N, H, W), confidence, intrinsics, cam_to_world |
-| `Segmentation` | instance id map (N, H, W), same id = same object in every view, -1 = none; class per id |
-| `PointCloud` | points, colors, instance id per point, class per id |
+| `Geometry` | depth (V, H, W), confidence, intrinsics, cam_to_world; from any backbone |
+| `Segmentation` | instance id map (V, H, W), same id = same object in every view, -1 = none; class per id |
+| `PanopticSurface` | points, normals, `Segmentation`, and which points the filter keeps |
+| `PointCloud` | points, colours, instance id per point, class per id; exports `.ply` |
 
-Each stage is a small interface (`Backbone.predict`, `Segmenter.segment`,
-`Refiner.refine`). Each also has a trivial implementation (flat depth, no objects,
-identity) so the pipeline's plumbing runs without a GPU or model weights:
+- **Backbones** (`src/backbone/`): Déjà View through `uv run dejaview-predict <views npz>`,
+  16 loop steps, weights download on first use; LoopMap through
+  `experiments/scripts/e152n_table1.py backbone loopmap768`. Anything saved as a `Geometry`
+  works.
+- **SAM 3** (`src/segmentation/linked.py`): one text prompt per class name, ScanNet++'s top
+  100 by default, score threshold 0.3, then masks are linked across photos by reprojection
+  (`associate.py`). Settings and how they were chosen: E9-E17 in the log. With NYU40's 37
+  prompts, SAM 3 takes 12 s for 20 photos and linking 0.6 s, at 3.3 GB (E159).
+- **Labels** (`src/segmentation/surface_labels.py`), **filter**
+  (`src/reconstruction/visible_points.py`), **EB-ResDBA**
+  (`src/refinement/calibrated_ba.py`); every value is in `configs/panoptic_surface.yaml`.
+- **`run-pipeline`** chains a backbone, SAM 3 and the older joint refiner; each stage also has
+  a trivial implementation, so the plumbing runs without a GPU or weights.
 
-```bash
-uv run run-pipeline data/processed/scannetpp/7b6477cb95/views_n20_uniform_504.npz
-```
+The `.ply` holds per point xyz, rgb, `instance` (-1 = none) and `semantic`, an index into the
+names listed as `comment class <i> <name>` in its header.
 
-## Déjà View
+## Evaluation
 
-Runs the released `nvidia/dvlt` checkpoint (16 loop steps, weights download on
-first use) and saves depth, confidence, per-pixel rays and cameras next to the
-views as `dejaview_k16_<views>.npz` (load with `src.geometry.Geometry.load`):
+Output pixel i matches true pixel i, so one Umeyama Sim(3) on the pixel pairs aligns a cloud
+and labels are scored per pixel, unaffected by drift. Classes are the dataset's full set, 100
+on ScanNet++ and NYU40 on Hypersim. Wall, floor and ceiling have no instances: all pixels of
+such a class in a room form one segment, in truth and prediction. Unlabelled true pixels are
+void for labels and count for geometry. There are no thresholds beyond the metrics' own
+definitions (`src/evaluation/labeled.py`). Per-pixel points and PQ over a whole scene follow
+PanSt3R and Pano3D, but scenes and views differ, so our numbers compare only to methods we ran
+ourselves.
 
-```bash
-uv run dejaview-predict data/processed/scannetpp/*/views_n20_uniform_504.npz
-```
+## Team and credits
 
-## Segmentation (SAM 3 + association)
+Pouya Shekarchizadeh Esfahani, Peter Hofinger, Mircea-Alexandru Răuțoiu. Project at TUM,
+Niessner Lab, supervised by Umut Kocasarı and Robin Borth. Everyone worked on every part.
 
-`--segmenter sam3` (`src/segmentation/linked.py`) runs SAM 3 image mode on every
-view (text prompts, default ScanNet++'s top-100 classes from
-`data/scannetpp/metadata/semantic_benchmark/top100.txt`, score threshold 0.3) and
-links the per-view masks across views by reprojecting them with the backbone's depth
-and cameras (`src/segmentation/associate.py`). Settings and how they were chosen:
-`experiments/LOG.md` (E9-E17). Needs access to the gated `facebook/sam3` weights
-(`uv run hf auth login`). With the 37 `configs/prompts/nyu40.txt` prompts of the evaluation, a
-20-view scene takes ~17 s for SAM 3 and ~0.6 s for the association on an RTX 3080, ~2.9 GB
-GPU memory (`experiments/LOG.md`, E39).
+Built on the following. None of it is copied in: third-party code lives in
+`data/third_party/`, git-ignored, at a pinned commit. Several licences are
+**non-commercial**, so the pipeline as evaluated is for research only.
 
-```bash
-uv run run-pipeline data/processed/scannetpp/7b6477cb95/views_n20_uniform_504.npz     --geometry data/processed/scannetpp/7b6477cb95/dejaview_k16_views_n20_uniform_504.npz     --segmenter sam3 --out outputs/7b6477cb95/cloud.ply
-```
-
-`--geometry` reuses a saved `dejaview-predict` output (`--backbone dejaview` runs
-Déjà View instead). Next to the cloud it saves `cloud_segmentation.npz`, which loads
-with `src.segmentation.Segmentation.load(path)`:
-
-- `instance_ids` (N, H, W) int32 at the views' resolution, -1 = no mask; the same id
-  is the same object in every view
-- `classes`: dict id -> class name (the prompt that found it)
-
-A refiner gets the same object as `Refiner.refine(views, geometry, segmentation)`.
-
-## Refinement (joint, all views)
-
-`--refiner joint` (`src/refinement/multiview.py`) refines the inverse depth of all views
-at once, per pixel as d = d⁰ + δ, cameras fixed, by Gauss-Newton with matrix-free
-conjugate gradients:
-
-E = E_d + E_mv + λ_n E_n + ‖δ‖², every weight 1 and λ_n = 1e-4 for E_n's units
-(`configs/refine.yaml`). E_d's weight is 1 by definition, since E's scale does not move its
-minimizer.
-
-- **E_d**: Huber anchor to Déjà View's depth, weighted by its confidence times the share
-  of views (its own included) that agree on the pixel's instance, so it weakens where views
-  disagree.
-- **E_mv**: overlapping views must agree on depth, only between pixels of one instance and
-  not where one view's surface hides the other's: a gap counts as occluded above Otsu's
-  threshold on the scene's gaps (about 4 % on Hypersim), so there is no tolerance to set.
-- **E_n**: BiNI's normal term on DSINE normals (`src/refinement/normals.py`), the only
-  shape term: only between pixels of one instance and cut on the input's occlusion
-  contours. DSINE is non-commercial and stays outside git
-  (`data/third_party/dsine_hub`); `uv run dsine-predict <views npz>` caches its normals.
-
-**Hand-set constants (E40, issue #28).** Each was varied alone on the three dev scenes,
-against a noise floor of 0.033 / 0.037 / 0.036 cm (accuracy / completeness / Chamfer). Only
-λ_d and the confidence exponent were removed. The rest stay, for these reasons:
-
-| Constant | Value | Why it stays |
+| | Used for | Licence |
 |---|---|---|
-| λ_mv, λ_δ | 1, 1 | 0.3 and 3 trade accuracy for completeness beyond noise on dev; λ_δ = 0 is singular |
-| E_mv neighbours | 4 | 2 and 8 trade the same way; all 19 views exceed 10 GB |
-| E_d Huber threshold | 0.05 | removing it ties on dev, but failed the val check (see below) |
-| E_mv border margin | 1 px | keeps the four bilinear corners in the image; 0 px failed the same val check |
-| E_n occlusion cut | 0.02 | Otsu's per-scene threshold ties on dev, but on val reaches 0.067, beyond what dev tested |
-| E_n cut window, closing budget | 7 px | spans Déjà View's 2-4 px edge ramps; 3-11 px tie, no closing loses 0.05 cm |
-| E_d weight | c × u | dropping c ties on dev (E37); combined with the three above, accuracy got worse on all 11 val scenes, and on dev restoring c recovered most of it |
-| λ_n, DSINE | 1e-4 | issue #21 |
-| Gauss-Newton × CG, CG tol | 5 × 10, 1e-3 | issue #10: where Gauss-Newton levels off, 4.2 → 1.9 s per scene |
+| [Déjà View](https://github.com/nv-tlabs/dvlt) (NVIDIA, f59bb18) | backbone | code Apache 2.0, weights NVIDIA License (non-commercial) |
+| [LoopMap](https://github.com/facebookresearch/loopmap) (Meta, 55eeb37) | backbone | FAIR Noncommercial Research License |
+| [SAM 3](https://github.com/facebookresearch/sam3) (Meta) | masks | SAM License, gated weights |
+| [RoMa v2](https://github.com/Parskatt/RoMaV2) (95c9968) | matches in `--refine` | MIT; its DINOv3 part has Meta's DINOv3 licence |
+| [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2) Large | depth prior in `--refine` | CC BY-NC 4.0 |
+| [ResDBA](https://github.com/peter-hofinger/resdba) (774fa91) | solver in `--refine` | our own |
+| [PanSt3R v2](https://github.com/naver/panst3r) (NAVER, 0253909) | comparison | PanSt3R Non-Commercial License |
+| [ScanNet++](https://kaldir.vc.in.tum.de/scannetpp/) (Yeshwanth et al., ICCV 2023) | data | ScanNet++ Terms of Use, non-commercial |
+| [Hypersim](https://github.com/apple/ml-hypersim) (Roberts et al., ICCV 2021) | data | CC BY-SA 3.0 |
 
-On dev, removing Huber, the border margin and the fixed cut each tie. Combined, they cost 0.5 cm
-in one val scene (ai_009_009, where Déjà View fails), which put the val means beyond noise, so
-all three stay. Three dev scenes cannot separate settings that only matter on failures. Details
-are in E40 in `experiments/LOG.md`.
-
-```bash
-D=data/processed/scannetpp/5ee7c22ba0
-uv run run-pipeline $D/views_n20_uniform_504.npz --geometry $D/dejaview_k16_views_n20_uniform_504.npz \
-    --segmenter sam3 --refiner joint --out outputs/5ee7c22ba0/cloud.ply
-```
-
-`cloud.ply` holds per point xyz, rgb, `instance` (same id = same object in every view,
--1 = none) and `semantic` (index into the class names listed as `comment class <i>
-<name>` in the header). Next to it: `cloud_backbone.npz` (Déjà View), `cloud_geometry.npz`
-(refined) and `cloud_segmentation.npz`.
-
-## Evaluation (Hypersim)
-
-One protocol for every variant (`src/analysis/scene_eval.py`, `configs/eval_hypersim.yaml`).
-Geometry comes first, segmentation second.
-
-- **Data:** the splits of `configs/hypersim.yaml`, 20 evenly spaced views per scene, 504 px.
-  Every energy weight is 1 except λ_n = 1e-4, which sets E_n's units; E40 and E21a varied
-  them on dev and kept these values.
-- **Output:** per input pixel, a 3D point in view 0's frame (V, H, W, 3) and an instance id
-  (V, H, W). The same id means the same object in every view. Each id has a class and a
-  confidence.
-- **Alignment:** one Umeyama Sim(3) on the pixel pairs, since output pixel i matches
-  ground-truth pixel i.
-- **Classes:** the dataset's full label set (Hypersim: all 40 NYU40 classes). Wall, floor and
-  ceiling have no instances in Hypersim, so all pixels of such a class in a scene form one
-  segment, in both ground truth and prediction. Unlabeled pixels are void for label scores,
-  but still count for geometry.
-- **Labels:** scored per pixel, so geometric drift doesn't affect them.
-- **Thresholds:** none beyond the metrics' own definitions.
-
-| Tier | Metrics |
-|---|---|
-| Headline | mean accuracy, mean completeness, mean Chamfer (all uncapped), mIoU, PQ^sc, class-aware AP |
-| Supplementary | medians, SQ, RQ, PQ / SQ / RQ for objects (_th) and background (_st), AP50, AP25, class-agnostic AP, refinement runtime |
-| Debug (team only) | all scores per class, alignment scale |
-
-- **Aggregation:** every split except stress gets a split aggregate. Dev, val and stress also
-  get per-scene scores. mIoU pools each class over the split's scenes, then averages over
-  classes. All other scores are averaged over the scenes. Within a scene, PQ averages over
-  classes appearing in the ground truth or prediction, and AP over object classes in the
-  ground truth.
-- **Comparability:** per-pixel points and labels and PQ^sc follow PanSt3R and Pano3D, and the
-  evenly spaced views follow Pano3D. Our numbers are not directly comparable to
-  competitors, because scenes, classes and scored views differ. Comparing requires running
-  their methods on this protocol.
-
-**Competitors' geometry on ETH3D (E26a, issue #26).** ETH3D's 13 high-res training
-scenes (7 indoor, 6 outdoor; in none of the methods' listed training sets), 20 views at
-504 px, each output aligned by its own Sim(3); mean / median over the scenes, cm, ↓
-(`experiments/results/e26a_eth3d.txt`, `experiments/figures/e26a_eth3d.png`). Every method
-at its released checkpoint and its own settings, nothing tuned. PE3R is not in the table:
-it needs more than the 3080's 10 GB, and we dropped it rather than wait on the cluster.
-
-| | accuracy | completeness | Chamfer |
-|---|---|---|---|
-| Déjà View | 12.22 / 8.99 | **7.76** / **5.54** | **9.99** / **7.26** |
-| Refined, no segments | **12.15** / **8.71** | 9.50 / 6.58 | 10.82 / 7.65 |
-| Refined, SAM 3 (ours) | 12.22 / 8.76 | 9.29 / 6.37 | 10.75 / 7.56 |
-| Refined, permuted SAM 3 | 12.32 / 8.80 | 8.89 / 6.18 | 10.60 / 7.49 |
-| Déjà View, filtered (instance voxel density, q 0.5) | **6.11** / 4.41 | 7.86 / 5.73 | **6.99** / 5.38 |
-| flag-refine-filter (E27a, issue #27) | 6.13 / **4.37** | **7.85** / 5.66 | **6.99** / **5.38** |
-| PanSt3R v2 | 88.88 / 35.05 | 154.16 / 21.36 | 121.52 / 28.76 |
-| EPS3D | 38.24 / 28.70 | 33.57 / 17.21 | 35.90 / 24.36 |
-| IGGT | 26.56 / 13.33 | 27.09 / 8.37 | 26.83 / 10.85 |
-
-Our refinement is worse than its input on Chamfer on all 13 scenes. The segments beat no
-segments on 11 of 13 by 0.07 cm (mean), but randomly permuted ids beat the real ones on 12 of
-13, so the semantics are not what helps here. Déjà View leads every competitor on the mean;
-IGGT has the best indoor median (Chamfer 3.81 against 6.20) and fails outdoors; PanSt3R's
-frozen MUSt3R_512_cvpr breaks on 5 scenes (over 2 m). The filter, not the refinement,
-carries flag-refine-filter here: Chamfer 9.99 -> 6.99 cm against Déjà View on all 13 scenes,
-but a tie with the filter alone on the same pixels (median -0.02 cm, 9 of 13 scenes).
-
-```bash
-uv run hypersim-download --splits dev stress && uv run hypersim-prepare --splits dev stress
-uv run python -m src.analysis.scene_eval --cfg configs/eval_hypersim.yaml --splits dev stress   # inputs: dejaview-predict, dsine-predict, sam3-segment
-uv run python -m src.analysis.scene_figures --run runs/eval_hypersim-<time>
-```
-
-Every energy weight 1 but λ_n, Gauss-Newton 5 × 10 (`figures/eval_hypersim-20261110-093416`;
-about 1 min for both splits on an RTX 3080, refinement 2 s per scene). Its `presentation/` folder holds the shared bedroom at the views of
-issue #7 (18, 0, 12, 6), `debug/` everything else. Déjà View → Refined:
-
-| cm, ↓ | dev aggregate | living room | bedroom | lobby |
-|---|---|---|---|---|
-| accuracy | 4.68 → 4.20 | 2.19 → 1.79 | 2.52 → 2.21 | 9.31 → 8.60 |
-| completeness | 2.32 → 3.66 | 1.01 → 1.40 | 1.17 → 1.71 | 4.80 → 7.87 |
-| Chamfer | 3.50 → 3.93 | 1.60 → 1.59 | 1.85 → 1.96 | 7.05 → 8.23 |
-
-| labels (both variants) | dev aggregate | living room | bedroom | lobby |
-|---|---|---|---|---|
-| mIoU | 0.360 | 0.345 | 0.413 | 0.457 |
-| PQ^sc | 0.292 | 0.286 | 0.269 | 0.321 |
-| AP | 0.216 | 0.228 | 0.276 | 0.145 |
-
-- **Refinement does not improve Chamfer on dev:** it is 3.50 → 3.93 cm, 0.01 cm better in
-  the living room and worse elsewhere. Accuracy improves on every scene and
-  disagreement between overlapping views falls 6-7×, but the refined surfaces are thinner
-  than Déjà View's scatter, so completeness loses more than accuracy gains, most in the
-  large lobby. No weight improves both: λ_mv, λ_δ and the neighbour count each trade
-  accuracy against completeness on dev (E40).
-- **Against simply dropping points** (E45, issue #27): Déjà View's points cut by a per-pixel score at the
-  scene's own quantiles until they are exactly as complete as the refiner's output (3.66 cm on dev), and scored by
-  the same protocol. Dev accuracy at that completeness: voxel density 3.09, confidence 3.52, PCL's statistical
-  outlier removal 3.80, the refiner 4.20 cm; depth gradient (4.73), MoGe's depth edge (4.59), random (4.68) and
-  multi-view consistency (4.33) do worse than the refiner. Voxel density beats it on all 3 dev and 3 stress scenes.
-  The refinement buys less accuracy per unit of completeness than dropping points does; val was not run.
-  Refining only the points a filter keeps does not change that: below voxel density's own curve, above
-  confidence's only where completeness is already 5 cm or worse (dev, 3 scenes).
-  Averaging each voxel's points into one (voxel fusion) does not help either; the best of seven voxel
-  variants counts only the points of the pixel's own SAM 3 instance (3.00 cm, dev; chosen on dev, gain over
-  voxel density beyond noise only in the lobby).
-  The instance part does not survive val (E86a): at q 0.5 the same cut with every pixel in one
-  instance, plain voxel density, is 0.055 cm better in Chamfer than SAM 3's ids (3 of 11 scenes
-  favour SAM 3), ground-truth ids are within noise of it (median -0.004 cm), and ids permuted per
-  view are 0.548 cm worse: the filter works through the cross-view count, not the semantics.
-  Compared at equal completeness instead (E86b), SAM 3's ids still lose (+0.058 cm accuracy, 2 of 11).
-- **Stress** (tilt-shift cameras, no aggregate) shows the same pattern: Chamfer 2.17 → 2.37 in
-  the kitchen, 15.29 → 15.93 in the conference room, 3.99 → 4.34 in the restaurant.
-- **Labels** are the linked SAM 3 masks and do not move with refinement. mIoU counts classes
-  SAM 3 finds but the scene lacks (4-5 per dev scene) as 0. The dev mIoU is pooled over 29
-  classes (0.360); the mean of its scenes would be 0.405.
-- **Noise:** GPU sums are not bitwise reproducible; repeated runs on one GPU agree to
-  0.00002 cm on the dev aggregate, two GPUs to about 0.035 cm (E40).
-- **Val** (11 scenes no value was chosen on; E40 used it to reject three changes, `--splits
-  val`, RTX 3080) confirms it: accuracy 6.06 → 5.70 cm (better on 10 of 11), completeness
-  4.14 → 5.58 cm (worse on all 11), Chamfer 5.10 → 5.64 cm (worse on 10 of 11). Per scene:
-  E41 in `experiments/LOG.md`.
-- `test` runs with the same command once its inputs are cached; it has not been run.
+Ideas: the primal-dual solver of Chambolle and Pock (2011), label costs of Delong et al.
+(2012), normal averaging after Alexa et al. (2003) and Keller et al. (2013), patch checks as
+in PatchMatch stereo (Schönberger et al., 2016), Umeyama's alignment (1991). In the
+joint refiner, BiNI's normal term (Cao et al., ECCV 2022) is re-implemented from the paper, no
+GPL-3 code is used; its normals come from DSINE (Bae and Davison, CVPR 2024; non-commercial),
+run outside git. ETH3D, EPS3D and IGGT serve the comparison in `docs/refinement.md`.
 
 ## Layout
 
 ```
-configs/            YAML configs
-data/               downloaded and preprocessed files (git-ignored)
-src/                the code, imported as `src`
-  loaders/          dataset loaders and the shared Views format
-    scannetpp/      download, scene loading, preprocessing
-    hypersim/       download, scene loading, preprocessing + ground truth
-  geometry.py       Geometry (depth + cameras), lifting to 3D
-  backbone/         Backbone interface, Déjà View (dejaview.py), SegVGGT (segvggt.py)
-  segmentation/     Segmentation, Segmenter interface, SAM 3 + association
-  refinement/       Refiner interface; joint refinement by Gauss-Newton (multiview.py),
-                    the normal term on DSINE normals (normals.py)
-  output.py         PointCloud, PLY export
-  pipeline.py       chains the stages
-  evaluation/       metrics against ground truth: instances (instances.py), labeled
-                    output (labeled.py: accuracy, completeness, Chamfer, mIoU, PQ, AP)
-  analysis/         the Hypersim protocol (scene_eval.py), its figures and point renders
-experiments/        the experiment log (LOG.md), one script per experiment, results, figures
-figures/            refinement figures, one folder per run with a README
-tests/
+configs/            every setting; panoptic_surface.yaml for this pipeline
+src/panoptic_surface.py      entrypoint: posed depth maps in, labelled cloud out
+src/segmentation/   SAM 3, linking across views, surface labels
+src/reconstruction/ visible-point filter
+src/refinement/     EB-ResDBA, and the refiners of docs/refinement.md
+src/backbone/, src/loaders/, src/geometry.py, src/output.py
+src/evaluation/, src/analysis/   metrics, the Hypersim protocol, renders
+experiments/        LOG.md, one script per experiment, results, figures
+tests/              CPU only, in minutes, no weights or data needed
 ```

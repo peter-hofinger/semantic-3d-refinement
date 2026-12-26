@@ -29,12 +29,10 @@ chosen on every 5th train scene unless given) and scores E134a's arms plus the p
 
 import sys
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import torch
-from transformers import AutoImageProcessor, AutoModel
 
 from experiments.scripts import e134a_naming
 from experiments.scripts.e130a_label_errors import SEGMENTS, STEM, mains
@@ -43,37 +41,15 @@ from src.geometry import Geometry
 from src.loaders import Views
 from src.loaders.ground_truth import GroundTruth
 from src.segmentation.base import NO_INSTANCE, Segmentation
+from src.segmentation.naming import Dino, Probe, patch_pooled, predict
 from src.segmentation.sam3 import load_prompts
 
 OUT = Path("runs/e136a_pooled")
 CACHE = Path("runs/e136a_features")
-DINO = "facebook/dinov3-vitl16-pretrain-lvd1689m"
-DINO_REVISION = "ea8dc2863c51be0a264bab82070e3e8836b02d51"
-PATCH = 16
-SIZE = (384, 512)  # DV's 378 x 504 views resized to whole patches, 24 x 32
 FEATURES = ("siglip", "dino")
 LAMBDAS = (1e-4, 1e-3, 1e-2, 1e-1)  # fixed before the run
 HELD_OUT = 5  # every 5th train scene chooses lambda
 NONE = ""  # target of an object over no true object
-
-
-def patch_pooled(
-    tokens: np.ndarray, ids: np.ndarray, objects: list[int]
-) -> tuple[np.ndarray, np.ndarray]:
-    """Per object, the sum of its pixels' patch tokens and its pixel count, one view."""
-    h, w, d = tokens.shape
-    rows, cols = ids.shape
-    assert rows >= h and cols >= w, (ids.shape, tokens.shape)
-    patch = (np.arange(rows)[:, None] * h // rows) * w + np.arange(cols)[
-        None
-    ] * w // cols
-    index = {o: k for k, o in enumerate(objects)}
-    inside = np.isin(ids, objects)
-    which = np.array([index[o] for o in ids[inside].tolist()], np.int64)
-    coverage = np.zeros((len(objects), h * w))
-    np.add.at(coverage, (which, patch[inside]), 1)
-    sums = coverage @ tokens.reshape(h * w, d).astype(np.float64)
-    return sums, coverage.sum(1)
 
 
 def mask_pooled(
@@ -103,41 +79,6 @@ def embedded(siglip: Siglip, crops: list[np.ndarray]) -> np.ndarray:
     got = np.concatenate(out)
     assert np.isfinite(got).all(), "non-finite embeddings"
     return got
-
-
-class Dino:
-    """DINOv3 ViT-L/16's last-layer patch tokens of a whole view."""
-
-    def __init__(self) -> None:
-        """Load the pinned checkpoint in bf16 on the GPU."""
-        assert torch.cuda.is_available(), "E136a extracts on a GPU"
-        model = AutoModel.from_pretrained(
-            DINO, revision=DINO_REVISION, dtype=torch.bfloat16
-        )
-        self.model = model.to("cuda").eval()
-        processor = AutoImageProcessor.from_pretrained(DINO, revision=DINO_REVISION)
-        self.mean = torch.tensor(processor.image_mean, device="cuda")[:, None, None]
-        self.std = torch.tensor(processor.image_std, device="cuda")[:, None, None]
-        self.skip = 1 + self.model.config.num_register_tokens
-        self.seconds = 0.0
-
-    @torch.inference_mode()
-    def __call__(self, image: np.ndarray) -> np.ndarray:
-        """(24, 32, 1024) float32 patch tokens of one (H, W, 3) uint8 view."""
-        assert image.dtype == np.uint8, image.dtype
-        start = time.perf_counter()
-        x = torch.from_numpy(image).to("cuda").permute(2, 0, 1)[None].float() / 255
-        x = torch.nn.functional.interpolate(
-            x, SIZE, mode="bilinear", antialias=True, align_corners=False
-        )
-        x = ((x - self.mean) / self.std).to(torch.bfloat16)
-        hidden = self.model(pixel_values=x).last_hidden_state[0, self.skip :]
-        h, w = SIZE[0] // PATCH, SIZE[1] // PATCH
-        assert hidden.shape[0] == h * w, hidden.shape
-        tokens = hidden.float().reshape(h, w, -1).cpu().numpy()
-        self.seconds += time.perf_counter() - start
-        assert np.isfinite(tokens).all(), "non-finite tokens"
-        return tokens
 
 
 def extract(folder: Path, siglip: Siglip, dino: Dino) -> dict[str, np.ndarray]:
@@ -175,17 +116,6 @@ def extract(folder: Path, siglip: Siglip, dino: Dino) -> dict[str, np.ndarray]:
     }
 
 
-@dataclass(frozen=True)
-class Probe:
-    """A fitted multinomial logistic regression on standardized inputs."""
-
-    classes: tuple[str, ...]
-    mean: np.ndarray
-    scale: np.ndarray
-    weight: np.ndarray  # (dim, classes)
-    bias: np.ndarray  # (classes,)
-
-
 def fit(x: np.ndarray, y: list[str], w: np.ndarray, lam: float) -> Probe:
     """The area-weighted, L2-regularized multinomial logistic regression (module)."""
     assert x.ndim == 2, x.shape
@@ -219,13 +149,6 @@ def fit(x: np.ndarray, y: list[str], w: np.ndarray, lam: float) -> Probe:
     probe = Probe(classes, mean, scale, matrix.detach().numpy(), b.detach().numpy())
     assert np.isfinite(probe.weight).all(), "non-finite weights"
     return probe
-
-
-def predict(probe: Probe, x: np.ndarray) -> list[str]:
-    """Each row's most probable class."""
-    assert x.shape[1] == probe.weight.shape[0], (x.shape, probe.weight.shape)
-    logits = ((x - probe.mean) / probe.scale) @ probe.weight + probe.bias
-    return [probe.classes[k] for k in logits.argmax(1).tolist()]
 
 
 def inputs(
