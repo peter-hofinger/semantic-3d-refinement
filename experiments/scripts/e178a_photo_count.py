@@ -295,16 +295,22 @@ def curves(axes: np.ndarray, split: str) -> None:
             if method != PANST3R:
                 y = np.nanmean(column(rooms, method, CONTROL, "pq_th"))
                 row[0].plot(4, y, "o", mfc="none", ms=11, color=COLOURS[method])
-        row[0].set(title=f"{title} {split}, {len(rooms)} rooms", ylabel="PQ things")
-        row[0].set_ylim(bottom=0)
-        mean, error = np.array([mean_error(lead(rooms, n, "pq_th")) for n in LADDER]).T
-        row[1].errorbar(x, mean, 2 * error, fmt="o-", color="k", capsize=3)
-        mean, error = mean_error(lead(rooms, CONTROL, "pq_th"))
-        row[1].errorbar(
-            4.6, mean, 2 * error, fmt="o", mfc="none", ms=11, color="k", capsize=3
+        row[0].set(
+            title=f"{title} {split}, {len(rooms)} rooms", ylabel="PQ things, 4 photos"
         )
+        row[0].set_ylim(bottom=0)
+        for on, shift, style, text in (
+            ("scores", 0, "ko-", "scored on the same 4 photos"),
+            ("own", 0.25, "C1s--", "scored on all photos given"),
+        ):
+            pairs = [mean_error(lead(rooms, n, "pq_th", on)) for n in LADDER]
+            mean, error = np.array(pairs).T
+            where = np.array(x) + shift
+            row[1].errorbar(where, mean, 2 * error, fmt=style, capsize=3, label=text)
+        mean, error = mean_error(lead(rooms, CONTROL, "pq_th"))
+        row[1].errorbar(4.6, mean, 2 * error, fmt="ko", mfc="none", ms=11, capsize=3)
         row[1].axhline(0, color="0.5", lw=0.8, ls="--")
-        row[1].set(title="lead: surface minus lifted", ylabel="PQ things")
+        row[1].set(title="lead: surface minus lifted", ylabel="difference in PQ things")
         for ax in row:
             ax.set(xticks=x, xlabel="photos given")
 
@@ -314,13 +320,14 @@ def figure(split: str) -> None:
     mpl.use("Agg")
     import matplotlib.pyplot as plt  # noqa: PLC0415 - after the backend is set
 
-    fig = plt.figure(figsize=(14, 12), layout="constrained")
-    top, bottom = fig.subfigures(2, 1, height_ratios=[1.35, 1])
+    fig = plt.figure(figsize=(14, 10.8), layout="constrained")
+    top, bottom = fig.subfigures(2, 1, height_ratios=[1.6, 1])
     axes = top.subplots(2, 2)
     curves(axes, split)
-    axes[0, 0].legend(frameon=False)
+    for ax in axes[0]:
+        ax.legend(frameon=False)
     top.suptitle(
-        "Label scores on the same 4 photos against the photos the method is given\n"
+        "Label scores against the number of photos the method is given\n"
         "(bars: two standard errors over rooms; open circles: 4 photos on the geometry "
         "predicted from 20)"
     )
