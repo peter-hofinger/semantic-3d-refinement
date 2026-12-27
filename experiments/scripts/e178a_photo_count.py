@@ -317,6 +317,8 @@ def report(split: str) -> None:
             print(f"lead | {' | '.join(leads)}")
             leads = [spread(lead(rooms, n, key, on, SCALED)) for n in LADDER]
             print(f"lead, 25 px a photo | {' | '.join(leads)}")
+            grows = lead(rooms, "20", key, on) - lead(rooms, "4", key, on, SCALED)
+            print(f"lead(20) - lead(4), 25 px a photo | {spread(grows)}")
             back = lead(rooms, "4", key, on, SCALED) - lead(rooms, "4", key, on)
             print(f"brought back at 4 by the limit | {spread(back)}")
             for a, b in (("20", "4"), (CONTROL, "4"), ("20", CONTROL)):

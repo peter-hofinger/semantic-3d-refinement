@@ -14943,3 +14943,24 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **Prediction, a guess after E178a's val was read:** the limit is most of the loss at 4 photos. Refuted if the change brings back less than half of ScanNet++ val's -.046 PQ things on the 4 photos, .023.
 - **What follows:** if it holds, a limit per photo is a candidate change for v0.2, but the default at 20 photos is untouched. If it is refuted, the loss is in the voting itself.
 - **Rooms:** dev, then val once more, so this is a diagnosis on rooms already read and no new evidence for a method. Test is not read.
+
+## E178b: result -> the size limit is the loss at 4 photos: per given photo it brings back .045 of ScanNet++ val's .046 PQ things and the surface labels are level with lifted masks; what grows with the photos on ScanNet++ is the consistency over them (issue #178, 27.12.)
+
+- Run at 2b1daeb on the 3080, dev then val in one go. Same figure and tables as E178a, with the arm *surface, 25 px a photo*. E178a's scores did not move.
+- **Known answer holds:** at 20 photos the labels equal v0.2's in every pixel, in all 39 rooms.
+- **Val, lead over lifted masks in PQ things,** mean +- standard error (rooms up / down):
+
+  | photos given | 4 | 7 | 13 | 20 |
+  |---|---|---|---|---|
+  | **ScanNet++ (20),** on the same 4 photos, v0.2 | -.046 +- .017 | -.037 +- .014 | -.023 +- .013 | -.008 +- .011 |
+  | 25 px a photo | **-.000 +- .007** (12 / 8) | -.016 +- .009 | -.012 +- .011 | the same |
+  | on the photos given, 25 px a photo | -.000 +- .007 | -.007 +- .008 | +.023 +- .008 (15 / 5) | +.041 +- .009 (16 / 4) |
+  | **Hypersim (11),** on the same 4 photos, v0.2 | -.021 +- .017 | +.018 +- .026 | +.039 +- .021 | +.039 +- .019 |
+  | 25 px a photo | **-.010 +- .012** (4 / 7) | +.016 +- .021 | +.033 +- .021 | the same |
+  | on the photos given, 25 px a photo | -.010 +- .012 | +.022 +- .021 | +.049 +- .021 (9 / 2) | +.063 +- .017 (10 / 1) |
+
+- **The prediction holds:** +.045 +- .013 comes back at 4 photos on ScanNet++ (14 rooms up, 5 down), nearly all of the loss and more than the .023 asked for; in mIoU +.024 +- .010 of .026. On Hypersim +.011 +- .013, not told from zero.
+- **It corrects E178a's reading on ScanNet++.** The growth from 4 to 20 photos seen on the same 4 photos (+.038) was the limit: without it it is -.008 +- .012. On Hypersim it stays, +.049 +- .016 (10 of 11 rooms).
+- **What the extra photos buy** shows when all of them are scored: from 4 to 20 photos the lead grows by +.041 on ScanNet++ and +.073 +- .018 on Hypersim with the limit per photo. Probably because more photos give more chances for one object to get two ids, which the votes repair; the splits were not counted.
+- **Decision:** at 4 photos the surface labels are level with lifted masks, not better; their gain needs many photos of the same objects, from 13 on in both datasets (over two standard errors). The limit per photo is the better rule below 20 photos on ScanNet++. v0.2 is not changed here, since the default it was frozen and scored with is the same at 20 photos; whether it takes the rule is a choice for its owner.
+- **Limits:** a diagnosis on val rooms already read. The rule was tried below 20 photos only, where it is laxer; above 20 it would be stricter and is untested. On Hypersim dev it did not help (-.015 +- .017, 3 rooms). Test is not read.
