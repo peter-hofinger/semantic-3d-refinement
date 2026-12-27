@@ -23,6 +23,10 @@ given photo sees; only there can photos vote on each other.
 writes geometry and labels to runs/e178a (GPU), `score` the scores, after checking that
 20 photos repeat the stored results of v0.2, E152n and PanSt3R v2, `report` prints the
 tables, `figure` draws the curves and the bedroom. `label` and `score` resume.
+
+E178b adds *surface, 25 px a photo*: v0.2 drops things under 500 px over all given
+photos, chosen at 20 photos, so with fewer it drops more of them. Here the limit is the
+same share per given photo, and 20 photos must give v0.2's labels again.
 """
 
 import json
@@ -58,6 +62,7 @@ CORE = LADDER["4"]
 CONTROL = "4*"  # 4 photos on the geometry of 20
 GIVEN = {**LADDER, CONTROL: CORE}
 LIFTED, SURFACE, PANST3R = METHODS = ("lifted", "surface", "PanSt3R v2")
+SCALED = "surface, 25 px a photo"
 DV = "Déjà View"
 KEYS = {"pq_th": "PQ things", "miou": "mIoU", "pq_agnostic": "PQ, any name"}
 SLACK = 0.02  # of the depth, v0.2's own test of whether a photo sees a point
@@ -86,6 +91,33 @@ def lift(
     seg, seconds = timed(e158.absorbed, linked, geometry, valid)
     seg.save(path)
     return f"{path.stem} {path.parent.name} lifted {seconds:.1f} s"
+
+
+def scaled(split: str) -> None:
+    """E178b: v0.2 with its size limit per given photo, on `label`'s geometry."""
+    cfg = Settings.load()
+    each = cfg.labels.least // len(LADDER["20"])
+    for scene, (given, photos) in product(scenes_in(split), LADDER.items()):
+        path = label_path(SCALED, given, scene)
+        if path.is_file():
+            continue
+        folder, data = folder_of(scene, split), data_of(scene)
+        images = Views.load(folder / f"{STEM}.npz").images[photos]
+        masks = slice_masks(Segmentation.load(folder / data.segments), photos)
+        geometry = (
+            e158.geometry_of(scene, split, DV)
+            if given == "20"
+            else Geometry.load(OUT / "geometry" / given / f"{scene}.npz")
+        )
+        linked = m.linked(masks, geometry, "A", {})
+        linked.classes = data.names(linked.classes)
+        limit = replace(cfg, labels=replace(cfg.labels, least=each * len(photos)))
+        seg = panoptic_surface(images, geometry, linked, limit).segmentation
+        if given == "20":
+            old = Segmentation.load(label_path(SURFACE, given, scene))
+            assert np.array_equal(seg.instance_ids, old.instance_ids), scene
+        seg.save(path)
+        print(scene, given, len(seg.classes), flush=True)
 
 
 def label(split: str) -> None:
@@ -176,8 +208,10 @@ def repeats(scene: str, split: str, method: str, got: dict) -> bool:
 
 
 def scored(scene: str, split: str) -> str:
-    """Score one room's labels on the 4 photos."""
+    """Score one room's labels on the 4 photos, keeping what is scored already."""
     torch.set_num_threads(3)
+    path = OUT / "scores" / f"{scene}.json"
+    old = json.loads(path.read_text()) if path.is_file() else {}
     folder = folder_of(scene, split)
     gt = GroundTruth.load(folder / f"gt_{STEM}.npz")
     views, ctx = Views.load(folder / f"{STEM}.npz"), context(scene, split, CORE)
@@ -186,12 +220,13 @@ def scored(scene: str, split: str) -> str:
     assert {x for x in perfect if np.isfinite(x)} == {1.0}, (scene, perfect)
     room = {
         "seen": {n: seen_elsewhere(gt, views, CORE, s) for n, s in LADDER.items()},
-        "scores": {},
-        "own": {},
+        "scores": old.get("scores", {}),
+        "own": old.get("own", {}),
     }
     whole = {n: context(scene, split, s) for n, s in LADDER.items()}
-    for method, (given, photos) in product(METHODS, GIVEN.items()):
-        if method == PANST3R and given == CONTROL:
+    done = set(room["scores"])
+    for method, (given, photos) in product((*METHODS, SCALED), GIVEN.items()):
+        if method in done or (method in (PANST3R, SCALED) and given == CONTROL):
             continue
         seg = Segmentation.load(label_path(method, given, scene))
         assert len(seg.instance_ids) == len(photos), (scene, method, given)
@@ -203,15 +238,20 @@ def scored(scene: str, split: str) -> str:
     room["repeats"] = {
         x: repeats(scene, split, x, room["own"][x]["20"]) for x in METHODS
     }
-    e158.write(OUT / "scores" / f"{scene}.json", room)
+    e158.write(path, room)
     return f"{scene} " + " ".join(
         f"{method} {room['scores'][method]['4']['pq_th']:.3f}" for method in METHODS
     )
 
 
 def score(split: str) -> None:
-    """Score every room without scores, in parallel."""
-    left = [s for s in scenes_in(split) if not (OUT / "scores" / f"{s}.json").is_file()]
+    """Score every room that lacks a method's scores, in parallel."""
+    paths = {s: OUT / "scores" / f"{s}.json" for s in scenes_in(split)}
+    left = [
+        s
+        for s, path in paths.items()
+        if not path.is_file() or SCALED not in json.loads(path.read_text())["scores"]
+    ]
     with ProcessPoolExecutor(WORKERS, mp_context=get_context("spawn")) as pool:
         for line in pool.map(scored, left, [split] * len(left)):
             print(line, flush=True)
@@ -233,10 +273,11 @@ def column(
     return np.array([r[on][method][given][key] for r in rooms], float)
 
 
-def lead(rooms: list[dict], given: str, key: str, on: str = "scores") -> np.ndarray:
-    """Surface minus lifted per room."""
-    ours, theirs = (column(rooms, x, given, key, on) for x in (SURFACE, LIFTED))
-    return ours - theirs
+def lead(
+    rooms: list[dict], given: str, key: str, on: str = "scores", ours: str = SURFACE
+) -> np.ndarray:
+    """Surface, or another method, minus lifted per room."""
+    return column(rooms, ours, given, key, on) - column(rooms, LIFTED, given, key, on)
 
 
 def mean_error(x: np.ndarray) -> tuple[float, float]:
@@ -264,7 +305,7 @@ def report(split: str) -> None:
         for (key, title), on in product(KEYS.items(), ("scores", "own")):
             where = "on the 4 photos" if on == "scores" else "on the photos given"
             print(f"\n{title}, {where} | {' | '.join(GIVEN)}")
-            for method in METHODS:
+            for method in (*METHODS, SCALED):
                 cells = [
                     f"{np.nanmean(column(rooms, method, n, key, on)):.3f}"
                     if n in rooms[0]["scores"][method]
@@ -274,6 +315,10 @@ def report(split: str) -> None:
                 print(f"{method} | {' | '.join(cells)}")
             leads = [spread(lead(rooms, n, key, on)) for n in GIVEN]
             print(f"lead | {' | '.join(leads)}")
+            leads = [spread(lead(rooms, n, key, on, SCALED)) for n in LADDER]
+            print(f"lead, 25 px a photo | {' | '.join(leads)}")
+            back = lead(rooms, "4", key, on, SCALED) - lead(rooms, "4", key, on)
+            print(f"brought back at 4 by the limit | {spread(back)}")
             for a, b in (("20", "4"), (CONTROL, "4"), ("20", CONTROL)):
                 grows = lead(rooms, a, key, on) - lead(rooms, b, key, on)
                 print(f"lead({a}) - lead({b}) | {spread(grows)}")
@@ -295,6 +340,8 @@ def curves(axes: np.ndarray, split: str) -> None:
             if method != PANST3R:
                 y = np.nanmean(column(rooms, method, CONTROL, "pq_th"))
                 row[0].plot(4, y, "o", mfc="none", ms=11, color=COLOURS[method])
+        y = [np.nanmean(column(rooms, SCALED, n, "pq_th")) for n in LADDER]
+        row[0].plot(x, y, "^:", color=COLOURS[SURFACE], label=SCALED)
         row[0].set(
             title=f"{title} {split}, {len(rooms)} rooms", ylabel="PQ things, 4 photos"
         )
@@ -364,7 +411,13 @@ def main() -> None:
     """Run one command on one split."""
     command, split = sys.argv[1:]
     assert split in STORED, f"{split}: test is not read"
-    {"label": label, "score": score, "report": report, "figure": figure}[command](split)
+    {
+        "label": label,
+        "scaled": scaled,
+        "score": score,
+        "report": report,
+        "figure": figure,
+    }[command](split)
 
 
 if __name__ == "__main__":
