@@ -21,10 +21,12 @@ import json
 import sys
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
+from dataclasses import fields, replace
 from functools import cache
 from itertools import product
 from multiprocessing import get_context
 from pathlib import Path
+from typing import TypeVar
 
 import numpy as np
 import torch
@@ -70,6 +72,7 @@ FLOORS = ("floor right", "floor empty")
 FRONT = 0.05  # m, a flying point's lead
 WORKERS = 5
 Rows = dict[str, np.ndarray]
+PerPhoto = TypeVar("PerPhoto", Views, GroundTruth, Geometry, Segmentation)
 
 
 # --- what a room holds ----------------------------------------------------------------
@@ -98,11 +101,22 @@ def geometry_of(scene: str, split: str, arm: str) -> Geometry:
     return Geometry.load(refined_path(scene, name) if refined else path)
 
 
-def context(scene: str, split: str) -> dict:
-    """The truth as E152n's `measured` reads it."""
+def of_photos(held: PerPhoto, photos: np.ndarray) -> PerPhoto:
+    """What is held of some of the photos; every array has one entry per photo."""
+    old = {f.name: getattr(held, f.name) for f in fields(held)}
+    new = {k: x[photos] for k, x in old.items() if isinstance(x, np.ndarray)}
+    if isinstance(held, Views):
+        new["names"] = [held.names[i] for i in photos]
+    return replace(held, **new)
+
+
+def context(scene: str, split: str, photos: np.ndarray | None = None) -> dict:
+    """The truth as E152n's `measured` reads it, of all photos or some."""
     data, folder = data_of(scene), folder_of(scene, split)
     views = Views.load(folder / f"{STEM}.npz")
     gt = GroundTruth.load(folder / f"gt_{STEM}.npz")
+    if photos is not None:
+        views, gt = of_photos(views, photos), of_photos(gt, photos)
     extra = () if data.remap is not None else ({}, list(data.evaluated))
     sc = scene_of(gt, views, data.names(gt.classes), *extra)
     return {
