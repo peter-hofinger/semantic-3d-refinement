@@ -10,7 +10,9 @@ sees only the given photos: Déjà View predicts their geometry, the cached SAM 
 with *PanSt3R v2* on the same photos beside them (`e144a_panst3r_predict --photos`, its
 own environment). All are scored on the 4 photos that every set holds, by E158's
 `label_scores` on the output and the truth cut to them. It compares labels per pixel, so
-no predicted point enters a score. The *lead* is surface minus lifted, per room.
+no predicted point enters a score. The *lead* is surface minus lifted, per room. A
+second reading scores each output on all the photos it was given: 4 photos cannot show
+whether an object keeps one id over many.
 
 Two readings separate why a lead may shrink. The control `4*` gives both methods 4
 photos with the depth and cameras that Déjà View predicts from all 20: few votes, good
@@ -26,6 +28,7 @@ tables, `figure` draws the curves and the bedroom. `label` and `score` resume.
 import json
 import sys
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from itertools import product
 from multiprocessing import get_context
 from pathlib import Path
@@ -75,12 +78,29 @@ def label_path(method: str, given: str, scene: str) -> Path:
     return OUT / folder / given / f"{scene}.npz"
 
 
+def lift(
+    linked: Segmentation, geometry: Geometry, valid: np.ndarray, path: Path
+) -> str:
+    """Write E152n's labels from the linked masks."""
+    torch.set_num_threads(3)
+    seg, seconds = timed(e158.absorbed, linked, geometry, valid)
+    seg.save(path)
+    return f"{path.stem} {path.parent.name} lifted {seconds:.1f} s"
+
+
 def label(split: str) -> None:
-    """Both of our methods on every set of photos, for every room without them."""
-    predict, cfg = t1.dejaview_predictor(), Settings.load()
+    """Both of our methods on every set of photos; the CPU's part in a pool."""
+    with ProcessPoolExecutor(WORKERS, mp_context=get_context("spawn")) as pool:
+        label_rooms(split, pool)
+
+
+def label_rooms(split: str, pool: ProcessPoolExecutor) -> None:
+    """Every room and set of photos without labels."""
+    predict, cfg, waiting = t1.dejaview_predictor(), Settings.load(), []
     for scene, (given, photos) in product(scenes_in(split), GIVEN.items()):
-        if label_path(SURFACE, given, scene).is_file():
+        if all(label_path(x, given, scene).is_file() for x in (LIFTED, SURFACE)):
             continue
+        waiting = e158.drained(waiting, WORKERS)
         folder, data = folder_of(scene, split), data_of(scene)
         views = of_photos(Views.load(folder / f"{STEM}.npz"), photos)
         masks = slice_masks(Segmentation.load(folder / data.segments), photos)
@@ -93,14 +113,15 @@ def label(split: str) -> None:
             seconds = {"geometry": spent}
             geometry.save(OUT / "geometry" / given / f"{scene}.npz")
         linked, seconds["link"] = timed(m.linked, masks, geometry, "A", {})
-        lifted, seconds["absorb"] = timed(e158.absorbed, linked, geometry, valid)
-        lifted.save(label_path(LIFTED, given, scene))
-        linked.classes = data.names(linked.classes)
-        got = panoptic_surface(views.images, geometry, linked, cfg)
+        path = label_path(LIFTED, given, scene)
+        waiting.append(pool.submit(lift, linked, geometry, valid, path))
+        named = replace(linked, classes=data.names(linked.classes))
+        got = panoptic_surface(views.images, geometry, named, cfg)
         got.segmentation.save(label_path(SURFACE, given, scene))
         seconds |= got.seconds
         e158.write(OUT / "seconds" / given / f"{scene}.json", seconds)
         print(scene, given, {k: round(s, 1) for k, s in seconds.items()}, flush=True)
+    e158.drained(waiting, 0)
 
 
 # --- scores ---------------------------------------------------------------------------
@@ -137,20 +158,21 @@ def seen_elsewhere(
     return seen / total
 
 
-def repeats(scene: str, split: str, method: str) -> dict[str, float]:
-    """The method's scores at 20 photos on all 20; they must be the stored ones."""
+def repeats(scene: str, split: str, method: str, got: dict) -> bool:
+    """Whether a stored result exists; if so 20 photos on all 20 must repeat it."""
     seg = Segmentation.load(label_path(method, "20", scene))
-    got = e158.label_scores(seg, context(scene, split))
     row = {LIFTED: f"{e158.LIFTED}, {DV}", PANST3R: e158.PANST3R}
     if method == SURFACE:
         stored = Segmentation.load(STORED[split] / f"{scene}__{DV}__0.npz")
         same = np.array_equal(seg.instance_ids, stored.instance_ids)
         assert same and seg.classes == stored.classes, f"{scene}: not v0.2"
-    elif e158.path_of(row[method], scene).is_file():
+    else:
+        if not e158.path_of(row[method], scene).is_file():
+            return False
         old = json.loads(e158.path_of(row[method], scene).read_text())
         off = {k: (got[k], old[k]) for k in KEYS if not abs(got[k] - old[k]) <= SAME}
         assert not off, f"{scene} {method}: {off}"
-    return {k: got[k] for k in KEYS}
+    return True
 
 
 def scored(scene: str, split: str) -> str:
@@ -163,10 +185,11 @@ def scored(scene: str, split: str) -> str:
     perfect = {e158.label_scores(truth, ctx)[k] for k in KEYS}
     assert {x for x in perfect if np.isfinite(x)} == {1.0}, (scene, perfect)
     room = {
-        "all 20": {method: repeats(scene, split, method) for method in METHODS},
         "seen": {n: seen_elsewhere(gt, views, CORE, s) for n, s in LADDER.items()},
         "scores": {},
+        "own": {},
     }
+    whole = {n: context(scene, split, s) for n, s in LADDER.items()}
     for method, (given, photos) in product(METHODS, GIVEN.items()):
         if method == PANST3R and given == CONTROL:
             continue
@@ -175,6 +198,11 @@ def scored(scene: str, split: str) -> str:
         four = of_photos(seg, np.searchsorted(photos, CORE))
         got = e158.label_scores(four, ctx)
         room["scores"].setdefault(method, {})[given] = {k: got[k] for k in KEYS}
+        own = e158.label_scores(seg, whole[str(len(photos))])
+        room["own"].setdefault(method, {})[given] = {k: own[k] for k in KEYS}
+    room["repeats"] = {
+        x: repeats(scene, split, x, room["own"][x]["20"]) for x in METHODS
+    }
     e158.write(OUT / "scores" / f"{scene}.json", room)
     return f"{scene} " + " ".join(
         f"{method} {room['scores'][method]['4']['pq_th']:.3f}" for method in METHODS
@@ -198,14 +226,17 @@ def read(name: str, split: str) -> list[dict]:
     return [json.loads((OUT / "scores" / f"{s}.json").read_text()) for s in scenes]
 
 
-def column(rooms: list[dict], method: str, given: str, key: str) -> np.ndarray:
-    """One score per room, nan where the 4 photos hold nothing it could count."""
-    return np.array([r["scores"][method][given][key] for r in rooms], float)
+def column(
+    rooms: list[dict], method: str, given: str, key: str, on: str = "scores"
+) -> np.ndarray:
+    """One score per room on the 4 photos, or on its `own`; nan if nothing to count."""
+    return np.array([r[on][method][given][key] for r in rooms], float)
 
 
-def lead(rooms: list[dict], given: str, key: str) -> np.ndarray:
+def lead(rooms: list[dict], given: str, key: str, on: str = "scores") -> np.ndarray:
     """Surface minus lifted per room."""
-    return column(rooms, SURFACE, given, key) - column(rooms, LIFTED, given, key)
+    ours, theirs = (column(rooms, x, given, key, on) for x in (SURFACE, LIFTED))
+    return ours - theirs
 
 
 def mean_error(x: np.ndarray) -> tuple[float, float]:
@@ -228,21 +259,23 @@ def report(split: str) -> None:
         print(f"\n=== {name} {split}: {len(rooms)} rooms, scored on photos {CORE}")
         seen = [f"{100 * np.mean([r['seen'][n] for r in rooms]):.0f}" for n in LADDER]
         print(f"pixels that another given photo sees (%) | {' | '.join(seen)}")
-        for key, title in KEYS.items():
-            print(f"\n{title} | {' | '.join(GIVEN)} | 20, on all 20")
+        same = {x: sum(r["repeats"][x] for r in rooms) for x in METHODS}
+        print(f"rooms whose stored result 20 photos repeat | {same}")
+        for (key, title), on in product(KEYS.items(), ("scores", "own")):
+            where = "on the 4 photos" if on == "scores" else "on the photos given"
+            print(f"\n{title}, {where} | {' | '.join(GIVEN)}")
             for method in METHODS:
                 cells = [
-                    f"{np.nanmean(column(rooms, method, n, key)):.3f}"
+                    f"{np.nanmean(column(rooms, method, n, key, on)):.3f}"
                     if n in rooms[0]["scores"][method]
                     else "-"
                     for n in GIVEN
                 ]
-                whole = np.nanmean([r["all 20"][method][key] for r in rooms])
-                print(f"{method} | {' | '.join(cells)} | {whole:.3f}")
-            leads = [spread(lead(rooms, n, key)) for n in GIVEN]
+                print(f"{method} | {' | '.join(cells)}")
+            leads = [spread(lead(rooms, n, key, on)) for n in GIVEN]
             print(f"lead | {' | '.join(leads)}")
             for a, b in (("20", "4"), (CONTROL, "4"), ("20", CONTROL)):
-                grows = lead(rooms, a, key) - lead(rooms, b, key)
+                grows = lead(rooms, a, key, on) - lead(rooms, b, key, on)
                 print(f"lead({a}) - lead({b}) | {spread(grows)}")
 
 
