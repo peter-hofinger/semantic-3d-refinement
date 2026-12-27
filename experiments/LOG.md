@@ -14285,7 +14285,7 @@ So the 22 % was counted right but reads as a loss in our scores, which it is not
 | bedroom, all pixels | Chamfer (cm) | F@2cm | AUC@3 | normals | flying | in the air at edges | mIoU | PQ things | CA-PQ |
 |---|---|---|---|---|---|---|---|---|---|
 | LoopMap + EB | 1.27 | 82.8 | .996 | 5.2 | 6.5 % | 12.6 % | .405 | .287 | .418 |
-| the same, filtered (91.7 % kept) | 1.29 | 82.3 | .996 | 4.3 | 3.8 % | | .361 | .232 | .286 |
+| the same, filtered (91.7 % kept) | 1.29 | 82.3 | .996 | 4.3 | 3.7 % | | .361 | .232 | .286 |
 | MDA | 1.44 | 78.2 | .763 | 5.2 | 15.5 % | 11.4 % | .386 | .262 | .352 |
 | MDA + EB | 1.10 | 89.2 | .998 | 6.0 | 8.7 % | 16.3 % | .412 | .274 | .392 |
 
@@ -14327,11 +14327,11 @@ Nothing trained, $0.00 API, val and test not read. Means over the 5 ScanNet++ de
 - **Most of what flies is no edge.** There 7.5 of the 8.5 points of flying share lie away from any true depth step, 1.0 at one (LoopMap: 1.5 and 0.6). These are surfaces set some centimetres too near, which no choice between modes moves. By eye the spray around monitors and plants is thinner than LoopMap's, so the picture flatters MDA and the number does not.
 - **At edges MDA beats Déjà View by half and not LoopMap:** 7.6 % of edge pixels in the air against 14.4 and 6.3. My prediction of 4 to 6 % was wrong, as was the one that EB's cameras suffice.
 - **The mode is not the best of the four.** An oracle that takes the hypothesis nearest to any surface of the window leaves 4.1 %. The selector (`e161_mda_select.py`: density, agreement of the other views, like-coloured neighbours; w = 3 swept on the bedroom, where it took 11.4 to 10.1 %) gets a tenth of that way: 7.4 % (views alone 7.5, colour alone 7.7). It lowers both edge measures in 4 and 5 of 5 rooms and no label by over .003, so it passes its written rule, but by .2 points of flying, at +1.5 degrees of normals and, on the bedroom, flying 8.6 -> 12.1 %. That is no clear gain: dropped.
-- **The bed.** MDA keeps the curved end that the filter erases, and sprays points around it: flying 15.5 %, in LoopMap's cameras 8.6, against 6.5 for LoopMap + EB and 3.8 filtered.
+- **The bed.** MDA keeps the curved end that the filter erases, and sprays points around it: flying 15.5 %, in LoopMap's cameras 8.6, against 6.5 for LoopMap + EB and 3.7 filtered.
 
 **Verdict.** Refuted as a drop-in at this setting (one checkpoint, 20 wide-angle views, 504 px); this says nothing about MDA on ordinary lenses. Stay on LoopMap. Its full cloud already meets the issue's 2-4 % on ScanNet++, and dropping `--filter-visible` there costs .8 points of flying and gains .06 PQ things. Phase 2 (a K = 2 head on LoopMap) was conditional on this step, so it does not follow. What remains for it is narrow: .6 points of flying at edges on ScanNet++, more on thin bars like the bed's (13 % of LoopMap's edge pixels in the air there). A cheap test before any training would be how much of the bed an oracle for LoopMap's edge pixels gives back.
 
-**Figure** (looked at, not in git): `runs/e161_mda/e161_mda_bedframe_and_scannet_dev.png` by `e161_mda_figures.py`.
+**Figure** (looked at): `experiments/figures/e161_mda_bedframe_and_scannet_dev.webp` by `e161_mda_figures.py`.
 
 ## E161b: LoopMap's interiors and cameras with MDA's edges, no training, plan (issue #162, 25.12.)
 **Question.** E161 refuted MDA as a backbone, yet in its picture the spray around monitors and plants is thinner than LoopMap's and the bed's scrollwork survives. LoopMap has the cameras and the surfaces, MDA perhaps the edges. Does a fusion have both, with every pixel kept? Same rooms, masks, labels v0.2 and scorers as E161; dev only, val and test not read; nothing trained or downloaded.
@@ -14890,3 +14890,595 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **What the bound leaves out:** the truth picks the masks. With about 5 to 17 times as many masks, some match by chance, and nothing here says how a pipeline would find the right one. E59b shows the risk: catch-all prompts that compete with NYU40's lowered val PQ from .258 to .212, and only as a fallback with merge and absorb did they gain, .336 to .349 (E83b), on the pipeline before v0.2.
 - **Decision:** nothing in v0.2 changes yet. By the plan's rule, Hypersim's prompts are the change to build in: as a fallback, as E83b found, measured against v0.2 in mIoU and PQ, as its own issue. On ScanNet++ no single setting is enough. Its candidate is overlapping masks down to 0.1, which linking and voting cannot take today, since they expect one id per pixel; that is a second and larger step. Crops are dropped.
 - **Limits:** objects at IoU 0.5 whatever their name; no gain in mIoU or PQ was measured. Crops enlarge the 504 px view and say nothing about more real resolution. Val is not blind. Test is not read.
+
+## E161e to E161g: can the other views place LoopMap's edge pixels? Three mechanisms on one bench, plan (issue #162, 25.12.)
+**Question.** E161d: LoopMap's own nearby depths give 10.4 % edge flying on ScanNet++ dev at best, the true depth in the same band 3.2 %. Can a depth *computed* from the frozen cameras, depths and photographs of all views get below that, every pixel kept, no network? Dev only; val and test are not read; nothing trained or downloaded.
+
+**Mechanisms**, each run on its own, in this order:
+- **E161e, ray potentials** (Ulusoy, Geiger, Black, 3DV 2015; Savinov et al., CVPR 2016): occupancy and colour of thin voxels around the band, sum-product messages along rays, each ray re-landed on its first hit.
+- **E161f, epipolar search** (Schönberger et al., ECCV 2016): bilateral patch correlation with latent visibility and a geometric term against the other views' depth, in the band only.
+- **E161g**, one of three, by what E and F get wrong: views that do not meet -> unbalanced optimal transport (Chizat et al., 2018); a good cost with a bad search -> sublabel lifting (Möllenhoff et al., 2016); curves that both blur -> an edge distance field (Li et al., CVPR 2024). Planar surfels in the band (Chen et al., PGSR) are left out: E102f's Gaussians were worse than Déjà View in geometry.
+
+**What we already have.** None of the first five is in this log or in the local index (503 papers; their full texts only cite PatchMatch MVS). Near misses that bound the hopes: E102a's photometric adjustment barely told the truth from Déjà View (energy .392 at the truth, .418 at the estimate on the bedroom); E102t snapped ramps by colour and photometric support; E161b's vote of the other views is the best full-density arm so far (10.6 %). E161e and E161f are known methods on a new backbone, confined to a band with frozen interiors: engineering, not a new principle.
+
+**Bench** (`experiments/scripts/e161e_bench.py`). The band is 4 px around a ramp; outside it every depth stays bit for bit and no pixel goes, both asserted. All scores under LoopMap's own Sim(3), *frozen*, and under the output's own. *Edge recall* and *thin recall* go from the true points to the output, within 2 cm. The old rows come out again: LoopMap 24.98 %, Self-Snap 22.08 % (21.35 % frozen).
+
+**Seen before this plan, bedroom: how exact must a band depth be?** The true depth times 1 + s N(0, 1), frozen Sim(3):
+
+| edge flying | LoopMap | Self-Snap | E161d's *three*, r = 4 | true | s = .25 % | .5 % | 1 % | 2 % |
+|---|---|---|---|---|---|---|---|---|
+| bedroom | 25.0 | 21.4 | - | 7.6 | 9.1 | 12.6 | 21.8 | 34.6 |
+| the bed's box | 35.7 | 30.3 | 35.5 | 10.7 | - | 21.5 | 33.1 | - |
+
+A point on the right surface with 1 % of noise, 2 to 3 cm, already flies as often as LoopMap's: seen from the side it crosses a silhouette. So a candidate must be right *and* exact to about .6 % for 15 %.
+
+**Known answers first,** three rooms of 20 views, passed if: `bar` (1.5 cm arch, 2 px ramps, every view shifted by up to 1.5 cm) edge flying below 3 % and front recall at 1 cm over 95 %; `fat` (a board spilling 2 px in every view) at most 10 % of the rim still on the board; `stripes` (a steep striped wall, band laid on it) 95 % of the band within .5 cm of the truth.
+
+**Gate in the box** (x 2.7 to 3.7, y -4.6 to -3.1, z 0 to 1.5 m of the true bedroom), frozen: edge flying at most 30.7 % (5 points below LoopMap) *and* below Self-Snap's 30.3 %, F@2cm and thin recall at most .5 points below LoopMap's 97.2 and 99.0 %. The brief's 15 % stays the target; by the table it asks for .25 % of noise. One fix after the known rooms, one refinement after the box, then the arm advances or is refuted.
+
+**Gates on dev**, for at most two survivors, settings frozen before: edge flying below 9.5 % on ScanNet++ dev and 18 % on the bedroom; Chamfer at most .74 cm, F@2cm at least 94.6 %, normals at most 2.91 degrees, thin recall above LoopMap's; mIoU, PQ things, CA-PQ and PQ things on the surface at most .002 below LoopMap's. If none survives, ScanNet++ is not run.
+
+**Prediction.** `bar` and `fat` pass. In the box colour helps where bar and background differ, but LoopMap's cameras and white bars before white walls keep the error over 1 %: E161e and E161f end between 25 and 35 %, and no arm reaches 9.5 % on dev.
+
+## E161e: result -> fails its gate on recall, but is the first arm to beat E161d's oracle in the bed's box: 25.1 % edge flying against 35.5 (issue #162, 25.12.)
+`experiments/scripts/e161e_ray_potentials.py`. Its messages equal the sum over all occupancies of a short ray (test). Voxels are one pixel wide at the median depth, 5.7 mm in the bedroom; 2.6 s and 3.6 GB for the box.
+
+| the bed's box, frozen Sim(3) | edge flying | flying | Chamfer (cm) | F@2cm | edge recall | thin recall |
+|---|---|---|---|---|---|---|
+| LoopMap | 35.7 | 14.3 | .60 | 97.2 | 99.0 | 99.0 |
+| Self-Snap | 30.3 | 13.0 | .50 | 98.0 | 98.3 | 97.6 |
+| E161d's *three*, r = 4 (picked by the truth) | 35.5 | 14.4 | .52 | 97.9 | 98.7 | 98.6 |
+| E161e, first version | 31.1 | 14.3 | .58 | 97.5 | 98.2 | 97.3 |
+| **E161e, refined** | **25.1** | 11.5 | .56 | 97.8 | 98.3 | **97.3** |
+
+| known rooms | bar: edge flying / recall at 1 cm | fat: rim on the board | stripes: 95 % within |
+|---|---|---|---|
+| to pass | < 3 % / > 95 % | <= 10 % | <= .5 cm |
+| first version | 2.7 / 100 | 12.0 % | 4.9 cm |
+| fix: neighbours offer tangent planes, not depths | 2.0 / 100 | 12.6 % | 4.5 cm |
+| refined | 1.7 / 100 | **23.9 %** | **3.5 cm** |
+
+**Gate: fails.** Edge flying passes (30.3), F@2cm passes, thin recall misses by 1.2 points (97.3, bar 98.5). Two of three known rooms fail. The fix and the refinement are spent.
+
+- **The fix was aimed wrong.** I blamed the prior's constant depths for the stripes; planes gained .4 cm of 4.9.
+- **The real cause is general.** Rays landed too near by an amount that grew with the assumed error of depth: 3.1 cm at 1 %, .95 cm at .3 % on `bar`, whatever the number of rounds. Views that agree up to an error fill a slab of voxels, and a first-hit ray stops at the front of it. The refinement lets the frozen pixels vote with a sign, against a voxel before their depth and for it behind, so that disagreeing views cancel at the mean. That took the halo of 5 to 8 cm around every bar away and gave 6 points of edge flying.
+- **What is left** (`runs/e161_mda/overnight/diag_m2_refined.png`): bars before the wall of their own white are given to the wall, in holes; before the dark floor they are clean, and the bedpost's knob, which LoopMap has as a cone, is there.
+
+**A correction of the plan, before any ScanNet++ score:** the brief lets the best failed arm go to dev if it beats Self-Snap in the box; my plan said none would. The brief holds.
+
+## E161f: result -> passes the gate in the bed's box after one refinement, 23.3 % edge flying; its first version reached 15.7 % by erasing the bed, which none of the planned scores saw (issue #162, 25.12.)
+`experiments/scripts/e161f_epipolar.py`; 16 s and .5 GB for the box.
+
+**The bench was blind, found by looking.** The first version had the best numbers of all, 15.7 % edge flying and 98.5 % F@2cm, and in the picture (`diag_m1_bedframe.png`) nearly every bar had moved onto the wall or floor behind it. A point *behind* the truth does not fly, and recall is pooled over 20 views, so the few that still show a bar cover for the rest. Added after that, so not part of the plan and only ever stricter: *edge wrong* and *thin wrong*, the true edge and thin pixels whose own point is over 5 cm from its own true one, on either side. An arm must now also be at most LoopMap's in both. This casts doubt on every flying number E161 to E161d chose by.
+
+| the bed's box, frozen Sim(3) | edge flying | F@2cm | edge recall | thin recall | edge wrong | thin wrong |
+|---|---|---|---|---|---|---|
+| LoopMap | 35.7 | 97.2 | 99.0 | 99.0 | 43.1 | 67.7 |
+| Self-Snap | 30.3 | 98.0 | 98.3 | 97.6 | 37.0 | 59.7 |
+| E161d's *three*, r = 4 (picked by the truth) | 35.5 | 97.9 | 98.7 | 98.6 | 28.9 | 51.2 |
+| the truth with .5 % noise | 21.5 | 99.4 | 100 | 100 | 6.2 | 15.2 |
+| E161e, refined | 25.1 | 97.8 | 98.3 | 97.3 | **28.4** | **47.8** |
+| E161f, the paper's cost | 15.7 | 98.5 | 98.0 | 97.1 | 51.3 | 81.2 |
+| fix: absolute colour in the cost, eta = .3 | 13.5 | 98.6 | 96.8 | 94.6 | 47.3 | 79.7 |
+| **refined: eta = .1** | **23.3** | 98.1 | **99.1** | **99.7** | 36.8 | 54.4 |
+| eta = .03 | 28.2 | 97.5 | 99.4 | 99.9 | 37.3 | 51.6 |
+| eta = 0 | 30.7 | 97.2 | 99.5 | 99.9 | 38.6 | 51.6 |
+
+**Gate: passes** with eta = .1 (edge flying 23.3 against 30.3, F@2cm and thin recall above LoopMap's, both new shares below). E161e's gain survives the new scores and is the largest in them. **Known rooms:** `bar` passes (.2 %, 100 %), `fat` fails (34 % of the rim stays on the board), `stripes` fails (4.2 cm).
+
+- **Why the paper's cost ate the bed.** Weighted by colour, the patch of a plain bar correlates with nothing at any depth, and the geometric term then decides. It is not neutral here: the band covers thin things whole, so what is frozen is always background, and agreeing with it always means the wall.
+- **The photographs know bars that LoopMap does not:** without the geometric term the inner scrolls of view 18 come back (`diag_m1_eta0.png`), among noise.
+- **What the wrong pixels say about the third arm.** On 4000 band pixels a view with a true depth: 29.6 % are wrong, and for 74 % of those the wrong depth is no dearer to the cost than the true one (thin things: 49 %). So the cost fails more often than the search, and sublabel lifting (a better search) is not the next step. Pixels that are right scatter by 1.0 cm (median) and 3.1 cm (90 %), E161e's by 1.2 and 3.2, which by the table of noise is what still flies. That is views not meeting: **E161g is unbalanced optimal transport.**
+- E161e and E161f fail apart: 18.0 and 29.6 % wrong, 11.5 % in both.
+
+## E161g: result -> fails its gate by .8 points of thin recall, yet has the least edge flying: 19.9 % in the bed's box, 18.5 % on the bedroom (issue #162, 25.12.)
+`experiments/scripts/e161g_transport.py`; its sparse plan is a stationary point of the dense problem (test). 5 s and .5 GB for the box, 14 s and .6 GB for the bedroom.
+
+| the bed's box, frozen Sim(3) | edge flying | F@2cm | edge recall | thin recall | edge wrong | thin wrong |
+|---|---|---|---|---|---|---|
+| LoopMap | 35.7 | 97.2 | 99.0 | 99.0 | 43.1 | 67.7 |
+| **E161g**, s_t from 20 % | **19.9** | 98.3 | 98.0 | **97.6** | 37.1 | 58.1 |
+| refinement: from 10 / 5 / 2 % | 19.2 / 19.7 / 22.0 | 98.3 / 98.3 / 98.2 | 97.8 / 97.9 / 98.1 | 97.1 / 97.1 / 97.2 | 36.5 / 36.4 / 37.2 | 58.2 / 59.1 / 61.5 |
+| E161f, then E161g | 20.0 | 97.9 | 98.3 | 98.45 | 37.0 | 54.0 |
+| E161e, then E161g | 19.8 | 98.3 | 98.1 | 97.9 | 29.7 | 45.2 |
+
+**Gate: fails**, thin recall 97.6 against 98.5; the refinement does not help and 20 % stays. **Known rooms:** `bar` passes (2.4 %, 100 %, 95 % within .27 cm), `fat` fails (100 % of the rim stays: all views share the mistake, so they agree), `stripes` fails (1.4 cm).
+- The bars' own error goes away (`diag_m4_bedframe.png`), the outlines stay as fat as LoopMap has them.
+- **The two sequences are not promoted.** They flew no less than E161g alone and miss the same recall. By the brief a sequence needs two arms that beat LoopMap on their own, and E161e and E161g failed the gate.
+
+**The whole bedroom turns the order round** (every arm as set, frozen Sim(3)):
+
+| | edge flying | Chamfer (cm) | F@2cm | normals | edge recall | thin recall | edge wrong | thin wrong | own Sim(3): edge flying | F@2cm |
+|---|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | 25.0 | 1.25 | 77.4 | 4.75 | 90.7 | 92.4 | 34.7 | 65.0 | 25.0 | 77.4 |
+| E161e | 31.3 | 1.29 | 77.6 | 5.10 | 86.5 | 91.3 | 34.4 | 46.2 | 24.7 | 93.6 |
+| E161f | 25.4 | 1.37 | 76.6 | 5.08 | 87.4 | 94.1 | 38.4 | 51.9 | 34.3 | 65.2 |
+| E161g | 18.5 | 1.26 | 77.1 | 4.98 | 85.6 | 90.5 | 31.9 | 57.0 | 18.0 | 79.4 |
+| E161e, then E161g | 27.7 | 1.31 | 76.4 | 5.01 | 81.9 | 91.1 | 34.2 | 43.2 | 22.1 | 94.2 |
+
+- **The box chose badly.** It was drawn around the one object that E161e and E161f help. Outside it they add flying points. E161f, the only arm through the box, gains nothing here.
+- F@2cm between 65 and 94 % at interiors that are the same to the bit is the alignment alone, which is why the frozen one leads.
+
+## E161f on whole dev rooms: plan, written before any ScanNet++ score (issue #162, 26.12.)
+E161f is the one survivor of the box and goes to the 5 ScanNet++ dev rooms and the bedroom as committed here (eta = .1, all other settings as in `Match`), with labels v0.2 on all pixels. E161e, E161g and the sequences are not run there. Gates as planned above; edge wrong and thin wrong must also be at most LoopMap's.
+
+**It cannot pass any more:** the bedroom's bar was 18 % and it has 25.4 %. The run asks whether ScanNet++ says the same, whose photographs are real and whose lens is wide.
+
+**Order:** depths, labels and scores to files unread; four shuffled close-ups against LoopMap, its filter and Self-Snap, judged in writing; then the key; then the scores.
+
+**Prediction.** Edge flying 13 to 16 %, no better than LoopMap's 14.2 and worse than Self-Snap's 11.7; labels within .01.
+
+## E161f on whole dev rooms: result -> refuted: edge flying rises from 14.2 to 21.5 %, in 5 of 5 rooms; no arm of E161e to E161g replaces the filter (issue #162, 26.12.)
+Nothing trained or downloaded, $0.00 API, val and test not read. `experiments/scripts/e161e_dev.py`; the rows of LoopMap, its filter and Self-Snap equal E161c's stored ones in every score.
+
+| ScanNet++ dev, 5 rooms, frozen Sim(3) | kept | edge flying | Chamfer (cm) | F@2cm | normals | edge recall | thin recall | edge wrong | thin wrong |
+|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | 100 % | 14.2 | .74 | 94.6 | 2.91 | 91.2 | 85.6 | 33.5 | 48.1 |
+| LoopMap, filtered | 94.1 % | 8.7 | .74 | 94.5 | 1.66 | 82.4 | | | |
+| Self-Snap | 100 % | 11.6 | .73 | 94.6 | 2.91 | 90.2 | 82.9 | 31.5 | 46.2 |
+| **E161f** | 100 % | **21.5** | .78 | 94.0 | 3.14 | 88.2 | 89.1 | 41.5 | 37.9 |
+
+| labels v0.2, dev | mIoU | PQ things | CA-PQ | PQ things, surface |
+|---|---|---|---|---|
+| LoopMap | .465 | .458 | .605 | .475 |
+| LoopMap, filtered | .432 | .397 | .525 | .468 |
+| Self-Snap | .465 | .455 | .599 | .472 |
+| E161f | .464 | .455 | .598 | .472 |
+
+(The filter's normals, edge recall and all label rows are under each cloud's own Sim(3), as in E161c.)
+
+**Gates.** Edge flying fails (21.5 against 9.5; bedroom 25.4 against 18), and so do Chamfer, F@2cm, normals, edge wrong, PQ things (-.003), CA-PQ (-.007) and PQ things on the surface (-.003), of which .002 was allowed; the label losses are mostly one room, 5942004064, and within the spread of the rooms. Thin recall, thin wrong and mIoU pass. It keeps every pixel and every interior depth, repeats itself bit for bit, and takes 34 to 46 s and .6 GB a room. **No val.**
+
+**Room by room,** edge flying minus LoopMap: +5.1, +7.3, +5.1, +14.5, +4.7. The own Sim(3) says the same, 21.4 %, so no alignment is involved.
+
+**Blind audit** (`runs/e161_mda/overnight/blind_audit.md`, before the key and the scores; the filter and LoopMap are recognisable, so only half blind). Spray / thin / surfaces / instances: filter 4.9 / 2.0 / 4.5 / 4.3, Self-Snap 3.1 / 3.1 / 3.4 / 3.6, LoopMap 1.4 / 2.6 / 2.5 / 1.9, E161f 1.4 / 2.4 / 2.0 / 1.8. On the flat's wall it is the worst of all. It alone draws the bedroom lamp's stem.
+
+**E161g taken apart,** bedroom, frozen Sim(3); not run on ScanNet++, for it failed the box:
+
+| | edge flying | F@2cm | edge recall | thin recall | edge wrong | thin wrong |
+|---|---|---|---|---|---|---|
+| LoopMap / Self-Snap | 25.0 / 21.4 | 77.4 / 77.7 | 90.7 / 90.3 | 92.4 / 90.6 | 34.7 / 30.6 | 65.0 / 58.0 |
+| as set | **18.5** | 77.1 | 85.6 | 90.5 | 31.9 | 57.0 |
+| plain mean, tau = 0 | 21.3 | 77.3 | 87.9 | 91.6 | 31.4 | 61.3 |
+| balanced, tau = 10^4 | 25.5 | 76.2 | 82.7 | 85.6 | 45.0 | 64.3 |
+| no colour | 20.6 | 76.1 | 78.8 | 82.0 | 44.3 | 65.8 |
+| no normals | 18.3 | 77.1 | 85.3 | 90.3 | 31.9 | 57.0 |
+
+Relaxed marginals are worth 2.8 points over a plain mean and cost 2.4 of edge recall; normals do nothing.
+
+**What was learned.**
+- **Edge flying is a test of agreement.** The true depth with 1 % of noise in the band flies as much as LoopMap. A mechanism that places every pixel on its own adds noise, and E161f shows the price: 10 points fewer thin pixels are wrong on dev, and it still flies half as much again. The arm that only makes views agree, E161g, is the one that lowers flying on the bedroom, and it repairs no outline.
+- **One-sided scores can be won by erasing.** Flying is blind to a bar put on the wall behind it, and recall pooled over 20 views hides it. *Edge wrong* and *thin wrong* belong beside them from now on.
+- **A crop drawn around the hoped-for gain chose the wrong arm.** All three beat LoopMap in the bed's box, one does on the bedroom.
+- First hits on voxels are biased by the slab that disagreeing views fill; evidence with a sign removes most of it (E161e).
+
+**Repeating a run.** E161f gives the same bits twice. E161e and E161g do not: their GPU sums over shared points run in no fixed order, on the box a depth differs by up to 6e-6 of itself in E161e and by 14 % in E161g, and edge flying by .01 points. PyTorch's deterministic mode makes both exact at some 20 times the time (51 and 106 s for the box), so by the brief's rule neither is finished.
+
+**Limits.** One setting per arm, chosen on one Hypersim room; E161e and E161g have no ScanNet++ number, so nothing is claimed about them there. E161f is this implementation at 504 px and eta = .1, not patch matching as such.
+
+**Prediction.** Right that no arm passes; wrong on E161f's size (13 to 16 % foreseen) and on the known rooms (`fat` passed for none).
+
+**Next, if anyone goes on:** E161g on dev, on its own or after Self-Snap, against the bar of 9.5 %. On the bedroom it stands at 18.5 % against 18, edge recall 5 points down. By these numbers the filter stays the answer for clean pictures and Self-Snap for full ones.
+
+## E161g on whole dev rooms: plan, written before any ScanNet++ score of it (issue #162, 26.12.)
+E161g missed the gate of the bed's box by .9 points of thin recall and was kept off dev by it, yet is the only arm that helped the whole bedroom. It goes to dev once, by a decision taken after the bedroom's numbers and before any ScanNet++ number of it. Dev has now been read by E161 to E161f; a pass here would still need val.
+
+**Changed since the last entry: the sum, not the method.** The scatter of the scaling iterations added in thread order, so no two runs were equal. It is now a tree of fixed rows of 16 (`ordered`). Two runs on the bedroom differ by 0.0, in 9.6 s and .57 GB (the scatter took 14 s; torch's deterministic mode was about 20 times slower). Scores as before: edge flying 18.5 on the bedroom, 20.3 in the box (19.9; the rounding differs).
+
+**Where the bedroom's 5 points of edge recall went** (90.7 -> 85.6 % of 346 553 true edge pixels at 2 cm; lost 6.2 %, won 1.1 %; `runs/e161_mda/e161g_dev/recall_lost.png`):
+
+| | share of the net loss | recall at 2 cm, LoopMap -> E161g | at 3 cm |
+|---|---|---|---|
+| wall beside outlines | 40 % | 78.1 -> 67.2 | 95.1 -> 90.1 |
+| white wardrobe before the white wall ("dresser") | 23 % | 75.2 -> 41.7 | 84.3 -> 55.4 |
+| floor beside outlines | 13 % | 96.7 -> 91.5 | 98.4 -> 94.3 |
+| bed | 8 % | 97.4 -> 96.1 | 99.1 -> 98.2 |
+| the four lamps together | about 0 % | two up, one down, ceiling lamp 81.5 -> 76.0 | |
+
+- **Not the thin things:** 6 % of the lost pixels are thin, 13 % of all edge pixels are.
+- **Half is luck undone.** LoopMap's wall stands 2.5 cm too near everywhere, also far from edges, where nothing moves. Its ramps cross the true wall on the way and so find it; a clean edge on the biased wall does not. 34 % of the lost pixels were found by a point over 2 cm from its own place (18 % over 5 cm).
+- **The wardrobe is real erosion.** Its rim is pushed towards the wall (90 % quantile of the error from +12.6 to +28.1 cm): white before white, the colour term cannot tell the two apart, and the wall has more points.
+
+**A second arm, E161g+,** is Self-Snap, then E161g, both as set; chosen on the bedroom:
+
+| bedroom, LoopMap's Sim(3) | edge flying | F@2cm | edge recall | thin recall | edge wrong | thin wrong | box: edge flying | box: thin recall |
+|---|---|---|---|---|---|---|---|---|
+| LoopMap | 25.0 | 77.4 | 90.7 | 92.4 | 34.7 | 65.0 | 35.7 | 99.0 |
+| Self-Snap | 21.4 | 77.7 | 90.3 | 90.6 | 30.6 | 58.0 | 30.3 | 97.6 |
+| E161g | 18.5 | 77.1 | 85.6 | 90.5 | 31.9 | 57.0 | 20.3 | 97.6 |
+| E161g+ | 17.4 | 77.2 | 85.4 | 89.4 | 30.0 | 54.3 | 19.2 | 97.5 |
+
+It flies less in both and is no worse on the bed, so it goes along; the recall it was built to bring back it does not.
+
+**Frozen:** `Plan()` (across .004, ramp .2, error .01, colour .1, normal .5, blur .5, drop 2, keep .2, along 24, window 6, rounds 8, scalings 10) and `Snap()`; all 5 dev rooms and the bedroom, labels v0.2, every pixel. LoopMap's own Sim(3) leads, the output's own is reported.
+
+**Gates on the 5 rooms, for each arm on its own; all are needed for val:**
+- edge flying below 10.4 % (stretch 9.5), and below 10.4 in at least 4 of 5 rooms;
+- Chamfer <= .74 cm, F@2cm >= 94.6 %, normals <= 2.91 degrees;
+- edge recall and thin recall at most 1.0 point below LoopMap's, and above the filter's;
+- mIoU >= .463, PQ things >= .456, CA-PQ >= .603, PQ things on the surface >= .473;
+- by eye, blind: above Self-Snap's mean mark, with no thin thing erased that LoopMap has.
+
+**Refuted** if neither arm's edge flying is below Self-Snap's 11.6: then transport gains nothing over the 10 ms vote. The filter's recall is now measured by the same bench, a dropped point finding nothing and counting as wrong.
+
+**Order:** depths, labels, scores to files unread; four shuffled close-ups judged in writing; the key; the scores.
+
+**Prediction.** Edge flying 11 to 14 %; edge recall 3 to 6 points down, so that gate fails; labels within .01.
+
+## E161g on whole dev rooms: result -> refuted: 12.8 % edge flying, 11.8 after Self-Snap, against 11.6 for Self-Snap alone, and thin recall falls by 17 points (issue #162, 26.12.)
+Nothing trained or downloaded, $0.00 API, val and test not read. `experiments/scripts/e161e_dev.py` at 7084e7d, tree clean; the rows of LoopMap, its filter and Self-Snap equal E161c's stored ones in every score.
+
+| ScanNet++ dev, 5 rooms, LoopMap's Sim(3) | kept | edge flying | Chamfer (cm) | F@2cm | normals | edge recall | thin recall | edge wrong | thin wrong |
+|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | 100 % | 14.2 | .74 | 94.6 | 2.91 | 91.2 | 85.6 | 33.5 | 48.1 |
+| LoopMap, filtered | 94.1 % | **8.7** | .74 | 94.5 | 2.68 | 82.4 | 67.1 | 64.5 | 79.9 |
+| Self-Snap | 100 % | 11.6 | .73 | 94.6 | 2.91 | 90.2 | 82.9 | 31.5 | 46.2 |
+| E161g | 100 % | 12.8 | .77 | 93.9 | 3.05 | 82.8 | 68.7 | 34.9 | 51.4 |
+| E161g+ | 100 % | 11.8 | .76 | 94.0 | 3.05 | 83.0 | 68.9 | 33.9 | 50.7 |
+
+(A pixel the filter drops counts as wrong. Under each output's own Sim(3): edge flying 14.2 / 8.7 / 11.7 / 12.8 / 11.8, Chamfer .74 / .74 / .74 / .77 / .77, F@2cm 94.6 / 94.5 / 94.6 / 93.9 / 93.9: no alignment is involved.)
+
+| edge flying | bedroom | 7b6477cb95 | 5ee7c22ba0 | 5942004064 | 825d228aec | a24f64f7fb |
+|---|---|---|---|---|---|---|
+| LoopMap | 25.0 | 16.6 | 14.2 | 17.8 | 8.5 | 14.0 |
+| LoopMap, filtered | 10.4 | 10.5 | 10.5 | 9.6 | 4.2 | 9.0 |
+| Self-Snap | 21.4 | 13.4 | 11.7 | 15.4 | 6.3 | 11.2 |
+| E161g | 18.5 | 14.9 | 12.4 | 16.6 | 7.9 | 12.2 |
+| E161g+ | 17.4 | 14.0 | 11.6 | 15.6 | 6.4 | 11.4 |
+| thin recall, E161g+ minus LoopMap | -3.0 | -18.4 | -9.6 | -10.8 | -36.1 | -8.6 |
+
+| labels v0.2 | dev: mIoU | PQ things | CA-PQ | PQ things, surface | bedroom: mIoU | PQ things | CA-PQ | PQ things, surface |
+|---|---|---|---|---|---|---|---|---|
+| LoopMap | .465 | .458 | .605 | .475 | .403 | .286 | .416 | .295 |
+| LoopMap, filtered | .432 | .397 | .525 | .468 | .361 | .234 | .297 | .287 |
+| Self-Snap | .465 | .455 | .599 | .472 | .395 | .286 | .420 | .294 |
+| E161g | .454 | .452 | .606 | .466 | .426 | .305 | .417 | .312 |
+| E161g+ | .458 | .458 | .609 | .472 | .426 | .305 | .418 | .311 |
+
+**Gates.** Failed by both arms: edge flying (10.4; one room of five is below it, which is so for LoopMap untouched), Chamfer, F@2cm, normals, edge recall (-8), thin recall (-17), mIoU, PQ things on the surface, the eye. CA-PQ passes for both, PQ things for E161g+ alone. **The refutation holds:** neither arm is below Self-Snap's 11.6. **No val.** The prediction held for flying points and edge recall; I did not foresee the thin recall. The label changes come mostly from one room, 7b6477cb95 (mIoU -.055 and -.032), and have both signs elsewhere.
+
+**It is the same in every room.** E161g flies less than LoopMap in 5 of 5 (-.6 to -1.8) and more than Self-Snap in 5 of 5; E161g+ is within .3 of Self-Snap except in the first (+.6). So all that is gained on dev is Self-Snap's, and transport then gives a little back. The bedroom, where it was found, is the exception, not the rule.
+
+**Why: transport moves thin things onto what is behind them.** The band covers a thin thing whole, so its own points are few and in motion, while the wall behind is dense and frozen. Only colour can hold it back.
+- 825d228aec, thin recall 95 -> 57 %: a white shelf before a white wall (`recall_lost_825d228aec.png`). Thin pixels over 5 cm too far: LoopMap 23.5 %, E161g 48.6 %; of the lost ones 91 %.
+- 7b6477cb95: bookshelf boards and small things; 33.9 -> 42.7 %.
+- It is the bedroom's wardrobe again, 23 % of the loss there, which we saw before this run and took for one object.
+- The fringe that every view shares does not move, as in the room `fat`: true edge pixels over 5 cm too near, 21.1 -> 21.0 % in 7b6477cb95, 12.7 -> 14.6 % in 825d228aec.
+
+**Blind audit** (`runs/e161_mda/e161g_dev/blind_audit.md`, before the key and the scores; half blind, for I recognised the filter, LoopMap and Self-Snap). Mean marks: filter 4.0, Self-Snap 3.2, E161g+ 3.1, E161g 2.6, LoopMap 1.8. E161g+ draws the best bed of all and loses to Self-Snap in both ScanNet++ close-ups: the plant's second stem crumbles, the monitors' stands smear.
+
+**Cost.** 11.7 to 17.3 s and at most .58 GB a room for E161g, 8.6 to 12.6 s for E161g+, with three scoring jobs on the same CPU; the bedroom alone 9.6 s. Every arm ran twice in all six rooms, largest difference 0.0; interiors identical, no pixel lost.
+
+**What stands.** At full density Self-Snap, 10 ms, is not beaten by anything of E161e to E161g; for clean clouds the filter is. Not tried: transport that holds a thin thing by its mask (labels were not used here), which would be another idea and not a setting of this one.
+
+## E161h: hold thin things by their SAM 3 masks in the transport, and the filter after it: plan and bedroom (issue #162, 27.12.)
+**Hypothesis.** E161g+ failed on dev because colour cannot hold a white shelf before a white wall. SAM 3's cached masks can: a pixel takes mass only from pixels of its own kind in the other views (a thing; wall; floor; ceiling), a pixel without a mask from all, by colour, as before. The masks are those of each view alone, so no 3D link and no LoopMap geometry goes into them. Nothing is trained or downloaded.
+
+**Do the masks separate the two failures? Yes** (`runs/e161_mda/e161h/stage0_masks.png`). Shares of true pixels by the kind SAM 3 gives them:
+
+| | thing | wall, floor, ceiling | no mask |
+|---|---|---|---|
+| wardrobe, edge | 88.4 % | .3 | 11.2 |
+| wall within 6 px of it, at the edge | 6.6 | 51.6 | 41.8 |
+| shelf of 825d228aec, edge | 83.2 | 9.5 | 7.3 |
+| shelf, thin | 89.5 | 7.2 | 3.3 |
+| wall within 6 px of it, at the edge | 16.0 | 65.2 | 18.8 |
+
+**A known answer.** Room `white`: E161e's arch 20 cm before a wall painted like it. Found within 1 cm: LoopMap-like input 100 %, E161g 0 %, gated 100 %, and its edge flying 22.6 -> 0. Now a test.
+
+**On the bedroom the gate alone does little.** Hard gate in E161g+ as it was: edge flying 17.4 -> 17.7, the wardrobe's edge recall 42.6 -> 50.0 (LoopMap 75.2). The wall does pull no longer (7 % of the new neighbours of the lost pixels have a wall's mask); 75 % have the wardrobe's own: other sides of it, up to 27 cm away. Two changes, both for a reason: a masked pixel takes nothing from unmasked ones either, and the search is narrower, since after Self-Snap no ramp is left to cross. 14 settings were tried here, all on the bedroom:
+
+| bedroom, LoopMap's Sim(3) | edge flying | F@2cm | edge recall | thin recall | thin wrong | wardrobe | box: edge flying | box: thin recall |
+|---|---|---|---|---|---|---|---|---|
+| LoopMap | 25.0 | 77.4 | 90.7 | 92.4 | 65.0 | 75.2 | 35.7 | 99.0 |
+| Self-Snap | 21.4 | 77.7 | 90.3 | 90.6 | 58.0 | 75.4 | 30.3 | 97.6 |
+| E161g+ | 17.4 | 77.2 | 85.4 | 89.4 | 54.3 | 42.6 | 19.2 | 97.5 |
+| + gate | 17.7 | 77.3 | 85.8 | 89.3 | 54.4 | 50.0 | 19.9 | 97.2 |
+| + nothing from unmasked pixels | 17.8 | 77.3 | 86.4 | 89.8 | 53.9 | 51.3 | 20.0 | 97.5 |
+| + ramp .05, across .002, window 3, keep 1: **E161h** | 14.8 | 77.6 | 87.2 | 89.8 | 53.5 | 63.2 | 17.3 | 97.3 |
+| the same without masks | 14.5 | 77.5 | 86.6 | 89.8 | 53.4 | 61.2 | 17.5 | 97.3 |
+
+The bedroom's target (edge flying <= 18) is met. The wardrobe comes back to 63 %, not to 75. And **the last row warns**: nearly all of the gain is the narrower search, not SAM 3. So the arm without masks goes along to dev as the control; what it reaches too is not semantics.
+
+**Frozen:** `e161g_transport.GATED` (across .002, ramp .05, error .01, colour .1, normal .5, blur .5, drop 2, keep 1, along 24, window 3, rounds 8, scalings 10) after `Snap()`; masks as cached for v0.2; 5 dev rooms and the bedroom, labels v0.2.
+
+**Gates for E161h, all pixels kept, on the 5 rooms under LoopMap's Sim(3); all are needed for val:**
+- thin recall >= 83.0 %, Chamfer <= .74 cm, F@2cm >= 94.5 %;
+- edge flying < 10.4 %, also in at least 4 of 5 rooms; bedroom <= 18.0;
+- mIoU >= .463, PQ things >= .456, CA-PQ >= .603, PQ things on the surface >= .473.
+
+**Refuted** if its edge flying is not below Self-Snap's 11.6, or if its thin recall is not above that of the control: then the masks do not do what they were brought for.
+
+**A diagnosis beside it, no candidate:** the shipped `--filter-visible` after Self-Snap and after E161h. Does the bed's end survive now, and which of the filter's three rules drops it: beside a relative depth step over 5 %; seen through by two views; a speck? The same is asked of the true depth, since a rule that drops perfect bars cannot be helped by better depth.
+
+**Prediction.** Edge flying 10.5 to 11.3 %, so that gate fails narrowly; thin recall 78 to 83; labels within .005. The filter still drops the bars, by its first rule, and does so with the true depth.
+
+## E161h on whole dev rooms: result -> gates missed: 9.9 % edge flying at full density, the first below 10.4, but thin recall 79.7 % and the same without masks (issue #162, 27.12.)
+Nothing trained or downloaded, $0.00 API, val and test not read. `e161e_dev.py` at c3f670e, tree clean; the rows of LoopMap, Self-Snap and their filtered clouds equal E161c's stored ones in every score. (The plan counted 14 settings tried on the bedroom; it was 17, and the control.)
+
+| ScanNet++ dev, 5 rooms, LoopMap's Sim(3) | kept | edge flying | Chamfer (cm) | F@2cm | normals | edge recall | thin recall | thin wrong | s |
+|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | 100 % | 14.2 | .74 | 94.6 | 2.91 | 91.2 | 85.6 | 48.1 | - |
+| LoopMap, filtered | 94.6 % | 8.7 | .74 | 94.5 | 2.68 | 82.4 | 67.1 | 79.9 | |
+| Self-Snap | 100 % | 11.6 | .73 | 94.6 | 2.91 | 90.2 | 82.9 | 46.2 | .01 |
+| Self-Snap, filtered | 94.4 % | 8.2 | .75 | 94.5 | 2.69 | 82.4 | 67.6 | 80.4 | |
+| E161g+ | 100 % | 11.8 | .76 | 94.0 | 3.05 | 83.0 | 68.9 | 50.7 | 9.5 |
+| **E161h** | 100 % | **9.9** | .74 | 94.5 | 3.02 | 87.3 | 79.7 | 42.3 | 16.0 |
+| E161h, filtered | 94.9 % | **8.0** | .75 | 94.4 | 2.79 | 80.5 | 65.5 | 79.8 | |
+| E161h without masks | 100 % | 9.7 | .74 | 94.5 | 3.03 | 86.8 | 79.3 | 42.7 | 10.2 |
+
+(Under each output's own Sim(3) edge flying, Chamfer and F@2cm change by at most .1, .01 and .1. The share kept is of the pixels with a true depth. Seconds with four scoring jobs on the same CPU; the bedroom alone 10. The GPU held at most .62 GB.)
+
+| edge flying / thin recall | bedroom | 7b6477cb95 | 5ee7c22ba0 | 5942004064 | 825d228aec | a24f64f7fb |
+|---|---|---|---|---|---|---|
+| LoopMap | 25.0 / 92.4 | 16.6 / 86.1 | 14.2 / 87.6 | 17.8 / 66.0 | 8.5 / 95.2 | 14.0 / 93.1 |
+| LoopMap, filtered | 10.4 / 30.2 | 10.5 / 61.5 | 10.5 / 74.7 | 9.6 / 35.1 | 4.2 / 87.0 | 9.0 / 77.0 |
+| Self-Snap | 21.4 / 90.6 | 13.4 / 83.6 | 11.7 / 84.7 | 15.4 / 60.7 | 6.3 / 94.4 | 11.2 / 91.3 |
+| Self-Snap, filtered | 10.1 / 32.3 | 9.8 / 62.1 | 10.0 / 76.3 | 9.4 / 34.9 | 3.5 / 87.2 | 8.3 / 77.4 |
+| E161g+ | 17.4 / 89.4 | 14.0 / 67.8 | 11.6 / 78.0 | 15.6 / 55.3 | 6.4 / 59.2 | 11.4 / 84.5 |
+| E161h | 14.8 / 89.8 | 11.0 / 80.7 | 10.6 / 81.8 | 13.8 / 57.4 | 4.3 / 91.4 | 9.7 / 87.2 |
+| E161h, filtered | 7.2 / 36.1 | 9.4 / 60.9 | 10.0 / 74.7 | 8.9 / 35.4 | 3.4 / 83.0 | 8.3 / 73.5 |
+| E161h without masks | 14.5 / 89.8 | 10.8 / 79.9 | 10.5 / 81.1 | 13.6 / 57.4 | 4.0 / 90.9 | 9.6 / 87.4 |
+
+| labels v0.2 | dev: mIoU | PQ things | CA-PQ | PQ things, surface | bedroom: mIoU | PQ things | CA-PQ | PQ things, surface |
+|---|---|---|---|---|---|---|---|---|
+| LoopMap | .465 | .458 | .605 | .475 | .403 | .286 | .416 | .295 |
+| LoopMap, filtered | .432 | .397 | .525 | .468 | .361 | .234 | .297 | .288 |
+| Self-Snap | .465 | .455 | .599 | .472 | .395 | .286 | .420 | .294 |
+| Self-Snap, filtered | .430 | .394 | .518 | .466 | .358 | .235 | .302 | .284 |
+| E161g+ | .458 | .458 | .609 | .472 | .426 | .305 | .418 | .311 |
+| E161h | .465 | .461 | .606 | .471 | .409 | .291 | .432 | .298 |
+| E161h, filtered | .435 | .407 | .535 | .457 | .368 | .244 | .335 | .288 |
+| E161h without masks | .465 | .460 | .605 | .471 | .408 | .292 | .432 | .298 |
+
+**Gates.**
+- Edge flying: the mean passes (9.88 < 10.4), the bedroom passes (14.8 <= 18), the rooms fail: 2 of 5 are below 10.4, a third is at 10.6.
+- Thin recall fails: 79.7 against 83.0. Self-Snap, where E161h starts, has 82.9 itself, so the gate asked transport for a gain.
+- Chamfer and F@2cm are on the line, .7406 cm and 94.4999 %, missed by less than the table shows.
+- mIoU, PQ things and CA-PQ pass; PQ things on the surface fails by .002 (.471 against .473).
+- **Not refuted by the letter, no val:** edge flying is below Self-Snap's, thin recall above the control's by .4.
+
+**The gain is not semantic.** Without masks, all else equal, edge flying is .2 lower, and lower in 6 of 6 rooms; edge recall is .5 lower, thin recall .4 lower with two rooms the other way round, labels equal within .002. The masks do what they should where colour fails, in the synthetic room and to some points on the wardrobe (63 against 61), but the narrower search alone brings the white shelf back: thin recall there 59 -> 91 with masks and without, the shelf's own 99.6 and 99.2 %. So the cause given for E161g+, colour, was half of it: a point was allowed to reach the wall at all.
+
+**What is left** is a trade: against Self-Snap 1.7 points less edge flying for 2.9 of edge recall, 3.2 of thin recall and .1 of F@2cm, at 10 s instead of 10 ms. With its control it is the best full cloud at edges of all of E161, on the pixels' own places too (thin wrong 42.3 against 46.2), and it is not free.
+
+### Why the filter erases the bed's end, whatever comes before
+The crop around it, 27 758 true pixels of bars under 7 px wide; the first rule that applies counts:
+
+| | thin recall of the crop | kept, own depth right | beside a step > 5 % | seen through by 2 views | speck |
+|---|---|---|---|---|---|
+| LoopMap, filtered | 99.0 -> 23.0 | 3.4 | 78.3 | 16.9 | 1.5 |
+| Self-Snap, filtered | 97.6 -> 26.1 | 3.6 | 74.4 | 21.3 | .7 |
+| E161h, filtered | 97.3 -> 32.1 | 5.0 | 76.0 | 18.5 | .5 |
+| **true depth** at the edges, filtered | 100 -> 60.9 | 3.9 | 91.9 | 3.2 | .9 |
+
+(The last four columns: % of the bars' pixels whose own depth is right within 5 cm; 33, 41, 45 and 85 % of them are. Of all the bars' pixels 29 to 33 % survive; almost all of these show what is behind the bar.)
+
+- **It is the rule about depth steps** (`visible_points.near_jump`): a pixel within one pixel of a relative step over 5 % goes. A bar is only such pixels, so the rule drops 92 % of *perfect* ones. Better depth cannot save them.
+- **The second rule waits behind it.** Without the first, two views that see through drop 92 % (LoopMap), 93 % (Self-Snap) and 86 % (E161h) of the right bar pixels; thin recall is 38, 44 and 51 %. With the true depth it is 98.5 % then. The bars stand in slightly different places from view to view, so each view sees through the others' bars.
+- So Self-Snap or E161h before the filter gives cleaner and hardly more complete clouds: on dev 8.2 and 8.0 against 8.7 % edge flying, thin recall 67.6 and 65.5 against 67.1. A filter that keeps bars needs another first rule *and* depth that agrees across views; neither is here.
+
+**By eye** (`experiments/figures/e161h_bedframe_filter_check.webp`; `e161h_sam3_uot_summary.png`, not in git; not blind). Of the full clouds E161h draws the cleanest bed, with single bars to be seen below the arch, and the shelf's edge stands. It still sprays about the arch, and the plant's stem is no better than Self-Snap's. Every filtered bed is a broken arc without curls, the longest one E161h's.
+
+**What stands.** No val for E161h, nor for Self-Snap with the filter, whose labels are no better than the filter's alone. Self-Snap remains for full clouds, the filter for clean ones. E161h without masks is the one lead worth a note: simpler, and as good.
+
+## E161i: a filter that drops hanging points and spares thin things: plan and bedroom (issue #162, 27.12.)
+**Hypothesis.** `--filter-visible` erases bars because it asks what speaks against a pixel: a depth step beside it, two views that look past. A pixel should instead show what speaks for it, neighbours at its own depth or another view that holds the point. Then a clean cloud need not lose its thin things. The clean export may drop points, so the rule of 100 % of the pixels does not apply here. No network, no label, nothing moved.
+
+**Stage 0, a filter gets the true depth of the bedroom** and its true cameras; the bed's end, 27 758 pixels of bars under 7 px. One that drops over 5 % of them is out:
+
+| | bar pixels kept | bars found within 2 cm | all pixels kept | |
+|---|---|---|---|---|
+| `--filter-visible` | 5.2 % | 78.8 % | 91.8 % | out |
+| F1 not hanging: not strictly between two opposite neighbours, 1 % from both | 98.4 | 100 | 94.7 | |
+| F1 3 of 8 neighbours within 2 % of its depth | 99.1 | 100 | 99.6 | |
+| F1 the same and within .2 of its colour | 77.9 | 100 | 96.6 | out: a bar's pixels mix its colour with the wall's |
+| F2 two views confirm it within 2 footprints | 100 | 100 | 100 | |
+| F3 density over .04 of a plane's | 100 | 100 | 100 | |
+| F3 density over .2 of a plane's | 61.8 | 100 | 88.9 | out: a line is no plane |
+| F4 in a component of 100 points | 99.1 | 100 | 99.0 | |
+| **chosen: F1, then F2** | 97.3 | 100 | 94.4 | |
+
+(E161h's 3.9 % was the true depth in the band only.)
+
+**On the bedroom,** some 1700 combinations of F1 to F4, each on LoopMap, Self-Snap and E161h without masks, all of them on this one room, so what follows is fitted to it:
+- F2 as asked, two views, is weak on LoopMap: its spray is dense enough that spray confirms spray. With F1's survivors as the only witnesses, one is enough and the trade is better everywhere.
+- F3 at the density a bar has takes about what F2 takes; no gain from both.
+- F4 hurts. After the others the bars lie in short pieces, and a piece of bar is as small as dust: crop thin recall 84.5 -> 70.6 % on E161h and 65 -> 9 % on LoopMap for 100 points.
+- A share of views that must confirm costs bars and wins nothing.
+
+**The rule, `e161i_filters.spared`:** a pixel goes if it hangs between two neighbours, if under 3 of 8 have its depth, or if two views look past it and none confirms it.
+
+| bedroom, LoopMap's Sim(3) | kept | edge flying | thin recall | crop: edge flying | crop: thin recall |
+|---|---|---|---|---|---|
+| LoopMap | 100 % | 25.0 | 92.4 | 35.7 | 99.0 |
+| LoopMap, `--filter-visible` | 92.3 | 10.4 | 30.2 | 12.4 | 23.0 |
+| LoopMap, new | 94.4 | 11.9 | 62.3 | 13.7 | 64.1 |
+| Self-Snap, new | 95.5 | 13.3 | 70.8 | 15.5 | 75.2 |
+| **E161h without masks, new** | 95.6 | **10.3** | 77.6 | **10.9** | **84.8** |
+
+**Frozen:** `Spare()` (step .01, bend .02, 3 neighbours, reach 1 footprint, colour .4, slack .02, 1 witness, few 2) on three depths: LoopMap, Self-Snap, E161h without masks (`Snap()`, `GATED`). 5 dev rooms and the bedroom, labels v0.2.
+
+**Gates, each depth on its own; all are needed for val:**
+- bedroom: crop thin recall >= 80 %, crop edge flying <= 12.4 %, room edge flying <= 10.4 %;
+- dev, LoopMap's Sim(3): edge flying <= 8.7 %, Chamfer <= .74 cm, F@2cm >= 94.6 %, normals <= 2.68 degrees, thin recall >= 80.0 %, kept >= 95 %;
+- labels on dev: above the filter's .432 / .397 / .525 (mIoU, PQ things, CA-PQ), aimed at within .015 of LoopMap's .465 / .458 / .605.
+
+Only the third depth meets the bedroom's. Two gates look out of reach beforehand, and I say so now: E161h's thin recall on dev is 79.3 % with every pixel kept, so no filter on it can have 80; and the filter's normals, 2.68, come from dropping the edges, where normals are worst.
+
+**Refuted** if no depth beats the filter's thin recall (67.1) at an edge flying no higher than the filter's (8.7).
+
+**Order:** labels and scores to files unread; four shuffled close-ups judged in writing; the key; the scores.
+
+**Prediction.** E161h with the filter: edge flying 7.5 to 8.5 %, thin recall 68 to 73, PQ things .43 to .45; LoopMap 9 to 10 and about 70.
+
+**Result (27.12.): better than `--filter-visible` at its own trade, but short of the gates; no val.** At fewer flying edges it finds 6 to 9 points more of the thin things, on every depth, so the hypothesis stands. It drops more pixels than the shipped filter, among them whole patches of real surface, and the labels gain nothing.
+
+5 dev rooms, LoopMap's Sim(3), labels v0.2 (gates missed in italics):
+
+| | kept | edge flying | Chamfer | F@2cm | normals | edge recall | thin recall | mIoU | PQ things | CA-PQ | surface PQ things |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | 100 % | 14.2 % | .74 cm | 94.6 % | 2.91 | 91.2 % | 85.6 % | .465 | .458 | .605 | .475 |
+| LoopMap, `--filter-visible` | 94.6 | 8.7 | .74 | 94.5 | 2.68 | 82.4 | 67.1 | .432 | .397 | .525 | .468 |
+| Self-Snap | 100 | 11.6 | .73 | 94.6 | 2.91 | 90.2 | 82.9 | .465 | .455 | .599 | .472 |
+| E161h without masks | 100 | 9.7 | .74 | 94.5 | 3.03 | 86.8 | 79.3 | .465 | .460 | .605 | .471 |
+| LoopMap, new | *93.4* | 7.5 | *.76* | *94.3* | *2.74* | 85.2 | *74.1* | *.422* | *.388* | *.517* | .466 |
+| Self-Snap, new | *94.0* | 8.1 | *.75* | *94.4* | *2.77* | 86.3 | *76.0* | *.427* | .399 | .528 | .467 |
+| E161h without masks, new | *93.4* | 7.6 | *.76* | *94.2* | *2.83* | 83.3 | *73.4* | *.418* | *.392* | *.518* | .468 |
+
+- **Bedroom, where it was chosen:** E161h with the new filter meets all three gates (10.3 % edge flying; crop 10.9 % at 84.8 % thin recall, the filter 12.4 at 23.0) and gains labels over the filter: PQ things .274 against .234, CA-PQ .394 against .297. LoopMap and Self-Snap do not (crop thin recall 64.1 and 75.2).
+- **The room it was chosen on flatters it.** Thin recall over the filter: +47 points there on E161h, +6 on dev; on dev the plain Self-Snap is the better base for the filter.
+- **Why it keeps too little.** "Hanging" asks for 1 % of the depth to both neighbours; a surface seen at a flat angle has that slope everywhere. Off the edges the filter drops 2.0 % of the bedroom but up to 5.6 % of a dev room (5942004064), and there 74 to 93 % of the dropped hang. One sees it: a hole in the plant room's table and one in the white shelf's underside. Chamfer and F@2cm fall for the same reason.
+- **Labels:** a dropped pixel counts as unlabelled, and all four filters, which drop 5 to 7 %, pay .03 to .05 mIoU; that the count matters more than the choice of pixels is my reading, not tested. On the surface, where both clouds are read at the same points, the filters are equal (.466 to .468). The gate "within .015 of LoopMap" may then be closed to any filter that drops 5 %.
+- **Two gates were out of reach,** as said before the run: thin recall 80 on E161h, and normals 2.68. The shipped filter itself misses three of them (94.55 % kept, F 94.52, thin recall 67.1), and its 8.75 % edge flying is on the line.
+- **Blind audit,** half blind as E161h's (LoopMap and the shipped filter give themselves away): E161h with the new filter best, clearly on the bed, narrowly elsewhere; the shipped filter cleanest and worst at thin things; LoopMap last. The table's hole was noted before the key, the shelf's only after.
+- **Prediction:** edge flying right for E161h (7.6), thin recall just above my range (73.4), PQ things wrong (.392 for .43 to .45); LoopMap cleaner than I thought.
+- Cost .40 s a room on the GPU, twice equal bit for bit in six rooms; the rows of E161h repeat exactly. The parts were ablated on the bedroom only.
+
+**Decision.** `--filter-visible` stays the default of v0.2. **Next, if wanted:** let a pixel hang only if it leaves the line through its neighbours' own slopes, chosen on the bedroom and one Hypersim room with flat angles; dev has now been seen once by this filter. Figures: `runs/e161_mda/e161i/e161i_bedframe_filters.png` and `e161i_dev_summary.png`.
+
+## E161j: the filter made safe on slanted planes, alone and as a rescue after `--filter-visible`: plan and bedroom (issue #162, 27.12.)
+**Hypothesis.** E161i's holes come from one error of geometry. "1 % of the depth to both neighbours" is a plane at 77 degrees with the bedroom's lens (f = 437 px) but at 53 with ScanNet++'s (f = 134). Inverse depth is linear on a plane under any lens, so a pixel on a straight run of 1/z does not hang, and the gradient of 1/z gives the true angle, by which a ramp too steep for a surface is told (`e161j_filters.py`).
+
+**Two arms.** A: E161i's rule with these planes, alone. B: every pixel `--filter-visible` keeps stays, with LoopMap's depth; of the others arm A's rule brings some back, the kept ones being witnesses. B contains the shipped filter's cloud, by an assertion.
+
+**Known answers** (`tests/test_e161j_filters.py`), pixels kept in %:
+
+| | `--filter-visible` | E161i | A | B |
+|---|---|---|---|---|
+| floor at 75 degrees, lens of 120 | 99.6 | 57.9 | **100** | **100** |
+| floor at 82 degrees | 99.5 | 53.4 | **100** | **100** |
+| the same two with .5 % noise | 96.7, 96.0 | 56.7, 52.3 | 99.7, 99.7 | 99.8, 99.7 |
+| 2 px bar, its 2 px ramps | 0, 0 | 100, 0 | **100, 0** | **100, 0** |
+| true depth of the bed: bars | 5.2 | 97.3 | **97.5** | **95.3** |
+
+So the shipped filter is not free of holes on slanted planes by construction, only nearly.
+
+**On the bedroom** (LoopMap's Sim(3)), where the settings were chosen:
+
+| | kept | edge flying | thin recall | crop: edge flying | crop: thin recall |
+|---|---|---|---|---|---|
+| `--filter-visible` | 92.3 % | 10.4 | 30.2 | 12.4 | 23.0 |
+| A on Self-Snap | 96.1 | 13.4 | 71.1 | 15.7 | 75.6 |
+| **A on E161h without masks** | 96.7 | **10.2** | 78.0 | **10.8** | **85.3** |
+| B with LoopMap | 96.0 | 10.3 | 52.2 | 11.4 | 49.4 |
+| B with Self-Snap | 96.6 | 11.0 | 59.9 | 12.0 | 60.7 |
+| **B with E161h without masks** | 97.3 | **10.3** | 74.9 | **11.3** | **82.0** |
+
+- B cannot be much cleaner than the shipped filter, whose flying pixels it keeps by definition: with arm A's settings what it brings back flies in 13 to 17 % of the edge pixels. So a pixel already dropped needs more: a witness within .6 footprints, or no view against it. To ask for a witness in any case keeps 93.3 % of the true bars, under the 95 asked.
+- Transport on the dropped pixels alone, with the kept ones as anchors: band 15.9 -> 6.9 % of the pixels, 9.3 -> 6.9 s, bars as before (crop thin recall 84.9 for 85.0), a little more flying (13.5 for 13.1). The gain is small, for the cost lies in the pairs of views, so B takes E161h's depth as it is.
+
+**Frozen:** `Planar()` for A and `RESCUE` for B. A on Self-Snap and on E161h, B with LoopMap, Self-Snap and E161h; 5 dev rooms and the bedroom, labels v0.2; dev has been seen once, by E161i's filter, whose failure there led here.
+
+**Gates, each row on its own, all needed for a check on val:**
+- dev: kept >= 95.5 %, no visible hole in the white shelf's underside (825d228aec) nor in the striped surface (5942004064), the share dropped off the edges far under E161i's;
+- dev, LoopMap's Sim(3): edge flying <= 8.7 %, Chamfer <= .74 cm, F@2cm >= 94.5 %, normals <= 2.70 degrees, thin recall >= 76.0 %; crop thin recall >= 75 % on Self-Snap, >= 82 on E161h;
+- labels above the shipped filter's on dev (.432 mIoU, .397 PQ things, .525 CA-PQ, .468 surface PQ things) and on the bedroom, all four.
+
+**Prediction.** The holes close and A keeps 96 to 97 %, so the labels pass or nearly. A on Self-Snap comes nearest: flying 8.5 to 9.5 %, thin recall 77 to 79. A on E161h: flying 8 to 8.5, thin recall 75 to 77. B flies at 9 or more, for the shipped filter alone has 8.75. Normals stay above 2.70 for A, since the shipped 2.68 comes from dropping edges. No row passes all.
+
+**Result (27.12.): the holes are closed and both arms beat `--filter-visible` on most counts; no row passes every gate, so no val.** All rows miss the normals. B on E161h misses only them and, by .05 points, the crop.
+
+5 dev rooms, LoopMap's Sim(3), labels v0.2 (gates missed in italics; crop: thin recall of the bed's end):
+
+| | kept | edge flying | Chamfer | F@2cm | normals | edge recall | thin recall | crop | mIoU | PQ things | CA-PQ | surface PQ things | s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| LoopMap | 100 % | 14.2 % | .74 cm | 94.6 % | 2.91 | 91.2 % | 85.6 % | 99.0 % | .465 | .458 | .605 | .475 | |
+| `--filter-visible` | 94.6 | 8.75 | .74 | 94.52 | 2.68 | 82.4 | 67.1 | 23.0 | .432 | .397 | .525 | .4683 | 4.8 |
+| E161i on Self-Snap | 94.0 | 8.1 | .75 | 94.4 | 2.77 | 86.3 | 76.0 | 75.2 | .427 | .399 | .528 | .467 | .4 |
+| E161i on E161h | 93.4 | 7.6 | .76 | 94.2 | 2.83 | 83.3 | 73.4 | 84.8 | .418 | .392 | .518 | .468 | 8.2 |
+| A on Self-Snap | 99.2 | *9.17* | .74 | 94.63 | *2.87* | 88.9 | 78.6 | 75.6 | .461 | .446 | .590 | .472 | .4 |
+| A on E161h | 99.5 | 8.57 | .74 | *94.48* | *3.00* | 86.0 | 76.2 | 85.3 | .462 | .456 | .601 | .470 | 8.2 |
+| B with LoopMap | 98.2 | 7.96 | .73 | 94.65 | *2.83* | 88.0 | 76.1 | 49.4 | .455 | .441 | .579 | .4683 | 5.2 |
+| B with Self-Snap | 98.6 | 7.98 | .74 | 94.62 | *2.85* | 88.2 | 76.8 | *60.7* | .457 | .444 | .582 | .470 | 5.3 |
+| **B with E161h** | 99.2 | 8.19 | .74 | 94.61 | *2.88* | 87.4 | 77.1 | *81.95* | .459 | .453 | .595 | .474 | 13.1 |
+
+(Seconds include Self-Snap, transport and the shipped filter where a row needs them. On the bedroom every new row is above the shipped filter in all four label scores, too: B with E161h .388 / .272 / .387 / .294 for .361 / .234 / .297 / .288.)
+
+- **The cause was the lens.** Off the edges E161i dropped 3.6 % of the pixels, of slanted surfaces (over 60 degrees) 45 %; A drops .2 to .3 and 1.4 to 2.1, B .3 to .4 and 1.3 to 1.7, the shipped filter .8 and 2.3. By eye the shelf's underside and the striped surface are whole in both arms.
+- **B against the shipped filter, room by room:** thin recall and mIoU higher in 5 of 5 dev rooms; edge flying lower in 4 of 5, higher in the plant room (5942004064: 9.8 to 10.5 for 9.6).
+- **I was wrong that B must fly more.** On dev the pixels it brings back fly less often than those already kept, so the share falls. On the bedroom it is 10.3 to 11.0 % for 10.4.
+- **The normals measure other pixels, not worse ones.** On the pixels the shipped filter keeps, B with LoopMap or Self-Snap has its 2.685 degrees and with E161h 2.694; LoopMap with every pixel has 2.91. What a row keeps more lies at edges, where normals are worst, so a filter that keeps thin things cannot pass this gate. This was found after the scores: it explains the miss and does not undo it. A on E161h is worse on the same pixels as well (2.778).
+- **The crop's 81.95 % for 82** was known from the bedroom before the run and rounded in the plan's table.
+- **The right monitor** (7b6477cb95) has its bright stripes back in A as in B. E161i lost them by the error that cut the holes, for the layer behind the screen is slanted; it was no merit of that filter.
+- **Labels:** nearly all of LoopMap's come back (B with E161h .459 / .453 / .595 for .465 / .458 / .605) as 99 % of the pixels do. On the surface B with LoopMap is only equal to the shipped filter (.46833 for .46825).
+- **Prediction:** wrong for B (8.0 to 8.2, not 9 or more) and for how much is kept (99, not 96 to 97 %); right that no row passes and that the normals fail.
+- Two runs equal bit for bit in six rooms; B holds every pixel of the shipped filter in every room, by an assertion against the shipped code's own mask; E161i's and LoopMap's rows repeat exactly.
+
+**Decision.** By the gates `--filter-visible` stays the default for now. **B with E161h is the candidate to replace it:** better or equal in every measure on dev but the normals, and there equal within .01 degrees on the same pixels. A check on val would need the normals' gate restated beforehand as "on the pixels the shipped filter keeps"; whether to do so is Peter's call. If 8 s more are too many, B with Self-Snap costs .4 s more than the filter and loses the bed's curls. Figures: `experiments/figures/e161j_holes_and_bedframe.webp`; `runs/e161_mda/e161j/e161j_dev_summary.png`, not in git.
+
+## E161k: arm B on val, once, with gates locked beforehand (issue #162, plan, 27.12.)
+**Question.** Does `--filter-visible` plus E161j's rescue replace `--filter-visible`? On dev it won everything but the normals. Method, settings and code are those of commit `9e40c84` (`e161j_filters.py`, `RESCUE`, `Snap()`, `GATED`, the shipped filter and labels v0.2); `e161k_val.py` only calls them.
+
+**Rows:** LoopMap full; LoopMap with `--filter-visible`; B with Self-Snap, the fast one; B with E161h without masks, the main candidate. **Rooms:** all of both val splits as in E158k, 20 ScanNet++ and 11 Hypersim, 20 views each, from the caches. **Neither split is blind:** the log's E158k lists who read them, and the shipped filter and v0.2 were scored on them. No E161 mechanism has seen them. Test is not read.
+
+**Rehearsed** on two dev rooms (5942004064, `ai_006_007`): the new script repeats all 17 scores of E161j for all four rows with a gap of 0.0.
+
+**The normals' gate is another than E161j's, changed after dev and before val.** There the median over a row's own pixels had to be 2.70 at most, and every row failed. That median rises when a row keeps more edge pixels, though no normal got worse. Now the normals are compared on the pixels the shipped filter keeps.
+
+**Gates,** on the means of each split under LoopMap's Sim(3), each B row on its own against `--filter-visible`:
+1. edge flying no higher; more pixels kept, 97.5 % aimed at on ScanNet++;
+2. Chamfer no higher, F@2cm no lower; shared normals at most .02 degrees worse; normals over all own pixels no worse than LoopMap full's;
+3. thin recall at least 6.0 points higher on ScanNet++, 20.0 on Hypersim;
+4. mIoU, PQ things, CA-PQ and surface PQ things all higher, on both splits; on ScanNet++ +.030 PQ things and +.040 CA-PQ aimed at;
+5. by eye: no holes in slanted surfaces, cleaner than LoopMap full, more of the thin things than the filter.
+
+All must pass to ship; what is "aimed at" is reported and decides nothing. A miss is a miss: nothing is tuned or run again.
+
+**Rooms to look at,** by a rule and the truth alone: the courtyard `ai_031_004` with its arches, named in the task, and the three ScanNet++ rooms with the largest share of thin pixels, each from the view that has most of them, turned to their middle.
+
+**Prediction.** B with E161h passes on ScanNet++ with +7 to +10 points of thin recall. The risk is Hypersim: on the bedroom, where the rule was fitted, edge flying won by .13 points only, and B with Self-Snap lost it (10.97 for 10.43). I expect Self-Snap to fail gate 1 there and give E161h even odds; +20 points of thin recall on Hypersim is likelier than not for E161h, not for Self-Snap.
+
+## E161k: result on val, read once -> arm B misses the gates on both splits; `--filter-visible` stays (issue #162, 27.12.)
+31 rooms, four rows, run once from commit `2032e74`, nothing changed after. $0.00 API, test not read. Kept pixels contain the shipped filter's in all 31 rooms; two runs are bit-equal in the first room of each split. Means under LoopMap's Sim(3); *s* and *GB* are the filter and rescue alone, without LoopMap, SAM 3 or labels.
+
+| | kept % | edge flying % | flying % | Chamfer cm | F@2cm | normals ° | shared ° | edges found % | thin found % | dropped off edges % | mIoU | PQ things | CA-PQ | surface PQ | s | GB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **ScanNet++ val (20)** LoopMap | 100 | 22.19 | 5.99 | 1.226 | 85.81 | 3.473 | 3.109 | 83.1 | 70.6 | 0 | .312 | .290 | .496 | .3121 | | |
+| `--filter-visible` | 92.05 | 16.64 | 4.50 | 1.226 | 85.57 | 3.109 | 3.109 | 71.5 | 45.4 | 1.39 | .283 | .225 | .385 | .3140 | 4.9 | 1.33 |
+| B with Self-Snap | 97.70 | 15.69 | 4.97 | 1.220 | 85.89 | 3.355 | 3.109 | 79.1 | 57.2 | .61 | .301 | .268 | .458 | .3134 | 5.4 | 1.33 |
+| B with E161h | 98.58 | 15.94 | 5.07 | 1.224 | 85.86 | 3.424 | 3.129 | 78.1 | 57.9 | .50 | .308 | .279 | .485 | .3132 | 14.1 | 1.33 |
+| **Hypersim val (11)** LoopMap | 100 | 43.64 | 34.00 | 7.588 | 45.51 | 5.675 | 5.016 | 50.8 | 48.1 | 0 | .426 | .318 | .436 | .1839 | | |
+| `--filter-visible` | 88.96 | 36.31 | 32.37 | 8.002 | 44.76 | 5.016 | 5.016 | 39.0 | 23.0 | 5.04 | .386 | .256 | .330 | .1765 | 6.0 | 1.53 |
+| B with Self-Snap | 95.27 | 36.94 | 32.69 | 7.889 | 45.21 | 5.359 | 5.018 | 44.4 | 30.9 | 2.74 | .409 | .289 | .394 | .1838 | 6.5 | 1.53 |
+| B with E161h | 96.43 | 38.06 | 32.89 | 7.968 | 45.13 | 5.510 | 5.083 | 42.9 | 31.4 | 2.63 | .415 | .304 | .413 | .1850 | 17.8 | 1.53 |
+
+**Gates,** gain over `--filter-visible`; misses in bold:
+
+| | ScanNet++, E161h | ScanNet++, Self-Snap | Hypersim, E161h | Hypersim, Self-Snap |
+|---|---|---|---|---|
+| 1 edge flying no higher | -.69 | -.95 | **+1.75** | **+.63** |
+| 1 kept higher | +6.5 | +5.6 | +7.5 | +6.3 |
+| 2 Chamfer no higher, cm | -.003 | -.006 | -.034 | -.113 |
+| 2 F@2cm no lower | +.28 | +.32 | +.37 | +.45 |
+| 2 shared normals, at most +.02° | +.0198 | +.0006 | **+.066** | +.001 |
+| 2 normals below LoopMap full | -.05 | -.12 | -.17 | -.32 |
+| 3 thin recall, +6 / +20 | +12.5 | +11.9 | **+8.3** | **+7.9** |
+| 4 mIoU | +.025 | +.018 | +.029 | +.023 |
+| 4 PQ things | +.054 | +.043 | +.049 | +.034 |
+| 4 CA-PQ | +.100 | +.073 | +.083 | +.064 |
+| 4 surface PQ things | **-.0009** (SE .0036) | **-.0006** (SE .0030) | +.0084 | +.0072 |
+
+**Rooms better / worse than the filter:** thin recall and PQ things 20 / 0 and 11 / 0 for both rows. Edge flying: E161h 10 / 10 and 4 / 7, Self-Snap 11 / 9 and 6 / 5.
+
+**What does not hold.**
+- **Cleaner than the filter:** no. The gain in edge flying on ScanNet++ is two rooms, `f3685d06a9` and `cc5237fd77` (-9.3 and -5.5); without them E161h is +.06. Flying over all pixels is worse in 20 of 20 rooms there. The gate, written on edge pixels, does not see this.
+- **Re-aligned Sim(3):** disagrees on ScanNet++. Under its own fit E161h's F@2cm is .70 lower than the filter's and its Chamfer .031 cm higher; Self-Snap .68 and .028. One room, `99fa5c25e1`, has most of it (F@2cm -10.5); the medians are -.10 and -.005 cm. On Hypersim F@2cm agrees (+.28, +.23), Chamfer is a tie (+.045, -.001 cm).
+- **No holes, gate 5:** missed by both, but B makes no hole. It keeps every pixel of `--filter-visible` in all 31 rooms, so each hole in it is one that the shipped filter cut. B closes about half to two thirds of them: off LoopMap's edges the filter drops 1.39 % of the pixels on ScanNet++ and 5.04 % on Hypersim, B .50 to .61 and 2.63 to 2.74, less in 31 of 31 rooms. What it leaves open are, in view, whole desk tops in `c4c04e6d6c` and the curtain of the courtyard `ai_031_004`. Of the pixels still missing there off the edges, 99 and 78 % lie within 5 cm of the truth; few are seen past 75 degrees (6 and 9 %), so the planar rule of E161j, which closed the holes of E161i's filter, was not what they needed. Why no view vouches for them was not looked into. In `ai_004_004` most of the drop is sea and sky, rightly gone.
+- **+20 points on Hypersim** was read off one bedroom. LoopMap full, with nothing dropped, is only 25.0 above the filter there. With 7.6 cm Chamfer much of a thin thing is over 2 cm off wherever its edge sits.
+
+**What holds.** B gives back 6 to 7 % of the pixels, 8 to 13 points of thin recall and a good part of the labels the filter costs (thin recall and PQ things in every room, mIoU in 28 of 31 with E161h and 29 with Self-Snap), at no loss of Chamfer or F@2cm under the frozen fit. LoopMap full still has the better mIoU, PQ things and CA-PQ on both splits.
+
+**By eye** (`experiments/figures/e161k_val_summary.webp`): table legs and chair edges the filter removes are back in all three ScanNet++ rooms, a lamp in the courtyard with E161h; far less spray than LoopMap full. Against the filter, loose blocks return around chairs and table tops. Of the filter's white slits beside the courtyard's columns some stay.
+
+**Prediction:** right that E161h passes thin recall on ScanNet++ (+12.5, above the range given) and that Self-Snap fails Hypersim's gate 1; wrong that E161h passes ScanNet++ as a whole, and that +20 on Hypersim is likely.
+
+**Decision by the rule written before:** nothing ships, #162 is not solved. Both rows are now tuned on dev and read on val; a next version needs its own dev round, and val will not be blind to it. Reproduce with `e161k_val.py run`, `score`, `table`, `figure`; the hole and alignment counts were made after the scores, by `holes.py` and `diagnose.py` next to the figure.
+
+## E161: closed, nothing ships (issue #162, 27.12.)
+The question was whether LoopMap's cloud can be as clean as `--filter-visible` makes it without losing thin things. Not with anything tried. `src/` is unchanged: LoopMap with every pixel stays the default and has the better mIoU, PQ things and CA-PQ, `--filter-visible` stays the option for clean exports.
+
+- **Lead left:** the shipped filter plus E161j's rescue on Self-Snap's depth, .4 to .5 s more a room. It beats the filter on thin recall and PQ things in 31 of 31 val rooms and does not make a cleaner cloud: all flying points rise from 4.50 to 4.97 % on ScanNet++ and from 32.37 to 32.69 % on Hypersim, edge flying on Hypersim by .63 points. First question: why the filter drops desk tops that are right.
+- **Not zero-shot:** MDA's backbone DA3 trained on ScanNet++ (see E161), so its rows say nothing about unseen datasets.
+- **Two normals for the same filtered cloud:** E161 to E161f give 1.66 degrees, from the smoothed normals the filter returns; from E161g on it is 2.68, from the grid of points as for every other row. Compare only within one table.
+- **Code.** E161 to E161d are on main (PR #164, branch `peter/e161-mda-no-filter` at `ea6a8dd`). The scripts and tests of E161e to E161k and the commits their entries name are on the branch `peter/e161e-band-tournament` at `b51644f`, not on main, since nothing here uses them.
