@@ -26,8 +26,8 @@ Each view's camera-to-world pose is MUSt3R's own, `postprocess(compute_cam=True)
 rigid registration of its local onto its global point map (E152n's pose AUC).
 
 `data/third_party/panst3r/.venv/bin/python experiments/scripts/e144a_panst3r_predict.py
---prompts=<file> [--amp=bf16] [--out=<dir>] <folder> ...` writes <dir>/<scene>.npz
-(default runs/e144a_cache).
+--prompts=<file> [--amp=bf16] [--photos=0,6,...] [--out=<dir>] <folder> ...` writes
+<dir>/<scene>.npz (default runs/e144a_cache, all photos).
 """
 
 import json
@@ -171,6 +171,8 @@ def main() -> None:
             continue
         with np.load(folder / f"{STEM}.npz") as f:
             images = f["images"]
+        if "photos" in flags:
+            images = images[[int(i) for i in flags["photos"].split(",")]]
         torch.cuda.reset_peak_memory_stats()
         torch.cuda.synchronize()
         start = time.perf_counter()
@@ -193,6 +195,7 @@ def main() -> None:
                 "prompts": flags["prompts"],
                 "checkpoint": CKPT.name,
                 "amp": flags.get("amp", False),
+                "photos": flags.get("photos", "all"),
                 "torch": torch.__version__,
                 "gpu": torch.cuda.get_device_name(),
             }),

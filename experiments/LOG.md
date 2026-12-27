@@ -14888,8 +14888,82 @@ With *three*, r = 3, dev: Chamfer .71 cm, F@2cm 94.8 %, normals 2.81 degrees; be
 - **Crops** are the slowest part (median 102 and 52 s a room on val, the own prompts 26 and 13 s). Next to the other three changes they add 16 and 6 objects on val.
 - **Under 500 px** all four changes find .62 of ScanNet++ val's objects instead of .30, and .49 of Hypersim's instead of .05, but the later steps lose nearly all of those (E173a).
 - **What the bound leaves out:** the truth picks the masks. With about 5 to 17 times as many masks, some match by chance, and nothing here says how a pipeline would find the right one. E59b shows the risk: catch-all prompts that compete with NYU40's lowered val PQ from .258 to .212, and only as a fallback with merge and absorb did they gain, .336 to .349 (E83b), on the pipeline before v0.2.
-- **Decision:** nothing in v0.2 changes yet. By the plan's rule, Hypersim's prompts are the change to build in: as a fallback, as E83b found, measured against v0.2 in mIoU and PQ, as its own issue. On ScanNet++ no single setting is enough. Its candidate is overlapping masks down to 0.1, which linking and voting cannot take today, since they expect one id per pixel; that is a second and larger step. Crops are dropped.
+- **Decision:** nothing in v0.2 changes yet. By the plan's rule, Hypersim's prompts are the change to build in: as a fallback, as E83b found, measured against v0.2 in mIoU and PQ, as its own issue. *Amended 27.12.: not built. Adding words known to occur in these datasets would fit the benchmark and not improve the method.* On ScanNet++ no single setting is enough. Its candidate is overlapping masks down to 0.1, which linking and voting cannot take today, since they expect one id per pixel; that is a second and larger step. Crops are dropped.
 - **Limits:** objects at IoU 0.5 whatever their name; no gain in mIoU or PQ was measured. Crops enlarge the 504 px view and say nothing about more real resolution. Val is not blind. Test is not read.
+
+## E178a: our label scores against the number of photos, plan (issue #178, 27.12.)
+
+- **Why:** v0.2's surface labels beat lifted SAM 3 masks at 20 photos a room (E158k). Their extra step lets photos vote on each other's surfaces, so with few photos it may have little to work with. Published methods for unposed photos use about 2 to 24, and labels were only scored at 20. E159c gave SAM 3 fewer photos but kept the points of all 20; here every stage sees only the chosen photos.
+- **Photos:** E101a's nested sets of the 20 cached ones: 4 (0, 6, 13, 19), 7, 13 and 20.
+- **Score:** always the 4 photos every set contains. The other photos' pixels are cut from the output and from the truth, then E158's `label_scores` runs unchanged. It reads labels per pixel on the true points, so no predicted point and no alignment enters it.
+- **Arms:** *surface* (v0.2), *lifted* (E152n: the same linked masks, fragments under 500 px joined), both on Déjà View's geometry of the chosen photos and on the same cached SAM 3 masks, which are made photo by photo; *PanSt3R v2* on the chosen photos, trained on ScanNet++.
+- **Control:** surface and lifted on the 4 photos with the depth and cameras Déjà View predicts from all 20. At 4 photos its Chamfer on Hypersim val is a median 1.48 cm higher (E101a), so a loss at 4 photos could come from the geometry and not from the missing votes.
+- **Nothing is changed or tuned.** The 500 px limits count pixels over all photos given, so they are stricter with fewer photos, for both of our arms alike.
+- **Known answers first:** at 20 photos and scored on all 20, surface equals v0.2's stored labels in every pixel, lifted and PanSt3R v2 repeat their stored scores; the truth scored as an output gets 1 on the 4 photos.
+- **Beside it:** the share of the 4 photos' pixels whose true point another given photo sees (within 2 % of the depth, v0.2's own slack). Votes exist only there.
+- **Rooms:** dev (5 ScanNet++, 3 Hypersim) tests the code. Val (20 and 11) is read once with the script unchanged. Val is not blind. Test is not read.
+- **Prediction, a guess written in the issue:** the lead, surface minus lifted in PQ things, is larger at 20 photos than at 4, on both datasets. Refuted on a dataset where the mean over val rooms of lead(20) - lead(4) is not above two standard errors. mIoU and class-agnostic PQ are reported beside it.
+- **What follows:** no lead at 4 photos is a limit of the method, and we say from how many photos it helps. A lead at 4 extends the claim to few photos. If only the control has the lead, geometry is the limit and not the votes.
+- **Limits known now:** 4 photos hold fewer objects than 20, so a room's PQ is noisier than in E158k. The sets are evenly spaced over one capture; 4 photos taken for the purpose may overlap more.
+- **Cost:** nothing is trained or downloaded. One room is timed first. `experiments/scripts/e178a_photo_count.py`.
+- **Added after dev, before val:** every output is also scored on all the photos it was given. On dev the lead at 20 photos is +.053 (ScanNet++) and +.033 (Hypersim) PQ things on all 20 photos, but -.001 and +.007 on the 4: a score on 4 photos sees little of whether an object keeps one id over many. The prediction stays on the 4 photos as written. The second reading mixes the number of photos with other pixels and objects, so its rows compare methods and not columns.
+
+## E178a: result -> the lead over lifted masks needs many photos: it grows from 4 to 20 photos on both datasets, so the prediction holds, but at 4 photos the surface labels are worse than lifted masks on ScanNet++ val (-.046 +- .017 PQ things) and not better on Hypersim val (issue #178, 27.12.)
+
+- Labelled and scored at 4d64cc4 on the 3080, val in one run of 28 minutes, script unchanged since dev; only the figure changed after. Figure `experiments/figures/e178a_photo_count.jpg` (looked at), tables `experiments/results/e178a_report.txt`.
+- **Known answers hold:** at 20 photos surface equals v0.2's stored labels in every pixel and lifted and PanSt3R v2 repeat their stored scores, in all 31 val rooms and wherever a stored result exists on dev.
+- **Val, PQ things on the same 4 photos,** means over rooms; lead: surface minus lifted, mean +- standard error (rooms up / down); *4\**: 4 photos on the geometry predicted from 20:
+
+  | | 4 | 7 | 13 | 20 | 4* |
+  |---|---|---|---|---|---|
+  | **ScanNet++ (20)** lifted | .279 | .278 | .278 | .282 | .276 |
+  | surface (v0.2) | .233 | .241 | .254 | .274 | .232 |
+  | PanSt3R v2, trained there | .291 | .291 | .297 | .303 | |
+  | lead | -.046 +- .017 (5 / 15) | -.037 +- .014 (6 / 14) | -.023 +- .013 (8 / 12) | -.008 +- .011 (7 / 13) | -.044 +- .016 (4 / 16) |
+  | **Hypersim (11)** lifted | .322 | .304 | .287 | .272 | .308 |
+  | surface (v0.2) | .301 | .322 | .326 | .311 | .302 |
+  | PanSt3R v2 | .247 | .257 | .251 | .243 | |
+  | lead | -.021 +- .017 (4 / 7) | +.018 +- .026 (4 / 7) | +.039 +- .021 (7 / 4) | +.039 +- .019 (8 / 3) | -.007 +- .012 (4 / 7) |
+
+- **The prediction holds:** lead(20) - lead(4) is +.038 +- .014 on ScanNet++ (14 of 20 rooms) and +.060 +- .019 on Hypersim (9 of 11), 2.7 and 3.2 standard errors. mIoU agrees on ScanNet++ (+.033 +- .012) and is open on Hypersim (+.029 +- .026).
+- **At 4 photos it is a limit of v0.2, not only a smaller gain:** on ScanNet++ lifted masks are better in 15 of 20 rooms, also in mIoU (-.026 +- .011).
+- **Scored on all the photos given,** the lead is -.046, -.026, +.015, +.041 (+- .009) on ScanNet++ and -.021, +.031, +.056, +.063 (+- .017) on Hypersim at 4, 7, 13 and 20 photos. On ScanNet++ the 20-photo lead of E158k is therefore only seen when many photos are scored together: on 4 of them it is -.008 +- .011. There v0.2 keeps one object one id over many photos and is not shown to label a single photo better. On Hypersim it does both (+.039 +- .019 on the 4).
+- **The geometry is not the reason:** with the depth and cameras predicted from 20 photos the lead at 4 moves by +.002 +- .004 and +.014 +- .010.
+- **Missing votes are not shown to be the reason either.** 44 % (ScanNet++) and 70 % (Hypersim) of the pixels are seen by another of the 4 photos, 93 and 96 % at 20. But over ScanNet++'s rooms the lead at 4 does not follow that share (correlation .00; .40 over Hypersim's 11).
+- **The plan was wrong about the 500 px limit:** it said the limit acts alike on both arms. It does not. Surface drops every thing under 500 px over all given photos, lifted only joins such fragments to a neighbour and keeps the rest. An object has fewer pixels over 4 photos than over 20, so more of them fall under it. E178b separates this from the votes.
+- **PanSt3R v2** hardly depends on the number of photos (.291 to .303, .243 to .257). At 4 photos it leads surface by .058 on ScanNet++ and trails it by .054 on Hypersim.
+- **Range, as v0.2 stands:** better than lifted masks from 13 photos on Hypersim and at 20 on ScanNet++, both scored on all given photos, where the lead is over two standard errors; worse at 4 and 7 on ScanNet++.
+- **Limits:** evenly spaced photos of one capture, one set per size. Val is not blind. Test is not read.
+
+## E178b: is it the size limit that costs the surface labels their lead at few photos? plan (issue #178, 27.12.)
+
+- **Why:** E178a's losses at 4 photos may come from the missing votes or from the limit of 500 px over all given photos, which v0.2 was given at 20 photos.
+- **Change, one:** the limit becomes 25 px per given photo, the same 500 px at 20 photos and 100, 175 and 325 at 4, 7 and 13. The number is v0.2's own and is not chosen by a score. Lifted masks and everything else stay as in E178a.
+- **Known answer:** at 20 photos the labels equal v0.2's in every pixel.
+- **Prediction, a guess after E178a's val was read:** the limit is most of the loss at 4 photos. Refuted if the change brings back less than half of ScanNet++ val's -.046 PQ things on the 4 photos, .023.
+- **What follows:** if it holds, a limit per photo is a candidate change for v0.2, but the default at 20 photos is untouched. If it is refuted, the loss is in the voting itself.
+- **Rooms:** dev, then val once more, so this is a diagnosis on rooms already read and no new evidence for a method. Test is not read.
+
+## E178b: result -> the size limit is the loss at 4 photos: per given photo it brings back .045 of ScanNet++ val's .046 PQ things and the surface labels are level with lifted masks; what grows with the photos on ScanNet++ is the consistency over them (issue #178, 27.12.)
+
+- Run at 2b1daeb on the 3080, dev then val in one go. Same figure and tables as E178a, with the arm *surface, 25 px a photo*. E178a's scores did not move.
+- **Known answer holds:** at 20 photos the labels equal v0.2's in every pixel, in all 39 rooms.
+- **Val, lead over lifted masks in PQ things,** mean +- standard error (rooms up / down):
+
+  | photos given | 4 | 7 | 13 | 20 |
+  |---|---|---|---|---|
+  | **ScanNet++ (20),** on the same 4 photos, v0.2 | -.046 +- .017 | -.037 +- .014 | -.023 +- .013 | -.008 +- .011 |
+  | 25 px a photo | **-.000 +- .007** (12 / 8) | -.016 +- .009 | -.012 +- .011 | the same |
+  | on the photos given, 25 px a photo | -.000 +- .007 | -.007 +- .008 | +.023 +- .008 (15 / 5) | +.041 +- .009 (16 / 4) |
+  | **Hypersim (11),** on the same 4 photos, v0.2 | -.021 +- .017 | +.018 +- .026 | +.039 +- .021 | +.039 +- .019 |
+  | 25 px a photo | **-.010 +- .012** (4 / 7) | +.016 +- .021 | +.033 +- .021 | the same |
+  | on the photos given, 25 px a photo | -.010 +- .012 | +.022 +- .021 | +.049 +- .021 (9 / 2) | +.063 +- .017 (10 / 1) |
+
+- **The prediction holds:** +.045 +- .013 comes back at 4 photos on ScanNet++ (14 rooms up, 5 down), nearly all of the loss and more than the .023 asked for; in mIoU +.024 +- .010 of .026. On Hypersim +.011 +- .013, not told from zero.
+- **It corrects E178a's reading on ScanNet++.** The growth from 4 to 20 photos seen on the same 4 photos (+.038) was the limit: without it it is -.008 +- .012. On Hypersim it stays, +.049 +- .016 (10 of 11 rooms).
+- **What the extra photos buy** shows when all of them are scored: from 4 to 20 photos the lead grows by +.041 on ScanNet++ and +.073 +- .018 on Hypersim with the limit per photo. Probably because more photos give more chances for one object to get two ids, which the votes repair; the splits were not counted.
+- **Decision:** at 4 photos the surface labels are level with lifted masks, not better; their gain needs many photos of the same objects, from 13 on in both datasets (over two standard errors). The limit per photo is the better rule below 20 photos on ScanNet++. v0.2 is not changed here, since the default it was frozen and scored with is the same at 20 photos; whether it takes the rule is a choice for its owner.
+- **Limits:** a diagnosis on val rooms already read. The rule was tried below 20 photos only, where it is laxer; above 20 it would be stricter and is untested. On Hypersim dev it did not help (-.015 +- .017, 3 rooms). Test is not read.
 
 ## E161e to E161g: can the other views place LoopMap's edge pixels? Three mechanisms on one bench, plan (issue #162, 25.12.)
 **Question.** E161d: LoopMap's own nearby depths give 10.4 % edge flying on ScanNet++ dev at best, the true depth in the same band 3.2 %. Can a depth *computed* from the frozen cameras, depths and photographs of all views get below that, every pixel kept, no network? Dev only; val and test are not read; nothing trained or downloaded.
